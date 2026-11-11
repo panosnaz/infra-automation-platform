@@ -149,7 +149,10 @@
         ospf: "{{ item.policy }}"
         description: "{{ item.description | default(omit) }}"
         network_type: "{{ item.network_type }}"
-        controls: "{{ item.controls }}"
+        # "unspecified" is stored by the APIC as an empty value, so sending it reports a change on
+        # every run (measured 2026-11-11). Omitted: clearing a control that was set is not possible
+        # through this task.
+        controls: "{{ omit if item.controls == ['unspecified'] else item.controls }}"
         hello_interval: "{{ item.hello_interval | default(omit) }}"
         dead_interval: "{{ item.dead_interval | default(omit) }}"
         cost: "{{ item.cost | default(omit) }}"
@@ -420,7 +423,8 @@
         node_id: "{{ item.node }}"
         prefix: "{{ item.prefix }}"
         preference: "{{ item.preference }}"
-        bfd: "{{ item.bfd }}"
+        # Same as OSPF controls: "unspecified" never compares equal to the APIC's empty value.
+        bfd: "{{ omit if item.bfd == 'unspecified' else item.bfd }}"
         description: "{{ item.description | default(omit) }}"
         state: present
       loop: "{{ static_route_set }}"

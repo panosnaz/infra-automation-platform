@@ -44,6 +44,21 @@ PRUNABLE = (
     "bgpPeerP", "ospfIfP", "rtctrlProfile", "rtctrlCtxP", "infraHPortS", "infraPortBlk",
 )
 
+# cisco.aci 3.0.0 creates these as part of their parent's task and writes no annotation on them
+# (measured 2026-11-10 and 2026-11-11), so they can never carry their own stamp. They count as
+# stamped when their parent is. Key: class; value: the RN prefix that starts the object's own RN.
+STAMP_FROM_PARENT = {"l3extRsInstPToProfile": "/rsinstPToProfile-"}
+
+
+def _stamped(o: dict, by_dn: dict) -> bool:
+    if o.get("annotation") == STAMP:
+        return True
+    marker = STAMP_FROM_PARENT.get(o["class"])
+    if marker and not o.get("annotation"):
+        parent = by_dn.get(o["dn"].rsplit(marker, 1)[0])
+        return bool(parent) and parent.get("annotation") == STAMP
+    return False
+
 
 def decide(declared: list[str], scope: list[str], found: list[dict]) -> dict:
     """Pure decision. `found`: [{"class", "dn", "annotation"}] read from the APIC within scope.
@@ -61,8 +76,9 @@ def decide(declared: list[str], scope: list[str], found: list[dict]) -> dict:
     if outside:
         raise ValueError(f"declared objects outside the customer's scope, e.g. {outside[:3]}")
     prune, foreign, adopt = [], [], []
+    by_dn = {o["dn"]: o for o in found}
     for o in found:
-        dn, stamped = o["dn"], o.get("annotation") == STAMP
+        dn, stamped = o["dn"], _stamped(o, by_dn)
         if o["class"] not in PRUNABLE or not dn.startswith(tuple(scope)):
             continue
         if dn in want:

@@ -236,3 +236,27 @@ def test_prune_refuses_to_take_a_hand_made_object_down_with_its_parent():
              _o("fvRsPathAtt", "uni/tn-acme/ap-AP1/epg-GONE/rspathAtt-[hand]", "")]
     with pytest.raises(ValueError, match="not made by the platform"):
         prune.decide(["uni/tn-acme/flt-F1"], SCOPE, found)
+
+
+def test_route_profile_binding_takes_its_external_epg_stamp():
+    epg = "uni/tn-acme/out-O/instP-E"
+    binding = _o("l3extRsInstPToProfile", f"{epg}/rsinstPToProfile-[RP]-export", "")
+    # declared: nothing to adopt, although the module never stamps it
+    plan = prune.decide([epg, binding["dn"]], SCOPE, [_o("l3extInstP", epg), binding])
+    assert plan == {"prune": [], "foreign": [], "adopt": []}
+    # its external EPG is pruned: it goes with it instead of blocking the prune as "hand-made"
+    plan = prune.decide(["uni/tn-acme/flt-F1"], SCOPE, [_o("l3extInstP", epg), binding])
+    assert [o["dn"] for o in plan["prune"]] == [epg] and plan["foreign"] == []
+    # only the binding is removed from intent: pruned on its own
+    plan = prune.decide([epg], SCOPE, [_o("l3extInstP", epg), binding])
+    assert [o["dn"] for o in plan["prune"]] == [binding["dn"]]
+    # under a hand-made external EPG it stays foreign
+    plan = prune.decide(["uni/tn-acme/flt-F1"], SCOPE, [_o("l3extInstP", epg, ""), binding])
+    assert len(plan["foreign"]) == 2 and plan["prune"] == []
+
+
+def test_ospf_backbone_area_is_sent_the_way_the_apic_stores_it():
+    doc = _doc()
+    doc["apic"]["tenants"][0]["l3outs"][0]["ospf_interfaces"][0]["area"] = "0.0.0.0"
+    assert desired.build(doc)[1]["l3out_set"][0]["ospf"]["area_id"] == "backbone"
+    assert desired.build(_doc())[1]["l3out_set"][0]["ospf"]["area_id"] == "0.0.0.1"

@@ -421,7 +421,11 @@ def _flatten_l3out(l3, check=None):
     if l3.get("protocol") == "ospf":  # same derivation as main.tf's aci_l3out_ospf_external_policy
         first = ospf_ifs[0] if ospf_ifs else {}
         # area_ctrl is the APIC default; cisco.aci 3.0.0 fails ("can only join an iterable") without it.
-        meta["ospf"] = {"area_id": first.get("area", "0.0.0.0"), "area_type": first.get("area_type", "regular"),
+        # The APIC stores area 0 as "backbone"; sending 0.0.0.0 reports a change on every run
+        # (measured 2026-11-11).
+        area = str(first.get("area", "0.0.0.0"))
+        meta["ospf"] = {"area_id": "backbone" if area in ("0", "0.0.0.0") else area,
+                        "area_type": first.get("area_type", "regular"),
                         "area_ctrl": ["redistribute", "summary"]}
     m["meta"][()] = meta
     for epg in l3.get("external_epgs") or []:
