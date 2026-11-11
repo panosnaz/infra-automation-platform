@@ -1,0 +1,461 @@
+---
+# Ansible executor: applies the FULL declared set of the Ansible-owned ACI classes for one customer.
+# Every task is idempotent: cisco.aci reads the object and writes only when it differs, so an
+# unchanged object costs one read and no write. Nothing is deleted here; removals are the prune's
+# job (prune.py), which only ever touches objects stamped orchestrator:ansible.
+#
+# Run: ansible-playbook apply.yml -e desired_file=<desired.yaml> [--check]
+# desired.yaml is written by desired.py from the Ansible part of the customer's NetAsCode YAML.
+# Credentials: the TF_VAR_aci_* variables exported by load-vault-creds.sh (same source as Terraform).
+# Ownership: executor/ownership.py. Terraform-owned classes have no task here, by test.
+# EVIDENCE: see Evidence-Matrix.md; the tasks derive from the 2026-11-10 trial playbook.
+
+- name: Ansible executor (Ansible-owned ACI classes, full declared set)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - "{{ desired_file }}"
+
+  module_defaults:
+    group/cisco.aci.all:
+      host: "{{ lookup('env', 'TF_VAR_aci_url') | urlsplit('hostname') }}"
+      username: "{{ lookup('env', 'TF_VAR_aci_username') }}"
+      password: "{{ lookup('env', 'TF_VAR_aci_password') }}"
+      validate_certs: "{{ not (lookup('env', 'TF_VAR_aci_insecure') | default('true', true) | bool) }}"
+      use_proxy: false
+      timeout: 30
+      annotation: "orchestrator:ansible"
+      # info: each result includes "proposed" (the payload); cisco.aci does not implement --diff.
+      output_level: "{{ aci_output_level | default('normal') }}"
+
+  tasks:
+    # Parents first. Terraform has already applied the foundation these objects name.
+    - name: Interface selectors with their first port block (add or change)
+      cisco.aci.aci_access_port_to_interface_policy_leaf_profile:
+        interface_profile: "{{ item.profile }}"
+        access_port_selector: "{{ item.selector }}"
+        port_blk: "{{ item.block }}"
+        from_card: "{{ item.from_card }}"
+        to_card: "{{ item.to_card }}"
+        from_port: "{{ item.from_port }}"
+        to_port: "{{ item.to_port }}"
+        policy_group: "{{ item.policy_group }}"
+        interface_type: "{{ item.interface_type }}"
+        state: present
+      loop: "{{ port_selector_set }}"
+      loop_control: { label: "{{ item.profile }}/{{ item.selector }}" }
+
+    - name: Interface selector port blocks (add or change)
+      cisco.aci.aci_access_port_block_to_access_port:
+        interface_profile: "{{ item.profile }}"
+        access_port_selector: "{{ item.selector }}"
+        port_blk: "{{ item.block }}"
+        from_card: "{{ item.from_card }}"
+        to_card: "{{ item.to_card }}"
+        from_port: "{{ item.from_port }}"
+        to_port: "{{ item.to_port }}"
+        state: present
+      loop: "{{ port_block_set }}"
+      loop_control: { label: "{{ item.profile }}/{{ item.selector }}/{{ item.block }}" }
+
+    - name: Filters (add or change)
+      cisco.aci.aci_filter:
+        tenant: "{{ item.tenant }}"
+        filter: "{{ item.filter }}"
+        description: "{{ item.description | default(omit) }}"
+        state: present
+      loop: "{{ filter_set }}"
+      loop_control: { label: "{{ item.tenant }}/{{ item.filter }}" }
+
+    - name: Filter entries (add or change)
+      cisco.aci.aci_filter_entry:
+        tenant: "{{ item.tenant }}"
+        filter: "{{ item.filter }}"
+        entry: "{{ item.entry }}"
+        description: "{{ item.description | default(omit) }}"
+        ether_type: "{{ item.ether_type | default(omit) }}"
+        ip_protocol: "{{ item.ip_protocol | default(omit) }}"
+        destination_port_start: "{{ item.dest_from_port | default(omit) }}"
+        destination_port_end: "{{ item.dest_to_port | default(omit) }}"
+        source_port_start: "{{ item.source_from_port | default(omit) }}"
+        source_port_end: "{{ item.source_to_port | default(omit) }}"
+        stateful: "{{ item.stateful | default(omit) }}"
+        match_only_fragments: "{{ item.apply_to_fragments | default(omit) }}"
+        tcp_flags: "{{ item.tcp_flags | default(omit) }}"
+        icmp_msg_type: "{{ item.icmp_msg_type | default(omit) }}"
+        icmp6_msg_type: "{{ item.icmp6_msg_type | default(omit) }}"
+        arp_flag: "{{ item.arp_flag | default(omit) }}"
+        state: present
+      loop: "{{ filter_entry_set }}"
+      loop_control: { label: "{{ item.filter }}/{{ item.entry }}" }
+
+    - name: Contracts (add or change)
+      cisco.aci.aci_contract:
+        tenant: "{{ item.tenant }}"
+        contract: "{{ item.contract }}"
+        scope: "{{ item.scope | default(omit) }}"
+        description: "{{ item.description | default(omit) }}"
+        state: present
+      loop: "{{ ct_set }}"
+      loop_control: { label: "{{ item.tenant }}/{{ item.contract }}" }
+
+    - name: Contract subjects (add or change)
+      cisco.aci.aci_contract_subject:
+        tenant: "{{ item.tenant }}"
+        contract: "{{ item.contract }}"
+        subject: "{{ item.subject }}"
+        description: "{{ item.description | default(omit) }}"
+        priority: "{{ item.priority | default(omit) }}"
+        reverse_filter: "{{ item.reverse_filter_ports | default(omit) }}"
+        apply_both_direction: "{{ (item.apply_both_directions | ternary('both', 'one-way')) if item.apply_both_directions is defined else omit }}"
+        state: present
+      loop: "{{ subject_set }}"
+      loop_control: { label: "{{ item.contract }}/{{ item.subject }}" }
+
+    - name: Subject filter bindings (add)
+      cisco.aci.aci_contract_subject_to_filter:
+        tenant: "{{ item.tenant }}"
+        contract: "{{ item.contract }}"
+        subject: "{{ item.subject }}"
+        filter: "{{ item.filter }}"
+        state: present
+      loop: "{{ subject_filter_add }}"
+      loop_control: { label: "{{ item.contract }}/{{ item.subject }} -> {{ item.filter }}" }
+
+    - name: Subject service graph (set)
+      cisco.aci.aci_contract_subject_to_service_graph:
+        tenant: "{{ item.tenant }}"
+        contract: "{{ item.contract }}"
+        subject: "{{ item.subject }}"
+        service_graph: "{{ item.service_graph }}"
+        state: present
+      loop: "{{ subject_graph_set }}"
+      loop_control: { label: "{{ item.tenant }}/{{ item.contract }}/{{ item.subject }} -> {{ item.service_graph }}" }
+
+    - name: vzAny contract bindings (add)
+      cisco.aci.aci_vzany_to_contract:
+        tenant: "{{ item.tenant }}"
+        vrf: "{{ item.vrf }}"
+        contract: "{{ item.contract }}"
+        type: "{{ item.contract_type }}"
+        state: present
+      loop: "{{ vzany_contract_add }}"
+      loop_control: { label: "{{ item.tenant }}/{{ item.vrf }} {{ item.contract_type }} {{ item.contract }}" }
+
+    - name: OSPF interface policies (add or change)
+      cisco.aci.aci_interface_policy_ospf:
+        tenant: "{{ item.tenant }}"
+        ospf: "{{ item.policy }}"
+        description: "{{ item.description | default(omit) }}"
+        network_type: "{{ item.network_type }}"
+        controls: "{{ item.controls }}"
+        hello_interval: "{{ item.hello_interval | default(omit) }}"
+        dead_interval: "{{ item.dead_interval | default(omit) }}"
+        cost: "{{ item.cost | default(omit) }}"
+        priority: "{{ item.priority | default(omit) }}"
+        state: present
+      loop: "{{ ospf_policy_set }}"
+      loop_control: { label: "{{ item.tenant }}/{{ item.policy }}" }
+
+    - name: Bridge domain subnets (add)
+      cisco.aci.aci_bd_subnet:
+        tenant: "{{ item.tenant }}"
+        bd: "{{ item.bd }}"
+        gateway: "{{ item.gateway }}"
+        mask: "{{ item.mask }}"
+        scope: "{{ item.scope }}"
+        state: present
+      loop: "{{ bd_subnet_add }}"
+      loop_control: { label: "{{ item.tenant }}/{{ item.bd }} {{ item.gateway }}/{{ item.mask }}" }
+
+    - name: Application profiles (add or change)
+      cisco.aci.aci_ap:
+        tenant: "{{ item.tenant }}"
+        ap: "{{ item.ap }}"
+        description: "{{ item.description | default(omit) }}"
+        state: present
+      loop: "{{ ap_set }}"
+      loop_control: { label: "{{ item.tenant }}/{{ item.ap }}" }
+
+    - name: EPGs (add)
+      cisco.aci.aci_epg:
+        tenant: "{{ item.tenant }}"
+        ap: "{{ item.ap }}"
+        epg: "{{ item.epg }}"
+        bd: "{{ item.bd }}"
+        description: "{{ item.description | default(omit) }}"
+        state: present
+      loop: "{{ epg_add }}"
+      loop_control: { label: "{{ item.tenant }}/{{ item.ap }}/{{ item.epg }}" }
+
+    - name: EPG domain bindings (add)
+      cisco.aci.aci_epg_to_domain:
+        tenant: "{{ item.tenant }}"
+        ap: "{{ item.ap }}"
+        epg: "{{ item.epg }}"
+        domain: "{{ item.domain }}"
+        domain_type: "{{ item.domain_type }}"
+        vm_provider: "{{ item.vm_provider | default(omit) }}"
+        deploy_immediacy: "{{ item.deploy_immediacy | default(omit, true) }}"
+        resolution_immediacy: "{{ item.resolution_immediacy | default(omit, true) }}"
+        state: present
+      loop: "{{ domain_add }}"
+      loop_control: { label: "{{ item.epg }} -> {{ item.domain }}" }
+
+    - name: EPG subnets (add or change)
+      cisco.aci.aci_epg_subnet:
+        tenant: "{{ item.tenant }}"
+        ap: "{{ item.ap }}"
+        epg: "{{ item.epg }}"
+        gateway: "{{ item.gateway }}"
+        mask: "{{ item.mask }}"
+        scope: "{{ item.scope }}"
+        description: "{{ item.description | default(omit) }}"
+        state: present
+      loop: "{{ epg_subnet_add }}"
+      loop_control: { label: "{{ item.epg }} {{ item.gateway }}/{{ item.mask }}" }
+
+    - name: EPG contract bindings (add)
+      cisco.aci.aci_epg_to_contract:
+        tenant: "{{ item.tenant }}"
+        ap: "{{ item.ap }}"
+        epg: "{{ item.epg }}"
+        contract: "{{ item.contract }}"
+        contract_type: "{{ item.contract_type }}"
+        state: present
+      loop: "{{ contract_add }}"
+      loop_control: { label: "{{ item.epg }} {{ item.contract_type }} {{ item.contract }}" }
+
+    - name: EPG static paths (add)
+      cisco.aci.aci_static_binding_to_epg:
+        tenant: "{{ item.tenant }}"
+        ap: "{{ item.ap }}"
+        epg: "{{ item.epg }}"
+        encap_id: "{{ item.encap }}"
+        interface_type: switch_port
+        interface_mode: "{{ item.mode }}"
+        pod_id: "{{ item.pod }}"
+        leafs: "{{ item.node }}"
+        interface: "{{ item.module }}/{{ item.port }}"
+        state: present
+      loop: "{{ static_path_add }}"
+      loop_control: { label: "{{ item.epg }} node-{{ item.node }} eth{{ item.module }}/{{ item.port }} vlan-{{ item.encap }}" }
+
+    - name: Match rules (add or change)
+      cisco.aci.aci_match_rule:
+        tenant: "{{ item.tenant }}"
+        match_rule: "{{ item.match_rule }}"
+        description: "{{ item.description | default(omit) }}"
+        state: present
+      loop: "{{ match_rule_set }}"
+      loop_control: { label: "{{ item.tenant }}/{{ item.match_rule }}" }
+
+    - name: Match rule prefixes (add or change)
+      cisco.aci.aci_match_route_destination:
+        tenant: "{{ item.tenant }}"
+        match_rule: "{{ item.match_rule }}"
+        ip: "{{ item.ip }}"
+        aggregate: "{{ item.aggregate | default(omit) }}"
+        from_prefix_length: "{{ item.from_prefix_length | default(omit) }}"
+        to_prefix_length: "{{ item.to_prefix_length | default(omit) }}"
+        description: "{{ item.description | default(omit) }}"
+        state: present
+      loop: "{{ match_prefix_set }}"
+      loop_control: { label: "{{ item.match_rule }} {{ item.ip }}" }
+
+    - name: L3Outs (add or change)
+      cisco.aci.aci_l3out:
+        tenant: "{{ item.tenant }}"
+        l3out: "{{ item.l3out }}"
+        vrf: "{{ item.vrf }}"
+        domain: "{{ item.domain | default(omit) }}"
+        description: "{{ item.description | default(omit) }}"
+        l3protocol: "{{ item.l3protocol | default(omit) }}"
+        ospf: "{{ item.ospf | default(omit) }}"
+        state: present
+      loop: "{{ l3out_set }}"
+      loop_control: { label: "{{ item.tenant }}/{{ item.l3out }}" }
+
+    - name: Bridge domain to L3Out links (add)
+      cisco.aci.aci_bd_to_l3out:
+        tenant: "{{ item.tenant }}"
+        bd: "{{ item.bd }}"
+        l3out: "{{ item.l3out }}"
+        state: present
+      loop: "{{ bd_l3out_add }}"
+      loop_control: { label: "{{ item.tenant }}/{{ item.bd }} -> {{ item.l3out }}" }
+
+    - name: Route control profiles (add or change)
+      cisco.aci.aci_route_control_profile:
+        tenant: "{{ item.tenant }}"
+        l3out: "{{ item.l3out }}"
+        route_control_profile: "{{ item.profile }}"
+        policy_type: "{{ item.type }}"
+        description: "{{ item.description | default(omit) }}"
+        state: present
+      loop: "{{ rcp_set }}"
+      loop_control: { label: "{{ item.l3out }}/{{ item.profile }}" }
+
+    - name: Route control contexts (add or change)
+      cisco.aci.aci_route_control_context:
+        tenant: "{{ item.tenant }}"
+        l3out: "{{ item.l3out }}"
+        route_control_profile: "{{ item.profile }}"
+        route_control_context: "{{ item.context }}"
+        action: "{{ item.action | default(omit) }}"
+        order: "{{ item.order | default(omit) }}"
+        match_rule: "{{ item.match_rule | default(omit) }}"
+        description: "{{ item.description | default(omit) }}"
+        state: present
+      loop: "{{ rctx_set }}"
+      loop_control: { label: "{{ item.profile }}/{{ item.context }}" }
+
+    # qos_class is set to the provider's default: the module's own default is level3.
+
+    - name: External EPGs (add or change)
+      cisco.aci.aci_l3out_extepg:
+        tenant: "{{ item.tenant }}"
+        l3out: "{{ item.l3out }}"
+        extepg: "{{ item.extepg }}"
+        description: "{{ item.description | default(omit) }}"
+        qos_class: unspecified
+        route_control_profiles: "{{ item.route_control_profiles | default(omit) }}"
+        state: present
+      loop: "{{ extepg_set }}"
+      loop_control: { label: "{{ item.l3out }}/{{ item.extepg }}" }
+
+    - name: L3Out node profiles (add or change)
+      cisco.aci.aci_l3out_logical_node_profile:
+        tenant: "{{ item.tenant }}"
+        l3out: "{{ item.l3out }}"
+        node_profile: "{{ item.node_profile }}"
+        description: "{{ item.description | default(omit) }}"
+        state: present
+      loop: "{{ np_set }}"
+      loop_control: { label: "{{ item.l3out }}/{{ item.node_profile }}" }
+
+    - name: L3Out nodes (add or change)
+      cisco.aci.aci_l3out_logical_node:
+        tenant: "{{ item.tenant }}"
+        l3out: "{{ item.l3out }}"
+        node_profile: "{{ item.node_profile }}"
+        pod_id: "{{ item.pod }}"
+        node_id: "{{ item.node }}"
+        router_id: "{{ item.router_id | default(omit) }}"
+        router_id_as_loopback: "{{ item.router_id_as_loopback | default(omit) }}"
+        state: present
+      loop: "{{ node_set }}"
+      loop_control: { label: "{{ item.l3out }}/{{ item.node_profile }} node-{{ item.node }}" }
+
+    - name: L3Out interface profiles (add or change)
+      cisco.aci.aci_l3out_logical_interface_profile:
+        tenant: "{{ item.tenant }}"
+        l3out: "{{ item.l3out }}"
+        node_profile: "{{ item.node_profile }}"
+        interface_profile: "{{ item.interface_profile }}"
+        description: "{{ item.description | default(omit) }}"
+        state: present
+      loop: "{{ ifp_set }}"
+      loop_control: { label: "{{ item.l3out }}/{{ item.node_profile }}/{{ item.interface_profile }}" }
+
+    - name: L3Out interfaces (add or change)
+      cisco.aci.aci_l3out_interface:
+        tenant: "{{ item.tenant }}"
+        l3out: "{{ item.l3out }}"
+        node_profile: "{{ item.node_profile }}"
+        interface_profile: "{{ item.interface_profile }}"
+        pod_id: "{{ item.pod }}"
+        node_id: "{{ item.node }}"
+        path_ep: "eth{{ item.module }}/{{ item.port }}"
+        interface_type: "{{ item.interface_type }}"
+        address: "{{ item.address | default(omit) }}"
+        encap: "{{ item.encap | default(omit) }}"
+        mode: "{{ item.mode | default(omit) }}"
+        mtu: "{{ item.mtu | default(omit) }}"
+        state: present
+      loop: "{{ intf_set }}"
+      loop_control: { label: "{{ item.l3out }} node-{{ item.node }} eth{{ item.module }}/{{ item.port }}" }
+
+    - name: L3Out per-interface OSPF policy (add or change)
+      cisco.aci.aci_l3out_logical_interface_profile_ospf_policy:
+        tenant: "{{ item.tenant }}"
+        l3out: "{{ item.l3out }}"
+        node_profile: "{{ item.node_profile }}"
+        interface_profile: "{{ item.interface_profile }}"
+        ospf_policy: "{{ item.policy | default(omit) }}"
+        state: present
+      loop: "{{ ospfif_set }}"
+      loop_control: { label: "{{ item.l3out }}/{{ item.node_profile }}/{{ item.interface_profile }}" }
+
+    - name: External EPG contract bindings (add)
+      cisco.aci.aci_l3out_extepg_to_contract:
+        tenant: "{{ item.tenant }}"
+        l3out: "{{ item.l3out }}"
+        extepg: "{{ item.extepg }}"
+        contract: "{{ item.contract }}"
+        contract_type: "{{ item.contract_type }}"
+        state: present
+      loop: "{{ extepg_contract_add }}"
+      loop_control: { label: "{{ item.l3out }}/{{ item.extepg }} {{ item.contract_type }} {{ item.contract }}" }
+
+    - name: External EPG subnets (add or change)
+      cisco.aci.aci_l3out_extsubnet:
+        tenant: "{{ item.tenant }}"
+        l3out: "{{ item.l3out }}"
+        extepg: "{{ item.extepg }}"
+        network: "{{ item.network }}"
+        scope: "{{ item.scope | default(omit) }}"
+        aggregate: "{{ item.aggregate | default(omit) }}"
+        state: present
+      loop: "{{ extsubnet_set }}"
+      loop_control: { label: "{{ item.l3out }}/{{ item.extepg }} {{ item.network }}" }
+
+    - name: L3Out static routes (add or change)
+      cisco.aci.aci_l3out_static_routes:
+        tenant: "{{ item.tenant }}"
+        l3out: "{{ item.l3out }}"
+        logical_node: "{{ item.node_profile }}"
+        pod_id: "{{ item.pod }}"
+        node_id: "{{ item.node }}"
+        prefix: "{{ item.prefix }}"
+        preference: "{{ item.preference }}"
+        bfd: "{{ item.bfd }}"
+        description: "{{ item.description | default(omit) }}"
+        state: present
+      loop: "{{ static_route_set }}"
+      loop_control: { label: "{{ item.l3out }} node-{{ item.node }} {{ item.prefix }}" }
+
+    - name: L3Out static route next hops (add or change)
+      cisco.aci.aci_l3out_static_routes_nexthop:
+        tenant: "{{ item.tenant }}"
+        l3out: "{{ item.l3out }}"
+        node_profile: "{{ item.node_profile }}"
+        pod_id: "{{ item.pod }}"
+        node_id: "{{ item.node }}"
+        prefix: "{{ item.prefix }}"
+        nexthop: "{{ item.nexthop }}"
+        preference: "{{ item.preference | default(omit) }}"
+        state: present
+      loop: "{{ static_nh_set }}"
+      loop_control: { label: "{{ item.prefix }} via {{ item.nexthop }}" }
+
+    - name: L3Out BGP peers (add or change)
+      cisco.aci.aci_l3out_bgp_peer:
+        tenant: "{{ item.tenant }}"
+        l3out: "{{ item.l3out }}"
+        node_profile: "{{ item.node_profile }}"
+        interface_profile: "{{ item.interface_profile }}"
+        pod_id: "{{ item.pod }}"
+        node_id: "{{ item.node }}"
+        path_ep: "eth{{ item.module }}/{{ item.port }}"
+        peer_ip: "{{ item.peer_ip }}"
+        remote_asn: "{{ item.remote_as }}"
+        local_as_number: "{{ item.local_as }}"
+        admin_state: "{{ item.admin_state }}"
+        ttl: "{{ item.ttl }}"
+        weight: "{{ item.weight }}"
+        allow_self_as_count: "{{ item.allowed_self_as_count }}"
+        state: present
+      loop: "{{ bgp_peer_set }}"
+      loop_control: { label: "{{ item.l3out }} peer {{ item.peer_ip }}" }

@@ -1,0 +1,238 @@
+"""Ansible executor: ownership table, YAML split, full declared set, prune and audit decisions."""
+import copy
+import re
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+EXEC = ROOT / "platform" / "ansible" / "aci" / "executor"
+sys.path.insert(0, str(EXEC))
+import desired  # noqa: E402
+import ownership  # noqa: E402
+import prune  # noqa: E402
+
+LAB = ROOT / "platform" / "netascode" / "aci" / "tenants.yaml"
+PLAYBOOK = (EXEC / "apply.yml").read_text(encoding="utf-8")
+
+
+def _doc():
+    return {"apic": {
+        "access_policies": {
+            "l3_domains": [{"name": "Dom_A"}],
+            "access_port_profiles": [{"name": "Leaf1_IntProf", "selectors": [
+                {"name": "Hosts", "policy_group": "Host_IPG", "selector_type": "range",
+                 "blocks": [{"name": "blk1", "from_card": 1, "to_card": 1, "from_port": 5, "to_port": 6}]}]}],
+        },
+        "tenants": [{
+            "name": "acme",
+            "vrfs": [{"name": "V1", "preferred_group": True,
+                      "vzany": {"provided_contracts": ["Ct1"], "consumed_contracts": []}}],
+            "bridge_domains": [{"name": "BD1", "vrf": "V1", "arp_flooding": True, "l3outs": ["Out1"],
+                                "subnets": [{"ip": "10.1.1.1/24", "private": True}]}],
+            "application_profiles": [{"name": "AP1", "endpoint_groups": [
+                {"name": "EPG1", "bridge_domain": "BD1", "provided_contracts": ["Ct1"],
+                 "subnets": [{"ip": "10.1.2.1/24", "scope": ["shared"]}],
+                 "domains": [{"name": "Phys1", "domain_type": "physical"},
+                             {"name": "VMM1", "domain_type": "vmm"}],
+                 "static_paths": [{"pod_id": 1, "node_id": 101, "module": 1, "port": 7, "encap": "vlan-100"}]}]}],
+            "filters": [{"name": "F1", "entries": [{"name": "http", "ether_type": "ip", "ip_protocol": "tcp",
+                                                    "dest_from_port": "80", "dest_to_port": "80"}]}],
+            "contracts": [{"name": "Ct1", "scope": "context",
+                           "subjects": [{"name": "S1", "filters": ["F1"], "service_graph": "G1"}]}],
+            "l3outs": [{"name": "Out1", "vrf": "V1", "domain": "Dom_B", "protocol": "ospf",
+                        "ospf_interfaces": [{"area": "0.0.0.1", "policy": "Pol_inferred",
+                                             "interface_key": "NP/IP"}],
+                        "node_profiles": [{"name": "NP", "interface_profiles": [{"name": "IP"}]}]}],
+            "services": {"devices": []},
+        }],
+    }}
+
+
+# ---- ownership and split ----
+
+def test_owner_of_foundation_and_leaf_classes():
+    for cls in ("fvTenant", "fvCtx", "fvBD", "infraAccPortGrp", "fvnsVlanInstP", "vnsLDevVip"):
+        assert ownership.owner(cls) == ownership.TERRAFORM
+    for cls in ("fvAEPg", "fvRsPathAtt", "fvSubnet", "vzBrCP", "l3extOut", "infraHPortS", "fvRsBDToOut"):
+        assert ownership.owner(cls) == ownership.ANSIBLE
+
+
+def test_split_leaves_no_ansible_content_in_the_terraform_part():
+    tf, ans = ownership.split(_doc())
+    assert ownership.crossing_references(tf) == []
+    t = tf["apic"]["tenants"][0]
+    assert set(t) == {"name", "vrfs", "bridge_domains", "services"}
+    assert t["bridge_domains"] == [{"name": "BD1", "vrf": "V1", "arp_flooding": True}]
+    assert t["vrfs"] == [{"name": "V1", "preferred_group": True}]  # vzAny switch stays, its contracts go
+    assert tf["apic"]["access_policies"]["access_port_profiles"] == [{"name": "Leaf1_IntProf"}]
+    a = ans["apic"]["tenants"][0]
+    assert a["bridge_domains"][0] == {"name": "BD1", "l3outs": ["Out1"],
+                                      "subnets": [{"ip": "10.1.1.1/24", "private": True}]}
+    assert "arp_flooding" not in str(ans)  # no Terraform attribute travels to Ansible
+
+
+def test_split_declares_the_l3_domains_terraform_used_to_infer():
+    tf, _ = ownership.split(_doc())
+    assert tf["apic"]["access_policies"]["l3_domains"] == [{"name": "Dom_A"}, {"name": "Dom_B"}]
+
+
+def test_split_does_not_modify_its_input():
+    doc = _doc()
+    before = copy.deepcopy(doc)
+    ownership.split(doc)
+    assert doc == before
+
+
+def test_crossing_reference_is_reported():
+    tf, _ = ownership.split(_doc())
+    tf["apic"]["tenants"][0]["bridge_domains"][0]["l3outs"] = ["Out1"]
+    assert ownership.crossing_references(tf) == ["acme/BD1: l3outs"]
+
+
+def test_lab_document_splits_cleanly_and_is_fully_supported():
+    nac = yaml.safe_load(LAB.read_text(encoding="utf-8"))
+    tf, d, unsupported = desired.build(nac)
+    assert unsupported == []
+    assert ownership.crossing_references(tf) == []
+    assert sum(len(v) for v in d.values()) > 0
+
+
+# ---- the playbook and the table agree ----
+
+def test_playbook_loops_over_exactly_the_declared_kinds():
+    looped = set(re.findall(r'loop: "\{\{ ([a-z0-9_]+)', PLAYBOOK))
+    assert looped == set(desired.KINDS)
+
+
+def test_playbook_has_no_task_for_a_terraform_class_and_never_deletes():
+    modules = set(re.findall(r"cisco\.aci\.(aci_[a-z0-9_]+):", PLAYBOOK))
+    terraform_modules = {"aci_tenant", "aci_vrf", "aci_bd", "aci_vlan_pool", "aci_vlan_pool_encap_block",
+                         "aci_domain", "aci_domain_to_vlan_pool", "aci_aep", "aci_aep_to_domain",
+                         "aci_interface_policy_leaf_policy_group", "aci_interface_policy_leaf_profile",
+                         "aci_switch_policy_leaf_profile", "aci_switch_leaf_selector",
+                         "aci_interface_policy_cdp", "aci_interface_policy_lldp",
+                         "aci_interface_policy_port_channel", "aci_switch_policy_vpc_protection_group"}
+    assert modules and not (modules & terraform_modules)
+    assert "state: absent" not in PLAYBOOK
+    assert 'annotation: "orchestrator:ansible"' in PLAYBOOK
+
+
+# ---- the full declared set ----
+
+def test_full_set_covers_every_ansible_object_of_the_document():
+    _, d, unsupported = desired.build(_doc())
+    assert unsupported == []
+    assert [i["ap"] for i in d["ap_set"]] == ["AP1"]
+    assert [i["epg"] for i in d["epg_add"]] == ["EPG1"]
+    assert {(i["domain"], i["domain_type"]) for i in d["domain_add"]} == {("Phys1", "phys"), ("VMM1", "vmm")}
+    assert d["epg_subnet_add"][0]["scope"] == ["shared"]
+    assert d["bd_l3out_add"] == [{"tenant": "acme", "bd": "BD1", "l3out": "Out1"}]
+    assert d["vzany_contract_add"] == [{"tenant": "acme", "vrf": "V1", "contract": "Ct1", "contract_type": "provider"}]
+    assert d["subject_graph_set"][0]["service_graph"] == "G1"
+    assert [p["policy"] for p in d["ospf_policy_set"]] == ["Pol_inferred"]  # no longer inferred by Terraform
+    assert len(d["port_selector_set"]) == 1 and d["port_selector_set"][0]["policy_group"] == "Host_IPG"
+
+
+def test_full_set_is_deterministic():
+    assert desired.build(_doc())[1] == desired.build(_doc())[1]
+
+
+def test_unknown_ansible_content_is_refused_not_skipped():
+    doc = _doc()
+    doc["apic"]["tenants"][0]["application_profiles"][0]["endpoint_security_groups"] = [{"name": "ESG1"}]
+    _, _, unsupported = desired.build(doc)
+    assert any("application profile attributes" in u for u in unsupported)
+    doc = _doc()
+    doc["apic"]["tenants"][0]["vrfs"][0]["vzany"]["match_type"] = "All"
+    assert any("vzAny keys" in u for u in desired.build(doc)[2])
+
+
+def test_every_object_has_one_dn_inside_the_customer_scope():
+    doc = _doc()
+    _, d, _ = desired.build(doc)
+    dns = [dn for dn, _ in desired.objects(d)]
+    assert len(dns) == len(set(dns))
+    scope = tuple(desired.scope(doc))
+    assert scope == ("uni/tn-acme/", "uni/infra/accportprof-Leaf1_IntProf/")
+    assert all(dn.startswith(scope) for dn in dns)
+    for expected in ("uni/tn-acme/ap-AP1", "uni/tn-acme/BD-BD1/rsBDToOut-Out1",
+                     "uni/tn-acme/ap-AP1/epg-EPG1/rsdomAtt-[uni/vmmp-VMware/dom-VMM1]",
+                     "uni/tn-acme/ap-AP1/epg-EPG1/subnet-[10.1.2.1/24]",
+                     "uni/tn-acme/ctx-V1/any/rsanyToProv-Ct1",
+                     "uni/tn-acme/brc-Ct1/subj-S1/rsSubjGraphAtt",
+                     "uni/infra/accportprof-Leaf1_IntProf/hports-Hosts-typ-range"):
+        assert expected in dns
+
+
+def test_system_tenants_are_never_in_scope():
+    doc = _doc()
+    doc["apic"]["tenants"].append({"name": "common"})
+    assert not any("tn-common" in s for s in desired.scope(doc))
+
+
+# ---- prune and audit ----
+
+SCOPE = ["uni/tn-acme/"]
+A, T = "orchestrator:ansible", "orchestrator:terraform"
+
+
+def _o(cls, dn, annotation=A):
+    return {"class": cls, "dn": dn, "annotation": annotation}
+
+
+def test_prune_takes_stamped_undeclared_objects_only():
+    found = [_o("fvAEPg", "uni/tn-acme/ap-AP1/epg-KEEP"),
+             _o("fvAEPg", "uni/tn-acme/ap-AP1/epg-GONE"),
+             _o("fvAEPg", "uni/tn-acme/ap-AP1/epg-HAND", ""),
+             _o("fvAEPg", "uni/tn-acme/ap-AP1/epg-TF", T)]
+    plan = prune.decide(["uni/tn-acme/ap-AP1/epg-KEEP"], SCOPE, found)
+    assert [o["dn"] for o in plan["prune"]] == ["uni/tn-acme/ap-AP1/epg-GONE"]
+    assert [o["dn"] for o in plan["foreign"]] == ["uni/tn-acme/ap-AP1/epg-HAND", "uni/tn-acme/ap-AP1/epg-TF"]
+    assert plan["adopt"] == []
+
+
+def test_prune_lists_only_the_top_of_a_removed_subtree_children_first():
+    found = [_o("fvAp", "uni/tn-acme/ap-OLD"),
+             _o("fvAEPg", "uni/tn-acme/ap-OLD/epg-E"),
+             _o("fvRsPathAtt", "uni/tn-acme/ap-OLD/epg-E/rspathAtt-[x]"),
+             _o("fvRsPathAtt", "uni/tn-acme/ap-AP1/epg-KEEP/rspathAtt-[y]"),
+             _o("vzBrCP", "uni/tn-acme/brc-OLD")]
+    plan = prune.decide(["uni/tn-acme/ap-AP1/epg-KEEP"], SCOPE, found)
+    assert [o["dn"] for o in plan["prune"]] == ["uni/tn-acme/ap-AP1/epg-KEEP/rspathAtt-[y]",
+                                               "uni/tn-acme/ap-OLD", "uni/tn-acme/brc-OLD"]
+
+
+def test_declared_object_without_the_stamp_is_adopted_not_foreign():
+    plan = prune.decide(["uni/tn-acme/flt-F1"], SCOPE, [_o("vzFilter", "uni/tn-acme/flt-F1", T)])
+    assert [o["dn"] for o in plan["adopt"]] == ["uni/tn-acme/flt-F1"]
+    assert plan["prune"] == plan["foreign"] == []
+
+
+def test_prune_never_leaves_the_scope_or_the_prunable_classes():
+    found = [_o("fvAEPg", "uni/tn-other/ap-A/epg-E"),      # another customer
+             _o("fvBD", "uni/tn-acme/BD-BD9"),             # Terraform's class
+             _o("fvRsBd", "uni/tn-acme/ap-AP1/epg-KEEP/rsbd")]  # helper child
+    plan = prune.decide(["uni/tn-acme/ap-AP1/epg-KEEP"], SCOPE, found)
+    assert plan == {"prune": [], "foreign": [], "adopt": []}
+
+
+def test_empty_input_never_prunes():
+    with pytest.raises(ValueError, match="no declared objects"):
+        prune.decide([], SCOPE, [_o("fvAEPg", "uni/tn-acme/ap-AP1/epg-E")])
+    with pytest.raises(ValueError, match="empty scope"):
+        prune.decide(["uni/tn-acme/flt-F1"], [], [])
+
+
+def test_declared_object_outside_the_scope_is_refused():
+    with pytest.raises(ValueError, match="outside the customer's scope"):
+        prune.decide(["uni/tn-other/flt-F1"], SCOPE, [])
+
+
+def test_prune_refuses_to_take_a_hand_made_object_down_with_its_parent():
+    found = [_o("fvAEPg", "uni/tn-acme/ap-AP1/epg-GONE"),
+             _o("fvRsPathAtt", "uni/tn-acme/ap-AP1/epg-GONE/rspathAtt-[hand]", "")]
+    with pytest.raises(ValueError, match="not made by the platform"):
+        prune.decide(["uni/tn-acme/flt-F1"], SCOPE, found)
