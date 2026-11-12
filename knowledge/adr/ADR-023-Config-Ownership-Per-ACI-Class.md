@@ -1,0 +1,139 @@
+---
+type: adr
+domain: aci
+status: proposed
+tags: [ownership, terraform, ansible, day-2, drift]
+owner: platform-engineering-team
+last_updated: 2026-11-12
+---
+
+# ADR-023 — One Owner per ACI Class: Terraform Foundation, Ansible Leaves
+
+**Status:** Proposed. The executor, the prune and the migration are built and were run on a
+throwaway tenant; nothing is wired into a pipeline and the lab's Terraform state is unchanged.
+Adoption, and the one-time migration, await team acceptance.
+
+**Date:** 2026-11-12
+
+**Related:** ADR-001 (Nautobot is the source of truth), ADR-003 (Ansible's role; this ADR widens
+it for the classes listed here), ADR-018, ADR-019, ADR-020.
+
+---
+
+## Context
+
+Every ACI object is written by Terraform today. The platform's users also want Day-2 changes
+(static paths, EPGs, subnets, contracts, L3Out routing) applied by Ansible, and people will keep
+making some changes in the APIC GUI.
+
+Two trials preceded this decision:
+
+- **2026-11-07, Ansible for Day-2 on objects Terraform also manages:** Terraform could not see
+  Ansible's work; adopted objects showed as "will be created"; GUI edits were mislabelled.
+- **2026-11-10, shared objects with a Terraform sync step after each Ansible run (five runs):** it
+  worked, but only with six tolerated import artifacts of provider 2.20.0 and "adoption by create"
+  for two resource types that cannot be imported safely. Each provider upgrade could change that
+  list, and Terraform still ran after every change.
+
+A separate risk applies to anything in a Terraform state: when the state and the APIC disagree
+(provider or APIC upgrade, a value the APIC rewrites, a GUI edit), the next plan either reverts
+the setting or **replaces** the object. In ACI a replace deletes every child. This was measured
+here: an imported `aci_match_rule` was planned for replacement only because of how its state was
+written.
+
+## Decision
+
+**Each ACI class has exactly one writer, for the object's whole life.** The table lives in code:
+[`platform/ansible/aci/executor/ownership.py`](../../platform/ansible/aci/executor/ownership.py).
+
+| Owner | Classes |
+|---|---|
+| **Terraform** | Tenant, VRF and its policy relations, vzAny (preferred group), VRF route leaks, bridge domain and its attributes, BGP / OSPF timers, route-tag, ND and DPP policies, L4-L7 devices, service graphs and PBR, VLAN pools, domains, AEPs, interface policies, policy groups, interface and switch profiles, vPC domains, everything under fabric, management and AAA |
+| **Ansible** | BD subnets, the BD's link to an L3Out, application profiles, EPGs with their domain, static-path and contract bindings and subnets, filters and entries, contracts, subjects and their filters and service graph, vzAny's contract bindings, the whole L3Out subtree (external EPGs, subnets, node and interface profiles, interfaces, static routes, BGP peers, OSPF, route control), the tenant policies only L3Outs use (OSPF interface policy, match rules), interface selectors and port blocks |
+
+Rules that decide a class:
+
+1. Ownership flows downwards: a Terraform object may contain Ansible children, never the reverse.
+2. References point to Terraform or stay inside Ansible.
+3. A relation held as an attribute of a Terraform resource is Terraform's, unless the resource
+   leaves it undeclared.
+4. Ansible owns a class only where `cisco.aci` (3.0.0) or `aci_rest` covers it.
+5. One owner for life: Day-0 and Day-2 alike.
+
+**How Ansible runs.** Every run applies the **full declared set** of its classes for one customer.
+Each `cisco.aci` task reads the object and writes only when it differs, so an unchanged object
+costs a read. There is no delta and no "last deployed" file. Deletions are a separate step, the
+**prune**: an object of a prunable class, inside the customer's scope, labelled
+`orchestrator:ansible`, that the YAML no longer declares, is deleted. The label is the memory.
+The prune never touches an unlabelled object, never leaves the scope, and refuses an empty input.
+
+**Hand-made objects** (no label) are reported as *foreign* and never deleted. A GUI change is never
+copied into Nautobot silently; a person may approve it and enter it through the MCP tools
+(ADR-001's "reported, never silently imported").
+
+**Pipeline order:** generate → split by owner → Terraform plan and Ansible dry run with prune plan
+→ one approval → prune → Terraform apply → Ansible apply → fault check.
+
+## Consequences
+
+- The delete-and-recreate risk of a Terraform state no longer applies to the leaf objects, which
+  change most often and are the ones people touch by hand. It remains for the foundation.
+- Terraform's plan no longer shows leaf changes. The reviewer reads two outputs before approving.
+- Two tools must be run, pinned and tested. `cisco.aci` is pinned to 3.0.0.
+- Settings a task does not declare are not checked. Each task must declare every setting that matters.
+- An object added by hand is found only by the foreign-object report.
+- Tearing down a whole customer needs two passes: leaves out of Nautobot first, then the foundation.
+
+## Alternatives considered
+
+- **Terraform only, manual changes allowed outside its objects.** Simplest; one writer. Keeps the
+  replace risk for every class and needs imports for existing or hand-made objects.
+- **Shared objects with a sync step** (the 2026-11-10 trial). Works, but depends on
+  provider-version-specific import behaviour.
+- **Ansible for everything.** No state anywhere; loses Terraform's dependency ordering for the
+  foundation.
+- **Contracts stay with Terraform.** Fewer moves; rejected because contract changes are routine
+  Day-2 work.
+
+## Evidence
+
+All on the lab APIC simulator, throwaway tenants, local Terraform state, Terraform 1.9.8, provider
+2.20.0, `cisco.aci` 3.0.0, fault snapshot before and after. Faults while deployed were only the
+simulator's "node does not exist" kinds (F1298, F0699, F1299, F0749).
+
+| Date | What | Result | Level |
+|---|---|---|---|
+| 2026-11-11 | Rule 3 for `aci_bridge_domain.relation_fv_rs_bd_to_out` (tenant `evalown`) | Undeclared: plan "No changes", link kept; links labelled for Ansible ignored; a BD attribute update left them untouched (same `modTs`) | live-verified (apply + destroy) |
+| 2026-10-15 | Rule 3 for `aci_any` contract relations | Evidence-Matrix §2 item 13 | live-verified |
+| 2026-11-11 | Executor on tenant `evalansible`: Terraform foundation (8), Ansible leaves (76) | Repeat run and `--check` changed 0; Terraform re-plan "No changes"; prune removed the 10 undeclared top objects; a hand-made static path reported foreign and kept; faults 25 → 25 after destroy | live-verified (apply + prune + destroy) |
+| 2026-11-12 | Migration rehearsal: Terraform built all 93 resources from the unsplit YAML; 73 addresses removed with `terraform state rm`; Ansible adopted | Terraform plan: no resource change (one output); 165 objects compared before and after: none added or removed, 0 attribute changes, 83 labels terraform → ansible; repeat changed 0; prune 0, foreign 0 | live-verified (rehearsal, not the CI state) |
+| 2026-11-12 | Ownership table, split, declared set, prune decisions, migration addresses, pipeline templates | 31 unit tests | unit-tested |
+
+Found and fixed during the runs: `unspecified` for OSPF controls and static-route BFD, and OSPF
+area `0.0.0.0`, changed on every run (the APIC stores an empty value and `backbone`);
+`cisco.aci` writes no label on an external EPG's route-profile binding, so it takes its external
+EPG's label.
+
+## Not covered yet
+
+The executor **refuses** a YAML that contains any of these, rather than skipping them:
+
+- Endpoint security groups; EIGRP; L3Out loopbacks, vPC and floating-SVI interfaces; BFD, PIM,
+  IGMP and custom-QoS interface sub-policies and their tenant policies; BGP best-path and route
+  summarization policies; route-control set rules; filter entries with several TCP flags or DSCP.
+- Not run live, unit-tested only: a subject's service graph, EPG bindings to a VMM domain, vzAny
+  contract bindings through the playbook's own task (their DN and the Terraform side are proven).
+- Clearing an OSPF control or a static-route BFD setting that was set before (the task omits
+  `unspecified`).
+- The L4-L7 device selection policy still lives in Terraform and names its contract by label; the
+  table assigns it to Ansible. Until it moves, a contract a device selection policy names must not
+  be deleted or renamed.
+- The BD `description` from the YAML is not mapped in `aci_bridge_domain` (pre-existing, unrelated).
+
+## Not built
+
+- Wiring into the pipeline and the one-time state migration:
+  [runbook](../runbooks/ACI-Move-Leaf-Classes-To-Ansible.md), prepared, not executed.
+- A scheduled dry run per customer; the plan check that blocks a Terraform delete-and-recreate;
+  an exact provider pin (`providers.tf` allows `~> 2.0` and the lock file is gitignored);
+  approved adoption of GUI changes into Nautobot; customer isolation for more than one customer.

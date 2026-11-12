@@ -255,3 +255,91 @@ stages:
     paths:
       - "${KNOWLEDGE_CAPTURE_PATH}"
     expire_in: "1 month"
+
+# ---------------------------------------------------------------------------
+# One owner per ACI class (ADR-023, proposed 2026-11-11) -- PREPARED, NOT WIRED.
+#
+# No job extends or references the four templates below. Wiring them, and the
+# one-time move of the leaf classes out of the Terraform state, is the runbook
+# knowledge/runbooks/ACI-Move-Leaf-Classes-To-Ansible.md, and needs approval.
+# tests/unit/test_owner_split_pipeline.py fails if an active job starts using
+# them without that test being changed on purpose.
+#
+# Order once wired: generate -> owner_split -> terraform plan (Terraform part)
+# + ansible_owner_plan (dry run and prune plan) -> ONE approval -> prune ->
+# terraform apply -> ansible_owner_apply -> fault check.
+#
+# EVIDENCE: unit-tested (structure only) -- never run in CI. The scripts they
+# call are live-verified on a throwaway tenant (see ADR-023).
+# ---------------------------------------------------------------------------
+
+# Splits the generated YAML by owner. Publishes the Terraform part (the only
+# file `terraform plan` may read once wired) and Ansible's full declared set.
+# Exit 3 stops the pipeline: the YAML holds Ansible-owned content the playbook
+# has no task for, and a part silently skipped would be an object nobody owns.
+.owner_split:
+  stage: policy
+  image: "python:3.12-slim"
+  before_script:
+    - pip install --quiet --no-cache-dir PyYAML
+  script:
+    - python3 platform/ansible/aci/executor/desired.py "${NETASCODE_YAML}" ansible-desired.yaml terraform-part.yaml
+  artifacts:
+    paths:
+      - ansible-desired.yaml
+      - terraform-part.yaml
+    expire_in: "1 week"
+
+# Read-only. Shows the reviewer, before the gate, what Ansible would change
+# (--check) and what the prune would delete, what is foreign, what it adopts.
+# The prune plan is an artifact: after approval exactly this file is applied,
+# the same way the saved tfplan is.
+.ansible_owner_plan:
+  stage: plan
+  image: "python:3.12-slim"
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq curl >/dev/null
+    - pip install --quiet --no-cache-dir "ansible-core>=2.16,<2.19" PyYAML
+    - ansible-galaxy collection install "cisco.aci:==3.0.0"
+    - . "${TERRAFORM_DIR}/scripts/load-vault-creds.sh"
+  script:
+    - python3 platform/ansible/aci/executor/prune.py plan ansible-desired.yaml ansible-prune-plan.json | tee ansible-prune-plan.txt
+    - cd platform/ansible/aci/executor
+    - ansible-playbook apply.yml --check -e desired_file="${CI_PROJECT_DIR}/ansible-desired.yaml" | tee "${CI_PROJECT_DIR}/ansible-check.txt"
+  resource_group: "terraform-${POLICY_DOMAIN}-${CI_ENVIRONMENT_NAME}"
+  artifacts:
+    when: always
+    paths:
+      - ansible-prune-plan.json
+      - ansible-prune-plan.txt
+      - ansible-check.txt
+    expire_in: "1 week"
+
+# Script only: to be placed in the approved apply job BEFORE `terraform apply`
+# (`- !reference [.ansible_owner_prune, script]`), after the APIC backup.
+# Ansible's removals go first, so nothing of Ansible's still uses a Terraform
+# object that the same run deletes (measured 2026-11-11: the APIC refuses to
+# delete a domain an EPG still binds).
+.ansible_owner_prune:
+  script:
+    - python3 "${CI_PROJECT_DIR}/platform/ansible/aci/executor/prune.py" apply "${CI_PROJECT_DIR}/ansible-prune-plan.json"
+
+# After Terraform's apply: every Terraform object an Ansible object names now
+# exists. Applies the full declared set; unchanged objects cost one read.
+.ansible_owner_apply:
+  stage: configure
+  image: "python:3.12-slim"
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq curl >/dev/null
+    - pip install --quiet --no-cache-dir "ansible-core>=2.16,<2.19" PyYAML
+    - ansible-galaxy collection install "cisco.aci:==3.0.0"
+    - . "${TERRAFORM_DIR}/scripts/load-vault-creds.sh"
+  script:
+    - cd platform/ansible/aci/executor
+    - ansible-playbook apply.yml -e desired_file="${CI_PROJECT_DIR}/ansible-desired.yaml" | tee "${CI_PROJECT_DIR}/ansible-apply.txt"
+  resource_group: "terraform-${POLICY_DOMAIN}-${CI_ENVIRONMENT_NAME}"
+  artifacts:
+    when: always
+    paths:
+      - ansible-apply.txt
+    expire_in: "1 week"

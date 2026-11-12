@@ -97,6 +97,7 @@ To rebuild a fabric from Nautobot (wipe the APIC, regenerate, re-apply), follow 
 | `reasoning/` | LangGraph reasoning layer ([ADR-022](knowledge/adr/ADR-022-LangGraph-Reasoning-Layer.md)) — an MCP client with no credentials; today two read-only workflows, deployment diagnosis and plan review (`review-plan`, a plain-words summary of a pending plan before approval). Own venv: `reasoning/.venv` |
 | `platform/terraform/aci/` | Terraform ACI module |
 | `platform/ansible/aci/` | Ansible Day-2 playbooks |
+| `platform/ansible/aci/executor/` | Ansible executor for the Ansible-owned ACI classes ([ADR-023](knowledge/adr/ADR-023-Config-Ownership-Per-ACI-Class.md), proposed): class table and YAML split, full declared set, playbook, prune. **Not wired into any pipeline job** |
 | `platform/netascode/aci/` | Generated NetAsCode YAML — committed by the `generate_nac` CI job, not gitignored |
 | `platform/workflows/scripts/` | Python scripts backing GitLab CI jobs (`write_results.py`, `capture_knowledge.py`, `check_determinism.sh`, `commit_generated_yaml.sh`, `policy_check.py`, `validate_nac.py`, `check_apic_faults.py`, `apic_backup.py`, `mask_secrets.py`) |
 | `tests/pyats/aci/` | pyATS validation tests |
