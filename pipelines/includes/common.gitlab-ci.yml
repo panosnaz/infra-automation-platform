@@ -112,6 +112,13 @@ stages:
     - cd "${TERRAFORM_DIR}"
     - !reference [.terraform_state, script]
     - terraform init -input=false
+    # One owner per ACI class (ADR-023). Terraform plans only its part of the
+    # YAML, so an Ansible-owned object still in this state would be planned for
+    # DESTROY. Stop before planning if the state holds one: it means the
+    # one-time migration has not run, or an older state version was restored.
+    - terraform state list > /tmp/owner-state.txt 2>/dev/null || true
+    - python3 "${CI_PROJECT_DIR}/platform/ansible/aci/executor/ownership.py" < /tmp/owner-state.txt > /tmp/owner-left.txt
+    - 'if [ -s /tmp/owner-left.txt ]; then echo "[owner] STOP. The Terraform state still holds $(wc -l < /tmp/owner-left.txt) address(es) of classes Ansible owns; planning now would destroy them. See knowledge/runbooks/ACI-Move-Leaf-Classes-To-Ansible.md"; head -5 /tmp/owner-left.txt; exit 1; fi'
     # Through mask_secrets.py: an SNMP community string is part of its APIC DN,
     # which Terraform prints as the resource id on refresh/create/destroy --
     # `sensitive` does not hide it there, and this log is readable in GitLab.
@@ -144,6 +151,10 @@ stages:
     # snapshot, no apply. Needs the AES export passphrase in Vault -- APIC 6.2
     # refuses every export without it. Keeps the newest 20 snapshots.
     - python3 "${CI_PROJECT_DIR}/platform/workflows/scripts/apic_backup.py" --create "${CI_PROJECT_DIR}/apic-backup.json" --reason "pipeline ${CI_PIPELINE_ID} ${CI_COMMIT_SHORT_SHA}"
+    # Ansible's removals BEFORE Terraform's (ADR-023): exactly the prune plan the
+    # approver read. Fails closed when that file is missing.
+    - pip install --quiet --no-cache-dir PyYAML
+    - !reference [.ansible_owner_prune, script]
     - cd "${TERRAFORM_DIR}"
     - !reference [.terraform_state, script]
     - terraform init -input=false
@@ -257,20 +268,16 @@ stages:
     expire_in: "1 month"
 
 # ---------------------------------------------------------------------------
-# One owner per ACI class (ADR-023, proposed 2026-11-11) -- PREPARED, NOT WIRED.
+# One owner per ACI class (ADR-023) -- wired into pipelines/aci.gitlab-ci.yml
+# on 2026-11-12, together with the one-time move of the leaf classes out of the
+# Terraform state (knowledge/runbooks/ACI-Move-Leaf-Classes-To-Ansible.md).
 #
-# No job extends or references the four templates below. Wiring them, and the
-# one-time move of the leaf classes out of the Terraform state, is the runbook
-# knowledge/runbooks/ACI-Move-Leaf-Classes-To-Ansible.md, and needs approval.
-# tests/unit/test_owner_split_pipeline.py fails if an active job starts using
-# them without that test being changed on purpose.
-#
-# Order once wired: generate -> owner_split -> terraform plan (Terraform part)
-# + ansible_owner_plan (dry run and prune plan) -> ONE approval -> prune ->
+# Order: generate -> owner_split -> terraform plan (Terraform part) +
+# ansible_owner_plan (dry run and prune plan) -> ONE approval -> prune ->
 # terraform apply -> ansible_owner_apply -> fault check.
 #
-# EVIDENCE: unit-tested (structure only) -- never run in CI. The scripts they
-# call are live-verified on a throwaway tenant (see ADR-023).
+# EVIDENCE: see ADR-023 (throwaway tenant in CI, pipelines 94 and 95; the lab
+# migration is recorded there).
 # ---------------------------------------------------------------------------
 
 # Splits the generated YAML by owner. Publishes the Terraform part (the only
@@ -315,8 +322,8 @@ stages:
       - ansible-check.txt
     expire_in: "1 week"
 
-# Script only: to be placed in the approved apply job BEFORE `terraform apply`
-# (`- !reference [.ansible_owner_prune, script]`), after the APIC backup.
+# Script only: runs inside .terraform_apply, after the APIC backup and BEFORE
+# `terraform apply`.
 # Ansible's removals go first, so nothing of Ansible's still uses a Terraform
 # object that the same run deletes (measured 2026-11-11: the APIC refuses to
 # delete a domain an EPG still binds).

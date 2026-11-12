@@ -1,8 +1,8 @@
-"""The owner-split job templates (ADR-023) are prepared but must stay unwired until approved.
+"""The owner-split jobs (ADR-023): wired into the ACI pipeline on 2026-11-12.
 
-Wiring them changes who writes which ACI object and needs the one-time state migration in
-knowledge/runbooks/ACI-Move-Leaf-Classes-To-Ansible.md. When that is approved and done, change
-WIRED below on purpose, in the same commit that wires the jobs.
+Terraform plans only its part of the YAML. These tests keep the pieces that make that safe:
+the plan stops if the state still holds an Ansible-owned object, the prune runs after the backup
+and before Terraform, and only the reviewed prune plan is applied.
 """
 from pathlib import Path
 
@@ -12,7 +12,7 @@ REPO = Path(__file__).resolve().parents[2]
 COMMON = REPO / "pipelines" / "includes" / "common.gitlab-ci.yml"
 ACTIVE = [REPO / ".gitlab-ci.yml", REPO / "pipelines" / "aci.gitlab-ci.yml", REPO / "pipelines" / "evpn.gitlab-ci.yml"]
 TEMPLATES = (".owner_split", ".ansible_owner_plan", ".ansible_owner_prune", ".ansible_owner_apply")
-WIRED = False
+WIRED = True
 
 
 class _Loader(yaml.SafeLoader):
@@ -32,16 +32,55 @@ def test_templates_exist():
         assert t in doc, t
 
 
-def test_templates_are_not_used_by_any_job_until_approved():
-    used = []
-    texts = [p.read_text(encoding="utf-8") for p in ACTIVE if p.exists()]
-    # inside common: any template or job other than the four themselves
-    common = _common()
-    texts.append(yaml.safe_dump({k: v for k, v in common.items() if k not in TEMPLATES}))
-    for t in TEMPLATES:
-        if any(t in text for text in texts):
-            used.append(t)
-    assert bool(used) == WIRED, used
+def _aci():
+    return yaml.load((REPO / "pipelines" / "aci.gitlab-ci.yml").read_text(encoding="utf-8"), Loader=_Loader)
+
+
+def _flat(script):
+    out = []
+    for line in script:
+        out += _flat(line) if isinstance(line, list) else [line]
+    return out
+
+
+def test_templates_are_wired():
+    aci = _aci()
+    assert WIRED
+    for job, template in (("owner_split", ".owner_split"), ("ansible_owner_plan", ".ansible_owner_plan"),
+                          ("ansible_owner_apply", ".ansible_owner_apply")):
+        assert aci[job]["extends"] == template
+
+
+def test_terraform_reads_only_its_part_in_plan_and_apply():
+    aci = _aci()
+    for job in ("terraform_plan", "terraform_apply"):
+        assert aci[job]["variables"]["TF_VAR_netascode_yaml_file"].endswith("/terraform-part.yaml")
+        assert "owner_split" in aci[job]["needs"]
+    # the approval job must hold the prune plan the reviewer read
+    assert "ansible_owner_plan" in aci["terraform_apply"]["needs"]
+    assert "terraform_apply" in aci["ansible_owner_apply"]["needs"]
+
+
+def test_plan_stops_when_the_state_still_holds_an_ansible_owned_object():
+    script = _flat(_common()[".terraform_plan"]["script"])
+    guard = next(i for i, line in enumerate(script) if "ownership.py" in line)
+    stop = next(i for i, line in enumerate(script) if "owner-left.txt" in line and "exit 1" in line)
+    plan = next(i for i, line in enumerate(script) if "terraform plan" in line)
+    assert guard < stop < plan
+
+
+def test_prune_runs_after_the_backup_and_before_terraform_apply():
+    raw = _common()[".terraform_apply"]["script"]
+    script = [line if isinstance(line, str) else "REF:" + ",".join(map(str, line)) for line in raw]
+    backup = next(i for i, line in enumerate(script) if "apic_backup.py" in line)
+    prune = next(i for i, line in enumerate(script) if line == "REF:.ansible_owner_prune,script")
+    apply = next(i for i, line in enumerate(script) if "terraform apply" in line)
+    assert backup < prune < apply
+
+
+def test_fault_check_waits_for_ansible():
+    needs = [n["job"] if isinstance(n, dict) else n for n in _aci()["verify_apic_faults"]["needs"]]
+    assert "ansible_owner_apply" in needs
 
 
 def test_plan_template_is_read_only():

@@ -73,34 +73,87 @@ policy_check:
     <<: *aci_job_vars
     NAUTOBOT_URL: "http://host.docker.internal:8080"
 
+# One owner per ACI class (ADR-023): splits the generated YAML. Terraform reads
+# only terraform-part.yaml from here on; Ansible reads ansible-desired.yaml.
+# Every other job keeps reading the whole NETASCODE_YAML.
+owner_split:
+  extends: ".owner_split"
+  needs: ["policy_check", "generate_nac"]
+  variables:
+    <<: *aci_job_vars
+
+# ONE-TIME (2026-11-12), removed in the follow-up commit: takes the addresses of
+# the Ansible-owned classes out of the Terraform state. `terraform state rm`
+# only forgets; it sends nothing to the APIC. One command, so the state changes
+# once or not at all. Runbook: ACI-Move-Leaf-Classes-To-Ansible.md.
+migrate_owner_state:
+  stage: plan
+  image: "python:3.12-slim"
+  when: manual
+  allow_failure: false
+  needs: ["generate_nac", "owner_split"]
+  resource_group: "terraform-${POLICY_DOMAIN}-${CI_ENVIRONMENT_NAME}"
+  variables:
+    <<: *aci_job_vars
+  before_script: !reference [.terraform_plan, before_script]
+  script:
+    - cd "${TERRAFORM_DIR}"
+    - !reference [.terraform_state, script]
+    - terraform init -input=false
+    - terraform state list > /tmp/state.txt
+    - python3 "${CI_PROJECT_DIR}/platform/ansible/aci/executor/ownership.py" < /tmp/state.txt > "${CI_PROJECT_DIR}/owner-migration-addresses.txt"
+    - echo "[owner] state holds $(wc -l < /tmp/state.txt) addresses; $(wc -l < "${CI_PROJECT_DIR}/owner-migration-addresses.txt") leave it"
+    - xargs -r -d '\n' terraform state rm -lock-timeout=60s < "${CI_PROJECT_DIR}/owner-migration-addresses.txt" | tail -1
+    - echo "[owner] state now holds $(terraform state list | wc -l) addresses"
+  artifacts:
+    paths:
+      - owner-migration-addresses.txt
+    expire_in: "1 month"
+
 terraform_plan:
   extends: ".terraform_plan"
   # generate_nac listed too: needs: is not transitive, and without it this job
   # reads the git checkout's NETASCODE_YAML -- the PREVIOUS pipeline's output
-  # (tests/unit/test_pipeline_needs.py).
-  needs: ["policy_check", "generate_nac"]
+  # (tests/unit/test_pipeline_needs.py). owner_split supplies terraform-part.yaml.
+  needs: ["policy_check", "generate_nac", "owner_split", "migrate_owner_state"]
   variables:
     <<: *aci_job_vars
     NAUTOBOT_URL: "http://host.docker.internal:8080"
+    TF_VAR_netascode_yaml_file: "${CI_PROJECT_DIR}/terraform-part.yaml"
+
+# Read-only: what Ansible would change, and what the prune would delete. The
+# approver reads ansible-check.txt and ansible-prune-plan.txt with the plan.
+ansible_owner_plan:
+  extends: ".ansible_owner_plan"
+  needs: ["generate_nac", "owner_split", "migrate_owner_state"]
+  variables:
+    <<: *aci_job_vars
 
 terraform_apply:
   extends: ".terraform_apply"
-  # generate_nac listed too: needs: is not transitive, and without it this job
-  # reads the git checkout's NETASCODE_YAML -- the PREVIOUS pipeline's output
-  # (tests/unit/test_pipeline_needs.py).
-  needs: ["terraform_plan", "generate_nac"]
+  # The single approval gate. Runs: APIC backup, Ansible prune (the plan file
+  # from ansible_owner_plan), then Terraform's saved plan.
+  needs: ["terraform_plan", "generate_nac", "owner_split", "ansible_owner_plan"]
   variables:
     <<: *aci_job_vars
     NAUTOBOT_URL: "http://host.docker.internal:8080"
+    TF_VAR_netascode_yaml_file: "${CI_PROJECT_DIR}/terraform-part.yaml"
   environment:
     name: "lab"
+
+# After Terraform: applies Ansible's full declared set.
+ansible_owner_apply:
+  extends: ".ansible_owner_apply"
+  needs: ["terraform_apply", "generate_nac", "owner_split"]
+  variables:
+    <<: *aci_job_vars
 
 ansible_configure:
   extends: ".ansible_configure"
   # generate_nac listed too: needs: is not transitive, and without it this job
   # reads the git checkout's NETASCODE_YAML -- the PREVIOUS pipeline's output
   # (tests/unit/test_pipeline_needs.py).
-  needs: ["terraform_apply", "generate_nac"]
+  needs: ["ansible_owner_apply", "generate_nac"]
   variables:
     <<: *aci_job_vars
     NAUTOBOT_URL: "http://host.docker.internal:8080"
@@ -120,6 +173,7 @@ verify_apic_faults:
   needs:
     - job: "terraform_plan"          # supplies apic-faults-before.json
     - job: "terraform_apply"         # ordering only -- must run after the change
+    - job: "ansible_owner_apply"     # ordering only -- Ansible's part of the change
     - job: "generate_nac"            # supplies NETASCODE_YAML (names the managed tenants)
   variables:
     <<: *aci_job_vars
