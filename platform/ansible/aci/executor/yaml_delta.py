@@ -78,6 +78,11 @@ def _entry_item(unsupported, label, e):
     """Module parameters for one filter entry; anything the module cannot express is refused."""
     item = {k: e[k] for k in ("description", "ether_type", "ip_protocol", "dest_from_port", "dest_to_port",
                               "source_from_port", "source_to_port", "stateful", "apply_to_fragments") if k in e}
+    # The APIC stores 22 as "ssh". cisco.aci 3.0.0 translates the other named ports, not this one,
+    # so a literal 22 would be sent again as a change on every run.
+    for key in ("dest_from_port", "dest_to_port", "source_from_port", "source_to_port"):
+        if str(item.get(key)) == "22":
+            item[key] = "ssh"
     for key, table, out in (("icmpv4_type", ICMP4, "icmp_msg_type"), ("icmpv6_type", ICMP6, "icmp6_msg_type"),
                             ("arp_opcode", ARP, "arp_flag")):
         if key in e:

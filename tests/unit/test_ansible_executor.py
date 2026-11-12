@@ -265,6 +265,16 @@ def test_ospf_backbone_area_is_sent_the_way_the_apic_stores_it():
     assert desired.build(_doc())[1]["l3out_set"][0]["ospf"]["area_id"] == "0.0.0.1"
 
 
+def test_ssh_port_is_sent_the_way_the_apic_stores_it():
+    # The APIC stores port 22 as "ssh"; cisco.aci 3.0.0 translates 80, 443 and others but not 22,
+    # so "22" would be re-sent as a change on every run (seen in the lab dry run 2026-11-12).
+    doc = _doc()
+    doc["apic"]["tenants"][0]["filters"][0]["entries"][0].update(dest_from_port="22", dest_to_port=22)
+    entry = desired.build(doc)[1]["filter_entry_set"][0]
+    assert (entry["dest_from_port"], entry["dest_to_port"]) == ("ssh", "ssh")
+    assert desired.build(_doc())[1]["filter_entry_set"][0]["dest_from_port"] == "80"
+
+
 # ---- migration: which Terraform state addresses move ----
 
 MAIN_TF = (ROOT / "platform" / "terraform" / "aci" / "main.tf").read_text(encoding="utf-8")
