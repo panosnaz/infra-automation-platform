@@ -173,4 +173,5 @@ def migration_addresses(state_list: list[str]) -> list[str]:
 
 if __name__ == "__main__":  # terraform state list | python ownership.py  -> addresses Ansible takes over
     import sys
-    print("\n".join(migration_addresses(sys.stdin.read().splitlines())))
+    # One line per address and nothing at all when there is none: callers test for "not empty".
+    sys.stdout.write("".join(a + "\n" for a in migration_addresses(sys.stdin.read().splitlines())))

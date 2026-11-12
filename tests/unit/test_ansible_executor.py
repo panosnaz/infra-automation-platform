@@ -303,3 +303,13 @@ def test_leaf_resources_migrate():
              'aci_access_port_selector.xml_compatible["P/S"]',
              'aci_rest_managed.l3out_subnet_route_summarization["k"]', 'aci_rest_managed.snmp_policy', ""]
     assert ownership.migration_addresses(state) == state[1:7]
+
+
+def test_address_lister_prints_nothing_when_nothing_is_left():
+    # The plan job's guard tests the output for "not empty". A blank line for an empty result made
+    # it stop pipeline 96 although the state was clean (2026-11-12).
+    import subprocess
+    run = lambda text: subprocess.run([sys.executable, str(EXEC / "ownership.py")], input=text,
+                                      capture_output=True, text=True, check=True).stdout
+    assert run('aci_tenant.this["sales"]\naci_vrf.this["sales/V1"]\n') == ""
+    assert run('aci_tenant.this["sales"]\naci_filter.this["sales/F1"]\n') == 'aci_filter.this["sales/F1"]\n'
