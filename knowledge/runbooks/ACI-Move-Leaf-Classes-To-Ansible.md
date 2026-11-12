@@ -7,8 +7,9 @@ last_updated: 2026-11-12
 
 # Move the ACI leaf classes from Terraform to Ansible (one-time migration)
 
-**Status: prepared, never executed against the CI state.** Rehearsed end to end on a throwaway
-tenant with local state on 2026-11-12 (see [ADR-023](../adr/ADR-023-Config-Ownership-Per-ACI-Class.md)).
+**Status: prepared, never executed against the CI state.** The wiring in step 1 ran in GitLab on
+a trial branch against a throwaway tenant and its own state (pipelines 94 and 95, 2026-11-12); the
+state migration in step 2 was rehearsed with local state on 2026-11-12 (see [ADR-023](../adr/ADR-023-Config-Ownership-Per-ACI-Class.md)).
 Do not start without the approvals in step 0.
 
 ## What this does
@@ -33,10 +34,11 @@ It has two parts that must land together:
 - [ ] Everyone who uses the shared GitLab and APIC knows the time window.
 - [ ] **No pipeline is waiting at the approval gate.** A saved plan from before the migration must
       never be applied afterwards. Cancel waiting pipelines (on 2026-11-12: #87, #88, #89, #92, #93).
-- [ ] The runner can install `ansible-core` and `cisco.aci` 3.0.0. On the shared VM the firewall
-      blocks some registries; a mirror of the collection exists at `/opt/ansible-collections`. If
-      Galaxy is not reachable from a job, mount that mirror into the runner and set
-      `ANSIBLE_COLLECTIONS_PATH` instead of running `ansible-galaxy collection install`.
+- [x] The runner can install `ansible-core` and `cisco.aci` 3.0.0. Checked 2026-11-12 on the
+      shared VM: PyPI is reachable; Galaxy is not, but the runner mounts the mirror
+      `/opt/ansible-collections` (cisco.aci 3.0.0, checksum equal to the Galaxy release) and the
+      templates' install line then reports "Nothing to do" (pipelines 94 and 95). On another
+      runner without that mirror the install line needs Galaxy.
 - [ ] The current YAML is fully covered by the playbook. Run locally, read-only:
       `python platform/ansible/aci/executor/desired.py platform/netascode/aci/tenants.yaml /tmp/d.yaml /tmp/t.yaml`
       Exit 0 is required. Exit 3 lists content the playbook has no task for: stop.

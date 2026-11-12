@@ -10,7 +10,8 @@ last_updated: 2026-11-12
 # ADR-023 — One Owner per ACI Class: Terraform Foundation, Ansible Leaves
 
 **Status:** Proposed. The executor, the prune and the migration are built and were run on a
-throwaway tenant; nothing is wired into a pipeline and the lab's Terraform state is unchanged.
+throwaway tenant, including through GitLab on a trial branch; nothing is wired into the lab's
+pipeline and the lab's Terraform state is unchanged.
 Adoption, and the one-time migration, await team acceptance.
 
 **Date:** 2026-11-12
@@ -107,6 +108,7 @@ simulator's "node does not exist" kinds (F1298, F0699, F1299, F0749).
 | 2026-10-15 | Rule 3 for `aci_any` contract relations | Evidence-Matrix §2 item 13 | live-verified |
 | 2026-11-11 | Executor on tenant `evalansible`: Terraform foundation (8), Ansible leaves (76) | Repeat run and `--check` changed 0; Terraform re-plan "No changes"; prune removed the 10 undeclared top objects; a hand-made static path reported foreign and kept; faults 25 → 25 after destroy | live-verified (apply + prune + destroy) |
 | 2026-11-12 | Migration rehearsal: Terraform built all 93 resources from the unsplit YAML; 73 addresses removed with `terraform state rm`; Ansible adopted | Terraform plan: no resource change (one output); 165 objects compared before and after: none added or removed, 0 attribute changes, 83 labels terraform → ansible; repeat changed 0; prune 0, foreign 0 | live-verified (rehearsal, not the CI state) |
+| 2026-11-12 | **The four pipeline templates run in GitLab** (shared VM, runner with the `cisco.aci` mirror) on a trial branch whose only pipeline is the trial: tenant `evalansible`, own state `cisco_aci-ownertrial`, wired as the runbook says | Pipeline 94 (build): split, Terraform plan 20 to add, Ansible dry run, approval, APIC backup, prune 0, Terraform apply 20, Ansible apply 33 tasks changed, re-check: dry run changed 0, prune 0, Terraform "No changes". Pipeline 95 (objects removed from intent): prune plan 11, approved, exactly those 11 deleted (10 in the tenant, 1 interface selector), re-check clean. Destroy job; APIC faults 25 before and after; trial state and branch deleted | live-verified in CI on a throwaway tenant (apply + prune + destroy); **not** the lab's `sales` tenant or state |
 | 2026-11-12 | Ownership table, split, declared set, prune decisions, migration addresses, pipeline templates | 31 unit tests | unit-tested |
 
 Found and fixed during the runs: `unspecified` for OSPF controls and static-route BFD, and OSPF
