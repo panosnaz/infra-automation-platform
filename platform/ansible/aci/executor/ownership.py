@@ -130,3 +130,47 @@ def crossing_references(tf_part: dict) -> list[str]:
         if "selectors" in p:
             found.append(f"interface profile {p['name']}: selectors")
     return found
+
+
+# Terraform resources in main.tf that manage an Ansible-owned class. Used by the migration (which
+# addresses leave Terraform's state) and by the test that every resource in main.tf has one owner.
+# A bare type covers every resource of that type; "type.name" covers one resource block.
+ANSIBLE_TF_RESOURCES = frozenset({
+    "aci_subnet", "aci_application_profile", "aci_application_epg", "aci_epg_to_contract",
+    "aci_epg_to_static_path", "aci_endpoint_security_group", "aci_endpoint_security_group_epg_selector",
+    "aci_endpoint_security_group_selector", "aci_endpoint_security_group_tag_selector",
+    "aci_filter", "aci_filter_entry", "aci_contract", "aci_contract_subject",
+    "aci_l3_outside", "aci_external_network_instance_profile", "aci_l3_ext_subnet",
+    "aci_relation_from_external_epg_to_route_control_profile",
+    "aci_logical_node_profile", "aci_logical_node_to_fabric_node", "aci_logical_interface_profile",
+    "aci_l3out_path_attachment", "aci_l3out_vpc_member", "aci_l3out_floating_svi",
+    "aci_l3out_loopback_interface_profile", "aci_l3out_static_route", "aci_l3out_static_route_next_hop",
+    "aci_bgp_peer_connectivity_profile", "aci_l3out_bgp_external_policy", "aci_l3out_bgp_protocol_profile",
+    "aci_l3out_ospf_external_policy", "aci_l3out_ospf_interface_profile", "aci_l3out_bfd_interface_profile",
+    "aci_route_control_profile", "aci_route_control_context", "aci_match_rule",
+    "aci_match_route_destination_rule",
+    "aci_ospf_interface_policy", "aci_bfd_interface_policy", "aci_pim_interface_policy",
+    "aci_igmp_interface_policy", "aci_custom_qos_policy", "aci_bgp_best_path_policy",
+    "aci_bgp_route_summarization",
+    "aci_access_port_selector", "aci_access_port_block",
+    "aci_rest_managed.l3out_subnet_route_summarization",
+})
+
+
+def is_ansible_address(address: str) -> bool:
+    """True when a Terraform state address (`type.name["key"]`) holds an Ansible-owned object."""
+    head = address.split("[", 1)[0]
+    if head.startswith("module."):
+        return False
+    rtype = head.split(".", 1)[0]
+    return rtype in ANSIBLE_TF_RESOURCES or head in ANSIBLE_TF_RESOURCES
+
+
+def migration_addresses(state_list: list[str]) -> list[str]:
+    """The state addresses to take out of Terraform's state, in the order given."""
+    return [a.strip() for a in state_list if a.strip() and is_ansible_address(a.strip())]
+
+
+if __name__ == "__main__":  # terraform state list | python ownership.py  -> addresses Ansible takes over
+    import sys
+    print("\n".join(migration_addresses(sys.stdin.read().splitlines())))

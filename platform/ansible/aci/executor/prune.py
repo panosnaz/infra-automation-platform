@@ -45,19 +45,18 @@ PRUNABLE = (
 )
 
 # cisco.aci 3.0.0 creates these as part of their parent's task and writes no annotation on them
-# (measured 2026-11-10 and 2026-11-11), so they can never carry their own stamp. They count as
-# stamped when their parent is. Key: class; value: the RN prefix that starts the object's own RN.
+# (measured 2026-11-10 and 2026-11-11), so they can never carry their own stamp: after the migration
+# they even keep Terraform's old one. Their own annotation is ignored; they count as stamped when
+# their parent is. Key: class; value: the RN prefix that starts the object's own RN.
 STAMP_FROM_PARENT = {"l3extRsInstPToProfile": "/rsinstPToProfile-"}
 
 
 def _stamped(o: dict, by_dn: dict) -> bool:
-    if o.get("annotation") == STAMP:
-        return True
     marker = STAMP_FROM_PARENT.get(o["class"])
-    if marker and not o.get("annotation"):
+    if marker:
         parent = by_dn.get(o["dn"].rsplit(marker, 1)[0])
         return bool(parent) and parent.get("annotation") == STAMP
-    return False
+    return o.get("annotation") == STAMP
 
 
 def decide(declared: list[str], scope: list[str], found: list[dict]) -> dict:

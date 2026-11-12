@@ -250,6 +250,9 @@ def test_route_profile_binding_takes_its_external_epg_stamp():
     # only the binding is removed from intent: pruned on its own
     plan = prune.decide([epg], SCOPE, [_o("l3extInstP", epg), binding])
     assert [o["dn"] for o in plan["prune"]] == [binding["dn"]]
+    # after the migration it still carries Terraform's old stamp: same answer
+    old = {**binding, "annotation": T}
+    assert prune.decide([epg, old["dn"]], SCOPE, [_o("l3extInstP", epg), old])["adopt"] == []
     # under a hand-made external EPG it stays foreign
     plan = prune.decide(["uni/tn-acme/flt-F1"], SCOPE, [_o("l3extInstP", epg, ""), binding])
     assert len(plan["foreign"]) == 2 and plan["prune"] == []
@@ -260,3 +263,33 @@ def test_ospf_backbone_area_is_sent_the_way_the_apic_stores_it():
     doc["apic"]["tenants"][0]["l3outs"][0]["ospf_interfaces"][0]["area"] = "0.0.0.0"
     assert desired.build(doc)[1]["l3out_set"][0]["ospf"]["area_id"] == "backbone"
     assert desired.build(_doc())[1]["l3out_set"][0]["ospf"]["area_id"] == "0.0.0.1"
+
+
+# ---- migration: which Terraform state addresses move ----
+
+MAIN_TF = (ROOT / "platform" / "terraform" / "aci" / "main.tf").read_text(encoding="utf-8")
+
+
+def test_every_ansible_resource_named_in_the_table_exists_in_main_tf():
+    declared = set(re.findall(r'^resource "([a-z0-9_]+)" "([a-z0-9_]+)"', MAIN_TF, re.M))
+    types = {t for t, _ in declared}
+    blocks = {f"{t}.{n}" for t, n in declared}
+    for entry in ownership.ANSIBLE_TF_RESOURCES:
+        assert entry in (blocks if "." in entry else types), entry
+
+
+def test_foundation_resources_never_migrate():
+    for addr in ('aci_tenant.this["sales"]', 'aci_vrf.this["sales/V"]', 'aci_bridge_domain.this["sales/BD"]',
+                 'aci_any.this["sales/V"]', 'aci_vlan_pool.this["P"]', 'aci_physical_domain.this["D"]',
+                 'aci_l3_domain_profile.this["D"]', 'aci_leaf_interface_profile.this["P"]',
+                 'aci_rest_managed.ntp_policy', 'aci_logical_device_context.this["sales/G"]',
+                 'aci_bgp_timers.this["sales/T"]', 'aci_neighbor_discovery_interface_policy.this["sales/N"]'):
+        assert not ownership.is_ansible_address(addr), addr
+
+
+def test_leaf_resources_migrate():
+    state = ['aci_tenant.this["sales"]', 'aci_subnet.this["sales/BD/10.0.0.1/24"]', 'aci_subnet.epg["sales/AP/E/10.0.1.1/24"]',
+             'aci_application_epg.this["sales/AP/E"]', 'aci_l3_outside.this["sales/Out"]',
+             'aci_access_port_selector.xml_compatible["P/S"]',
+             'aci_rest_managed.l3out_subnet_route_summarization["k"]', 'aci_rest_managed.snmp_policy', ""]
+    assert ownership.migration_addresses(state) == state[1:7]
