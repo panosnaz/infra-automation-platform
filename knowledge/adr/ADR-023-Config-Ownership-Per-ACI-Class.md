@@ -89,14 +89,34 @@ retyping the change in Nautobot.
    Nautobot's value**; a missing object only when its newest record is a deletion. Otherwise it is
    intent the run has not applied yet, or unknown, and is listed but never offered.
 3. **Propose.** For the classes an MCP tool covers, the report names the tool call that would keep
-   the change. Today: BD subnet add and remove, EPG contract and domain bindings, EPG description
-   and preferred-group membership, EPG removal, external-EPG subnet add and scope. Everything else
-   is reported with the reason (for example a hand-made EPG, which needs a VLAN ID the APIC does
-   not hold).
+   the change. Today:
+
+   | Hand-made change | Adopted with |
+   |---|---|
+   | BD subnet added / deleted | `add_bridge_domain_subnet` / `remove_bridge_domain_subnet` |
+   | EPG contract binding added / deleted | `bind_epg_contract` / `unbind_epg_contract` |
+   | EPG domain binding added / deleted | `bind_epg_domain` / `unbind_epg_domain` |
+   | EPG static path on one port added / deleted | `create_static_path_binding` / `unbind_epg_static_path` |
+   | EPG description or preferred-group membership changed | `update_epg` |
+   | EPG added | `create_epg`; **the approver supplies the VLAN ID** (Nautobot stores an EPG as a VLAN record, the APIC's EPG has no VLAN ID) |
+   | EPG deleted | `delete_tenant_object` |
+   | Filter added, with its entries, in one call | `create_filter` |
+   | Entry added to an existing filter | `create_filter_entry` |
+   | Subject added to an existing contract | `create_contract_subject` |
+   | Filter or contract deleted | `delete_tenant_object` |
+   | External-EPG subnet added / scope changed | `add_external_epg_subnet` / `set_external_epg_subnet_scope` |
+
+   Reported with the reason, not offered: anything the Ansible executor could not then run
+   (port-channel, vPC and FEX static paths; entries with several TCP flags or DSCP; a subject with a
+   target DSCP), because adopting it would stop every later pipeline; changes that need an edit or
+   delete tool that does not exist (one filter entry, one subject, an external subnet's removal); and
+   whole structures (a hand-made contract or L3Out), which take several ordered steps. A hand-made
+   object inside a hand-made EPG names the adoption that must come first.
 4. **Approve and write.** `list_gui_changes` shows the report; `adopt_gui_change` takes one
    difference id, the pipeline it came from and **the approver's name**, and calls exactly the
    proposed tool. It refuses a report-only difference, a newer pipeline, an already applied
-   pipeline, a tool outside its fixed list of ten, and arguments that do not pass that tool's schema:
+   pipeline, a tool outside its fixed list of sixteen, a VLAN ID where none is needed (or none
+   where one is), and arguments that do not pass that tool's schema:
    the report is a pipeline artifact and is treated as input, not as an instruction.
 5. **The normal run follows** the Nautobot write: same policy check, same approval gate.
 
@@ -140,7 +160,7 @@ simulator's "node does not exist" kinds (F1298, F0699, F1299, F0749).
 | 2026-11-12 | **The four pipeline templates run in GitLab** (shared VM, runner with the `cisco.aci` mirror) on a trial branch whose only pipeline is the trial: tenant `evalansible`, own state `cisco_aci-ownertrial`, wired as the runbook says | Pipeline 94 (build): split, Terraform plan 20 to add, Ansible dry run, approval, APIC backup, prune 0, Terraform apply 20, Ansible apply 33 tasks changed, re-check: dry run changed 0, prune 0, Terraform "No changes". Pipeline 95 (objects removed from intent): prune plan 11, approved, exactly those 11 deleted (10 in the tenant, 1 interface selector), re-check clean. Destroy job; APIC faults 25 before and after; trial state and branch deleted | live-verified in CI on a throwaway tenant (apply + prune + destroy); **not** the lab's `sales` tenant or state |
 | 2026-11-12 | **The lab migration** (tenant `sales`, state `cisco_aci-lab`, shared VM). Read-only dry run first; then pipeline 96 ran the one-time state job, pipeline 98 was approved, pipeline 99 (webhook, no intent change) re-checked | Dry run: 82 of 85 items label only; port 22 was sent as a change (fixed, now `ssh`); two VMM bindings gain a default-valued `vmmSecP` child. State job: 76 of 122 addresses removed in one command (serial 10 → 11). Pipeline 98: Terraform plan no resource change (one output), prune 0, foreign 0, adopt 86; APIC backup `ce2_platform-pre-apply-2026-11-12T12-19-33`; Terraform apply 0 / 0 / 0; Ansible 31 tasks changed, 0 failed. 197 objects compared before and after: none removed, 2 added (the `vmmSecP` children), 0 attribute changes, 85 labels terraform → ansible. Faults 25 → 25 (`verify_apic_faults` passed); `pyats_verify` passed. Pipeline 99: Terraform "No changes", Ansible changed 0, prune 0, foreign 0, adopt 0 | **live-verified on the lab tenant (apply; no destroy, by design)** |
 | 2026-11-12 | Ownership table, split, declared set, prune decisions, migration addresses, pipeline wiring and its guards | 38 unit tests | unit-tested |
-| 2026-11-12 | **Approved adoption:** `drift.py` report, MCP tools `list_gui_changes` / `adopt_gui_change` | 18 + 13 unit tests. Read-only against the lab APIC: the dry-run result format and the audit-log record format were read live and the parser run on them; a made-up Nautobot edit was classed as intent not applied yet. **No hand-made change has been detected or adopted end to end**; the tools are not deployed to the VM's MCP server | unit-tested |
+| 2026-11-12 | **Approved adoption:** `drift.py` report, MCP tools `list_gui_changes` / `adopt_gui_change` | 27 + 18 unit tests. Read-only against the lab APIC: the dry-run result format and the audit-log record format were read live and the parser run on them; a made-up Nautobot edit was classed as intent not applied yet. **No hand-made change has been detected or adopted end to end**; the tools are not deployed to the VM's MCP server | unit-tested |
 
 Found and fixed during the runs: `unspecified` for OSPF controls and static-route BFD, and OSPF
 area `0.0.0.0`, changed on every run (the APIC stores an empty value and `backbone`);
@@ -175,5 +195,6 @@ The executor **refuses** a YAML that contains any of these, rather than skipping
   a pipeline there would plan to re-create the moved objects and must not be approved.
 - A scheduled dry run per customer; the plan check that blocks a Terraform delete-and-recreate;
   an exact provider pin (`providers.tf` allows `~> 2.0` and the lock file is gitignored);
-  customer isolation for more than one customer; adoption proposals for the classes no tool covers
-  (filters, contracts, static paths, L3Out structure, a hand-made EPG).
+  customer isolation for more than one customer; for approved adoption: the missing edit and delete
+  tools (one filter entry, one subject, external subnet removal) and multi-step adoption of whole
+  structures (a hand-made contract or L3Out).

@@ -2603,3 +2603,36 @@ def test_adopt_gui_change_never_trusts_the_report_beyond_its_tool_list_and_schem
         adopt_gui_change(AdoptGuiChangeRequest(pipeline_id=99, change_id="aaaaaaaaaa", approved_by="G. K."),
                          nautobot=fake, gitlab=_AdoptGitLab(changes=(change,)))
     assert fake.calls == []
+
+
+_EPG_CHANGE = {
+    **_SUBNET_CHANGE, "id": "dddddddddd", "class": "fvAEPg", "dn": "uni/tn-sales/ap-eCommerce_AP/epg-ByHand",
+    "proposal": {"tool": "create_epg",
+                 "arguments": {"tenant": "sales", "application_profile": "eCommerce_AP", "name": "ByHand",
+                               "bridge_domain": "DB_BD"},
+                 "needs_from_approver": {"vid": "VLAN ID (1-4094)"}},
+}
+
+
+def test_adopt_gui_change_takes_the_vlan_id_a_hand_made_epg_needs_from_the_approver():
+    fake = _Recorder()
+    result = adopt_gui_change(
+        AdoptGuiChangeRequest(pipeline_id=99, change_id="dddddddddd", approved_by="G. K.", vlan_id=250),
+        nautobot=fake, gitlab=_AdoptGitLab(changes=(_EPG_CHANGE,)))
+    (name, kwargs), = fake.calls
+    assert name == "create_epg" and kwargs["vid"] == 250 and kwargs["name"] == "ByHand"
+    assert result["arguments"]["vid"] == 250
+
+
+@pytest.mark.parametrize("change, request_kw, expected", [
+    (_EPG_CHANGE, {"change_id": "dddddddddd"}, "needs vlan_id"),                   # the approver did not give it
+    (_SUBNET_CHANGE, {"vlan_id": 250}, "takes no vlan_id"),                        # given where it has no meaning
+    ({**_EPG_CHANGE, "proposal": {**_EPG_CHANGE["proposal"], "needs_from_approver": {"tenant": "x"}}},
+     {"change_id": "dddddddddd", "vlan_id": 250}, "only a VLAN ID"),               # a report asking for more
+])
+def test_adopt_gui_change_is_strict_about_what_the_approver_supplies(change, request_kw, expected):
+    fake = _Recorder()
+    kw = {"pipeline_id": 99, "change_id": "aaaaaaaaaa", "approved_by": "G. K.", **request_kw}
+    with pytest.raises(_AdoptRefused, match=expected):
+        adopt_gui_change(AdoptGuiChangeRequest(**kw), nautobot=fake, gitlab=_AdoptGitLab(changes=(change,)))
+    assert fake.calls == []

@@ -129,6 +129,12 @@ _EPG = re.compile(r"^uni/tn-([^/]+)/ap-([^/]+)/epg-([^/]+)$")
 _EPG_CONTRACT = re.compile(r"^uni/tn-([^/]+)/ap-([^/]+)/epg-([^/]+)/rs(cons|prov)-([^/]+)$")
 _EPG_DOMAIN = re.compile(r"^uni/tn-([^/]+)/ap-([^/]+)/epg-([^/]+)/rsdomAtt-\[uni/(phys|vmmp-VMware/dom)-([^/\]]+)\]$")
 _EXT_SUBNET = re.compile(r"^uni/tn-([^/]+)/out-([^/]+)/instP-([^/]+)/extsubnet-\[(.+)\]$")
+_STATIC_PATH = re.compile(r"^uni/tn-([^/]+)/ap-([^/]+)/epg-([^/]+)/rspathAtt-\[(.+)\]$")
+_PORT_PATH = re.compile(r"^topology/pod-(\d+)/paths-(\d+)/pathep-\[eth(\d+)/(\d+)\]$")
+_FILTER = re.compile(r"^uni/tn-([^/]+)/flt-([^/]+)$")
+_FILTER_ENTRY = re.compile(r"^uni/tn-([^/]+)/flt-([^/]+)/e-([^/]+)$")
+_CONTRACT = re.compile(r"^uni/tn-([^/]+)/brc-([^/]+)$")
+_SUBJECT = re.compile(r"^uni/tn-([^/]+)/brc-([^/]+)/subj-([^/]+)$")
 _BD_SCOPES = {"private", "public", "shared", "public,shared"}
 _EXT_SCOPES = {"import-security", "export-rtctrl", "import-rtctrl", "shared-rtctrl", "shared-security"}
 _IMMEDIACY = {"immediate": "immediate", "lazy": "lazy"}
@@ -143,6 +149,7 @@ def propose(change: dict) -> tuple[dict | None, str]:
     attributes on the APIC for an added object."""
     kind, dn, cls = change["kind"], change["dn"], change["class"]
     apic = change.get("apic") or {}
+    children = [tuple(c) for c in change.get("apic_children") or []]   # [(class, attributes)]
 
     m = _BD_SUBNET.match(dn)
     if m and cls == "fvSubnet":
@@ -190,7 +197,16 @@ def propose(change: dict) -> tuple[dict | None, str]:
             return {"tool": "delete_tenant_object",
                     "arguments": {"tenant": tenant, "kind": "epg", "name": epg, "application_profile": ap}}, ""
         if kind == "added":
-            return None, "a new EPG needs a VLAN ID in Nautobot, which the APIC does not hold: create it with create_epg"
+            # Nautobot stores an EPG as a VLAN record, which needs a VLAN ID; the APIC's EPG has
+            # none. The approver supplies it (adopt_gui_change vlan_id=...).
+            bd = next((a.get("tnFvBDName") for c, a in children if c == "fvRsBd" and a.get("tnFvBDName")), None)
+            if not bd:
+                return None, "the EPG has no bridge domain on the APIC, and Nautobot needs one"
+            args = {"tenant": tenant, "application_profile": ap, "name": epg, "bridge_domain": bd}
+            if apic.get("descr"):
+                args["description"] = apic["descr"]
+            return {"tool": "create_epg", "arguments": args, "needs_from_approver": {
+                "vid": "VLAN ID (1-4094) for the EPG's record in Nautobot; the APIC holds none"}}, ""
         args, left = {}, []
         for attr, diff in (change.get("attributes") or {}).items():
             if attr == "descr" and diff["apic"]:
@@ -226,7 +242,123 @@ def propose(change: dict) -> tuple[dict | None, str]:
             return None, "only the scope of an external subnet can be adopted"
         return None, "removing an external subnet has no tool"
 
+    m = _STATIC_PATH.match(dn)
+    if m and cls == "fvRsPathAtt":
+        tenant, ap, epg, path = m.groups()
+        port = _PORT_PATH.match(path)
+        if not port:
+            return None, ("only a static path on a single port can be adopted; the Ansible executor does not "
+                          "run port-channel, vPC or FEX paths yet")
+        pod, node, module, portno = (int(x) for x in port.groups())
+        base = {"tenant": tenant, "application_profile": ap, "epg": epg, "pod_id": pod, "node_id": node,
+                "module": module, "port": portno}
+        if kind == "deleted":
+            return {"tool": "unbind_epg_static_path", "arguments": base}, ""
+        if kind == "added":
+            if not apic.get("encap") or apic.get("primaryEncap", "unknown") != "unknown":
+                return None, "a static path without an encapsulation, or with a primary encapsulation, has no tool"
+            mode = apic.get("mode") or "regular"
+            if mode not in ("regular", "native", "untagged"):
+                return None, f"static path mode '{mode}' has no Nautobot equivalent"
+            return {"tool": "create_static_path_binding",
+                    "arguments": {**base, "encap": apic["encap"], "mode": mode}}, ""
+        return None, "a changed static path setting has no tool: remove and add the path"
+
+    m = _FILTER_ENTRY.match(dn)
+    if m and cls == "vzEntry":
+        tenant, flt, _name = m.groups()
+        if kind != "added":
+            return None, "changing or removing one filter entry has no tool yet"
+        entry, why = _entry_spec(apic)
+        if entry is None:
+            return None, why
+        return {"tool": "create_filter_entry", "arguments": {"tenant": tenant, "filter_name": flt, "entry": entry}}, ""
+
+    m = _FILTER.match(dn)
+    if m and cls == "vzFilter":
+        tenant, flt = m.groups()
+        if kind == "deleted":
+            return {"tool": "delete_tenant_object", "arguments": {"tenant": tenant, "kind": "filter", "name": flt}}, ""
+        if kind == "added":
+            entries = []
+            for c, a in children:
+                if c != "vzEntry":
+                    continue
+                entry, why = _entry_spec(a)
+                if entry is None:
+                    return None, f"entry {a.get('name')}: {why}"
+                entries.append(entry)
+            if not entries:
+                return None, "the filter has no entries on the APIC, and Nautobot stores a filter with at least one"
+            args = {"tenant": tenant, "name": flt, "entries": sorted(entries, key=lambda e: e["name"])}
+            if apic.get("descr"):
+                args["description"] = apic["descr"]
+            return {"tool": "create_filter", "arguments": args}, ""
+        return None, "a changed filter setting has no tool"
+
+    m = _SUBJECT.match(dn)
+    if m and cls == "vzSubj":
+        tenant, contract, subj = m.groups()
+        if kind != "added":
+            return None, "changing or removing one contract subject has no tool yet"
+        kinds = {c for c, _ in children}
+        if kinds & {"vzInTerm", "vzOutTerm"}:
+            return None, "a one-way subject (separate in and out filters) has no tool"
+        if "vzRsSubjGraphAtt" in kinds:
+            return None, "a subject with a service graph is not adopted by this tool"
+        filters = sorted(a["tnVzFilterName"] for c, a in children if c == "vzRsSubjFiltAtt" and a.get("tnVzFilterName"))
+        if not filters:
+            return None, "the subject has no filters on the APIC, and Nautobot stores a subject with at least one"
+        if apic.get("targetDscp", "unspecified") != "unspecified":
+            return None, "a subject with a target DSCP cannot be run by the Ansible executor yet"
+        args = {"tenant": tenant, "contract": contract, "name": subj, "filters": filters,
+                "apply_both_directions": True, "reverse_filter_ports": apic.get("revFltPorts", "yes") == "yes"}
+        if apic.get("prio", "unspecified") != "unspecified":
+            args["priority"] = apic["prio"]
+        if apic.get("descr"):
+            args["description"] = apic["descr"]
+        return {"tool": "create_contract_subject", "arguments": args}, ""
+
+    m = _CONTRACT.match(dn)
+    if m and cls == "vzBrCP":
+        tenant, contract = m.groups()
+        if kind == "deleted":
+            return {"tool": "delete_tenant_object",
+                    "arguments": {"tenant": tenant, "kind": "contract", "name": contract}}, ""
+        if kind == "added":
+            return None, ("a hand-made contract is a structure (contract, subjects, filter links): adopting it "
+                          "takes several steps, which this tool does not do yet")
+        return None, "a changed contract setting has no tool"
+
     return None, f"no MCP tool can express this {cls} change yet; enter it in Nautobot by hand"
+
+
+def _entry_spec(a: dict) -> tuple[dict | None, str]:
+    """One vzEntry's APIC attributes as the `entry` argument of create_filter / create_filter_entry.
+    Refused when the Ansible executor could not run the result (it would stop every later pipeline)."""
+    import yaml_delta
+    spec = {"name": a.get("name", ""), "ether_type": a.get("etherT") or "unspecified",
+            "ip_protocol": a.get("prot") or "unspecified"}
+    for attr, key in (("sFromPort", "source_from_port"), ("sToPort", "source_to_port"),
+                      ("dFromPort", "dest_from_port"), ("dToPort", "dest_to_port"),
+                      ("arpOpc", "arp_opcode"), ("icmpv4T", "icmpv4_type"), ("icmpv6T", "icmpv6_type"),
+                      ("matchDscp", "match_dscp")):
+        if a.get(attr) and a[attr] != "unspecified":
+            spec[key] = a[attr]
+    if _flags(a.get("tcpRules")) and _flags(a["tcpRules"]) != ["unspecified"]:
+        spec["tcp_rules"] = _flags(a["tcpRules"])
+    for attr, key in (("stateful", "stateful"), ("applyToFrag", "apply_to_fragments")):
+        if a.get(attr) == "yes":
+            spec[key] = True
+    if a.get("descr"):
+        spec["description"] = a["descr"]
+    unsupported: list[str] = []
+    if "match_dscp" in spec:
+        unsupported.append("match_dscp (the Ansible executor does not run it yet)")
+    yaml_delta._entry_item(unsupported, "entry", spec)
+    if not spec["name"] or unsupported:
+        return None, "; ".join(unsupported) or "the entry has no name"
+    return spec, ""
 
 
 # ---- the report ----
@@ -251,11 +383,14 @@ def change_id(change: dict) -> str:
 
 
 def build_report(declared: list[str], on_apic: set[str], foreign: list[dict], check_lines,
-                 apic_attrs=None, history=None) -> dict:
-    """Pure assembly. `apic_attrs(dn) -> dict` and `history(dn) -> [records newest first] | None`
-    do the APIC reads."""
+                 apic_attrs=None, history=None, apic_children=None) -> dict:
+    """Pure assembly. `apic_attrs(dn) -> dict`, `apic_children(dn) -> [(class, attributes)]` and
+    `history(dn) -> [records newest first] | None` do the APIC reads."""
     changes = [{"kind": "added", "class": o["class"], "dn": o["dn"],
-                "apic": (apic_attrs(o["dn"]) if apic_attrs else {}) or {}} for o in foreign]
+                "apic": (apic_attrs(o["dn"]) if apic_attrs else {}) or {},
+                "apic_children": [list(c) for c in (apic_children(o["dn"]) if apic_children else [])]}
+               for o in foreign]
+    added = {c["dn"]: c for c in changes}
     changes += changed_from_check(check_lines)
     # Only the top of a missing subtree: its children are gone (or not yet made) with it.
     gone = [dn for dn in declared if dn not in on_apic]
@@ -271,10 +406,23 @@ def build_report(declared: list[str], on_apic: set[str], foreign: list[dict], ch
                 "nautobot": "Nautobot's value was never on the APIC: this is intent the run has not applied yet",
                 "unknown": "the APIC audit log does not show that this was changed by hand",
             }[side]
+        # A hand-made object inside another hand-made object.
+        parent = added.get(c["dn"][: -len(_last_rn(c["dn"])) - 1]) if c["kind"] == "added" else None
+        adopt_after = None
+        if parent is not None:
+            pid = change_id(parent)
+            if parent["class"] in ("vzFilter", "vzSubj"):
+                proposal, reason = None, f"adopted together with its {parent['class']} [{pid}]"
+            elif parent["class"] == "vzBrCP":
+                proposal, reason = None, f"part of the hand-made contract [{pid}], which is report-only"
+            else:
+                adopt_after = pid   # e.g. a binding of a hand-made EPG: Nautobot needs the EPG first
         entry = {"id": change_id(c), "kind": c["kind"], "class": c["class"], "dn": c["dn"],
                  "changed_side": side, "description": describe(c),
                  "attributes": c.get("attributes") or {}, "adoptable": proposal is not None,
                  "proposal": proposal, "not_adoptable_reason": reason}
+        if adopt_after and proposal is not None:
+            entry["adopt_after"] = adopt_after
         if records and side == "apic":
             r = records[0]
             entry["last_apic_change"] = {"user": r.get("user", ""), "time": r.get("created", ""),
@@ -321,6 +469,10 @@ def print_report(report: dict):
         print(f"  [{e['id']}] {e['kind'].upper():<8} {e['description']}{by}")
         if e["adoptable"]:
             print(f"      adopt: {e['proposal']['tool']} {json.dumps(e['proposal']['arguments'], sort_keys=True)}")
+            for name, what in (e["proposal"].get("needs_from_approver") or {}).items():
+                print(f"      the approver must supply {name}: {what}")
+            if e.get("adopt_after"):
+                print(f"      adopt [{e['adopt_after']}] first")
         else:
             print(f"      not adoptable: {e['not_adoptable_reason']}")
     if s["hand_made"]:
@@ -339,6 +491,13 @@ def _apic_readers(call):
         except Exception:  # noqa: BLE001
             return {}
 
+    def children(dn):
+        try:
+            data = call(f"/api/mo/{dn}.json?query-target=children&rsp-prop-include=config-only")["imdata"]
+            return [(cls, body["attributes"]) for o in data for cls, body in o.items()]
+        except Exception:  # noqa: BLE001
+            return []
+
     def history(dn):
         try:
             q = (f'/api/node/class/aaaModLR.json?query-target-filter=eq(aaaModLR.affected,"{dn}")'
@@ -347,7 +506,7 @@ def _apic_readers(call):
         except Exception:  # noqa: BLE001
             return None
 
-    return attrs, history
+    return attrs, history, children
 
 
 def main(argv):
@@ -363,8 +522,9 @@ def main(argv):
     for root in doc["executor_scope"]:
         for o in call(f"/api/mo/{root.rstrip('/')}.json?query-target=subtree&rsp-prop-include=naming-only")["imdata"]:
             on_apic.add(next(iter(o.values()))["attributes"]["dn"])
-    attrs, history = _apic_readers(call)
-    report = build_report(doc["executor_objects"], on_apic, plan.get("foreign") or [], lines, attrs, history)
+    attrs, history, children = _apic_readers(call)
+    report = build_report(doc["executor_objects"], on_apic, plan.get("foreign") or [], lines, attrs, history,
+                          children)
     with open(argv[5], "w", encoding="utf-8", newline="\n") as fh:
         json.dump(report, fh, indent=1)
     print_report(report)

@@ -2366,3 +2366,13 @@ def test_adopt_gui_change_request_needs_the_pipeline_the_change_and_the_approver
                 {"pipeline_id": 99, "change_id": "not-an-id!", "approved_by": "x"}):
         with pytest.raises(ValidationError):
             AdoptGuiChangeRequest(**bad)
+
+
+def test_adopt_gui_change_request_vlan_id_is_optional_and_a_real_vlan():
+    from mcp_server.schemas.aci_adoption import AdoptGuiChangeRequest
+    base = {"pipeline_id": 99, "change_id": "0123456789", "approved_by": "x"}
+    assert AdoptGuiChangeRequest(**base).vlan_id is None
+    assert AdoptGuiChangeRequest(**base, vlan_id=4094).vlan_id == 4094
+    for bad in (0, 4095):
+        with pytest.raises(ValidationError):
+            AdoptGuiChangeRequest(**base, vlan_id=bad)

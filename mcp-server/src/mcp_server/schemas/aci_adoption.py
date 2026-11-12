@@ -24,6 +24,12 @@ class AdoptGuiChangeRequest(BaseModel):
         description="Name of the person who approved keeping this change. Ask them; never fill it in yourself.",
     )
 
+    vlan_id: int | None = Field(
+        default=None, ge=1, le=4094,
+        description="Only for adopting an EPG that was created by hand: the VLAN ID for its record in Nautobot "
+                    "(the APIC's EPG has none). list_gui_changes says when it is needed. Ask the approver for it.",
+    )
+
     @field_validator("approved_by")
     @classmethod
     def _someone(cls, v: str) -> str:

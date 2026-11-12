@@ -39,6 +39,9 @@ ADOPTION_TOOLS = frozenset({
     "bind_epg_domain", "unbind_epg_domain",
     "update_epg", "delete_tenant_object",
     "add_external_epg_subnet", "set_external_epg_subnet_scope",
+    "create_static_path_binding", "unbind_epg_static_path",
+    "create_filter", "create_filter_entry", "create_contract_subject",
+    "create_epg",
 })
 
 
@@ -140,8 +143,20 @@ def adopt_gui_change(request: AdoptGuiChangeRequest, *, nautobot: NautobotClient
     spec = registry.get(tool) if tool in ADOPTION_TOOLS else None
     if spec is None:
         raise ValidationError(f"'{tool}' is not an adoption tool; refusing to call it from a report")
+    arguments = dict(proposal.get("arguments") or {})
+    needs = set(proposal.get("needs_from_approver") or {})
+    if needs - {"vid"}:
+        raise ValidationError("the approver can supply only a VLAN ID; this report asks for "
+                              f"{sorted(needs - {'vid'})}. Refusing")
+    if "vid" in needs:
+        if request.vlan_id is None:
+            raise ValidationError(f"difference {request.change_id} needs vlan_id: Nautobot stores an EPG as a VLAN "
+                                  "record and the APIC's EPG has no VLAN ID. Ask the approver for it")
+        arguments["vid"] = request.vlan_id
+    elif request.vlan_id is not None:
+        raise ValidationError(f"difference {request.change_id} takes no vlan_id; leave it out")
     try:
-        inner = spec.schema.model_validate(proposal.get("arguments") or {}, strict=False, extra="forbid")
+        inner = spec.schema.model_validate(arguments, strict=False, extra="forbid")
     except PydanticValidationError as exc:
         raise ValidationError(f"the proposed arguments do not fit {tool}: {exc.errors()[0]['msg']}") from exc
 
@@ -155,7 +170,7 @@ def adopt_gui_change(request: AdoptGuiChangeRequest, *, nautobot: NautobotClient
         "approved_by": request.approved_by,
         "description": change.get("description"),
         "written_with": tool,
-        "arguments": proposal.get("arguments"),
+        "arguments": arguments,
         "result": result,
         "next": "The Nautobot write starts a pipeline. Its Ansible dry run should show no change for this "
                 "object other than the owner label on an object added by hand.",

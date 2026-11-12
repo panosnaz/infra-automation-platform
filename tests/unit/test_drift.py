@@ -187,8 +187,8 @@ def test_added_and_rescoped_external_subnet():
 
 def test_what_no_tool_covers_is_reported_with_the_reason_never_guessed():
     e = _added("fvAEPg", "uni/tn-acme/ap-AP1/epg-ByHand")
-    assert not e["adoptable"] and "VLAN ID" in e["not_adoptable_reason"]
-    e = _added("vzEntry", "uni/tn-acme/flt-F1/e-telnet")
+    assert not e["adoptable"] and "bridge domain" in e["not_adoptable_reason"]
+    e = _added("l3extOut", "uni/tn-acme/out-ByHand")
     assert not e["adoptable"] and "by hand" in e["not_adoptable_reason"]
     both = {**BY_HAND, "changeSet": "descr (Old: web tier, New: edited in the GUI), floodOnEncap (Old: enabled, New: disabled)"}
     (e,) = _report(check_lines=[_epg_changed(sent_attrs={"descr": "web tier", "floodOnEncap": "enabled"})],
@@ -211,8 +211,27 @@ def test_every_proposed_tool_and_argument_exists_in_the_mcp_schemas():
               "update_epg": aci_lifecycle.UpdateEpgRequest,
               "bind_epg_contract": aci.BindEpgContractRequest, "bind_epg_domain": aci.BindEpgDomainRequest,
               "add_external_epg_subnet": aci.AddExternalEpgSubnetRequest,
-              "set_external_epg_subnet_scope": aci.SetExternalEpgSubnetScopeRequest}
+              "set_external_epg_subnet_scope": aci.SetExternalEpgSubnetScopeRequest,
+              "create_static_path_binding": aci.CreateStaticPathBindingRequest,
+              "create_filter": aci.CreateFilterRequest, "create_filter_entry": aci.CreateFilterEntryRequest,
+              "create_contract_subject": aci.CreateContractSubjectRequest, "create_epg": aci.CreateEpgRequest}
+    from mcp_server.schemas import aci_access
+    schema["unbind_epg_static_path"] = aci_access.UnbindEpgStaticPathRequest
     assert set(schema) == set(ADOPTION_TOOLS)
+    path = EPG + "/rspathAtt-[topology/pod-1/paths-101/pathep-[eth1/7]]"
+    flt, ct = "uni/tn-acme/flt-F1", "uni/tn-acme/brc-Ct1"
+    group1 = [
+        _added_with("fvRsPathAtt", path, {"encap": "vlan-100"})[path]["proposal"],
+        _report(declared=[EPG, path], on_apic={EPG}, history=_history({path: [DELETED]}))["changes"][0]["proposal"],
+        _added_with("vzFilter", "uni/tn-acme/flt-New", children=[HTTPS])["uni/tn-acme/flt-New"]["proposal"],
+        _added_with("vzEntry", flt + "/e-https", HTTPS[1], declared=[flt])[flt + "/e-https"]["proposal"],
+        _added_with("vzSubj", ct + "/subj-S", {"prio": "level1"}, declared=[ct],
+                    children=[("vzRsSubjFiltAtt", {"tnVzFilterName": "F1"})])[ct + "/subj-S"]["proposal"],
+        _report(declared=[EPG, SUBNET, flt], history=_history({flt: [DELETED]}))["changes"][0]["proposal"],
+    ]
+    epg = _added_with("fvAEPg", "uni/tn-acme/ap-AP1/epg-New",
+                      children=[("fvRsBd", {"tnFvBDName": "BD1"})])["uni/tn-acme/ap-AP1/epg-New"]["proposal"]
+    group1.append({"tool": epg["tool"], "arguments": {**epg["arguments"], "vid": 250}})
     gone = lambda dn: _history({dn: [DELETED]})  # noqa: E731
     proposals = [
         _added("fvSubnet", "uni/tn-acme/BD-BD1/subnet-[10.9.9.1/24]", scope="public")["proposal"],
@@ -225,10 +244,123 @@ def test_every_proposed_tool_and_argument_exists_in_the_mcp_schemas():
     ]
     for dn in (EPG + "/rsprov-Ct1", EPG + "/rsdomAtt-[uni/phys-P1]"):
         proposals.append(_report(declared=[EPG, dn], on_apic={EPG}, history=gone(dn))["changes"][0]["proposal"])
+    proposals += group1
+    proposals.append(drift.propose({
+        "kind": "changed", "class": "l3extSubnet", "dn": "uni/tn-acme/out-O/instP-E/extsubnet-[1.1.1.0/24]",
+        "attributes": {"scope": {"apic": "export-rtctrl", "nautobot": "import-security"}}})[0])
     assert all(proposals)
-    assert {p["tool"] for p in proposals} <= set(schema)
+    assert {p["tool"] for p in proposals} == set(schema)   # every adoption tool is exercised here
     for p in proposals:
         schema[p["tool"]](**p["arguments"])  # raises on an unknown or invalid argument
+
+
+# ---- group 1 (2026-11-12): static paths, filters, entries, subjects, EPG with a VLAN ID ----
+
+def _added_with(cls, dn, attrs=None, children=(), declared=(), extra_foreign=()):
+    foreign = [{"class": cls, "dn": dn, "annotation": ""}, *extra_foreign]
+    kids = {dn: list(children)}
+    r = _report(declared=[EPG, SUBNET, *declared], on_apic={EPG, SUBNET, *declared}, foreign=foreign,
+                apic_attrs=lambda d: (attrs or {}) if d == dn else {}, apic_children=lambda d: kids.get(d, []))
+    return {e["dn"]: e for e in r["changes"]}
+
+
+def test_static_path_on_a_port_can_be_added_and_removed():
+    dn = EPG + "/rspathAtt-[topology/pod-1/paths-101/pathep-[eth1/7]]"
+    e = _added_with("fvRsPathAtt", dn, {"encap": "vlan-100", "mode": "native"})[dn]
+    assert e["proposal"] == {"tool": "create_static_path_binding", "arguments": {
+        "tenant": "acme", "application_profile": "AP1", "epg": "EPG1", "pod_id": 1, "node_id": 101,
+        "module": 1, "port": 7, "encap": "vlan-100", "mode": "native"}}
+    (e,) = _report(declared=[EPG, dn], on_apic={EPG}, history=_history({dn: [DELETED]}))["changes"]
+    assert e["proposal"] == {"tool": "unbind_epg_static_path", "arguments": {
+        "tenant": "acme", "application_profile": "AP1", "epg": "EPG1", "pod_id": 1, "node_id": 101,
+        "module": 1, "port": 7}}
+
+
+def test_port_channel_static_paths_stay_report_only_because_the_executor_would_refuse_them():
+    for path in ("topology/pod-1/paths-101/pathep-[PC_Servers]", "topology/pod-1/protpaths-101-102/pathep-[vPC_A]"):
+        dn = f"{EPG}/rspathAtt-[{path}]"
+        e = _added_with("fvRsPathAtt", dn, {"encap": "vlan-100"})[dn]
+        assert not e["adoptable"] and "port" in e["not_adoptable_reason"]
+
+
+HTTPS = ("vzEntry", {"name": "https", "etherT": "ip", "prot": "tcp", "dFromPort": "https", "dToPort": "https",
+                     "sFromPort": "unspecified", "sToPort": "unspecified", "tcpRules": "", "stateful": "yes",
+                     "applyToFrag": "no", "arpOpc": "unspecified", "icmpv4T": "unspecified",
+                     "icmpv6T": "unspecified", "matchDscp": "unspecified", "descr": ""})
+
+
+def test_a_hand_made_filter_is_adopted_with_its_entries_in_one_call():
+    flt, entry = "uni/tn-acme/flt-ByHand", "uni/tn-acme/flt-ByHand/e-https"
+    got = _added_with("vzFilter", flt, {"descr": "made in the GUI"}, children=[HTTPS],
+                      extra_foreign=[{"class": "vzEntry", "dn": entry, "annotation": ""}])
+    assert got[flt]["proposal"] == {"tool": "create_filter", "arguments": {
+        "tenant": "acme", "name": "ByHand", "description": "made in the GUI",
+        "entries": [{"name": "https", "ether_type": "ip", "ip_protocol": "tcp",
+                     "dest_from_port": "https", "dest_to_port": "https", "stateful": True}]}}
+    assert not got[entry]["adoptable"] and got[flt]["id"] in got[entry]["not_adoptable_reason"]
+
+
+def test_an_entry_added_to_a_declared_filter_and_what_the_executor_cannot_run():
+    flt, entry = "uni/tn-acme/flt-F1", "uni/tn-acme/flt-F1/e-https"
+    e = _added_with("vzEntry", entry, HTTPS[1], declared=[flt])[entry]
+    assert e["proposal"]["tool"] == "create_filter_entry"
+    assert e["proposal"]["arguments"] == {"tenant": "acme", "filter_name": "F1", "entry": {
+        "name": "https", "ether_type": "ip", "ip_protocol": "tcp", "dest_from_port": "https",
+        "dest_to_port": "https", "stateful": True}}
+    two_flags = {**HTTPS[1], "tcpRules": "syn,ack"}
+    e = _added_with("vzEntry", entry, two_flags, declared=[flt])[entry]
+    assert not e["adoptable"] and "tcp_rules" in e["not_adoptable_reason"]
+    e = _added_with("vzFilter", "uni/tn-acme/flt-Empty")["uni/tn-acme/flt-Empty"]
+    assert not e["adoptable"] and "no entries" in e["not_adoptable_reason"]
+
+
+def test_deleted_filter_and_contract_propose_their_removal():
+    for dn, kind in (("uni/tn-acme/flt-F1", "filter"), ("uni/tn-acme/brc-Ct1", "contract")):
+        (e,) = _report(declared=[EPG, SUBNET, dn], history=_history({dn: [DELETED]}))["changes"]
+        assert e["proposal"] == {"tool": "delete_tenant_object", "arguments": {
+            "tenant": "acme", "kind": kind, "name": dn.rsplit("-", 1)[1]}}
+
+
+def test_a_subject_added_to_a_declared_contract():
+    ct, subj = "uni/tn-acme/brc-Ct1", "uni/tn-acme/brc-Ct1/subj-Extra"
+    kids = [("vzRsSubjFiltAtt", {"tnVzFilterName": "F2"}), ("vzRsSubjFiltAtt", {"tnVzFilterName": "F1"})]
+    e = _added_with("vzSubj", subj, {"revFltPorts": "no", "prio": "level2", "targetDscp": "unspecified", "descr": ""},
+                    children=kids, declared=[ct])[subj]
+    assert e["proposal"] == {"tool": "create_contract_subject", "arguments": {
+        "tenant": "acme", "contract": "Ct1", "name": "Extra", "filters": ["F1", "F2"],
+        "apply_both_directions": True, "reverse_filter_ports": False, "priority": "level2"}}
+    one_way = _added_with("vzSubj", subj, {}, children=[("vzInTerm", {})], declared=[ct])[subj]
+    assert not one_way["adoptable"]
+    graph = _added_with("vzSubj", subj, {}, children=[*kids, ("vzRsSubjGraphAtt", {"tnVnsAbsGraphName": "G"})],
+                        declared=[ct])[subj]
+    assert not graph["adoptable"] and "service graph" in graph["not_adoptable_reason"]
+
+
+def test_a_hand_made_contract_is_a_structure_and_stays_report_only():
+    ct, subj = "uni/tn-acme/brc-ByHand", "uni/tn-acme/brc-ByHand/subj-S"
+    got = _added_with("vzBrCP", ct, {"scope": "context"},
+                      extra_foreign=[{"class": "vzSubj", "dn": subj, "annotation": ""}])
+    assert not got[ct]["adoptable"] and "several steps" in got[ct]["not_adoptable_reason"]
+    assert not got[subj]["adoptable"]
+
+
+def test_a_hand_made_epg_is_adoptable_once_the_approver_gives_a_vlan_id():
+    dn = "uni/tn-acme/ap-AP1/epg-ByHand"
+    e = _added_with("fvAEPg", dn, {"descr": "pilot"}, children=[("fvRsBd", {"tnFvBDName": "BD1"})])[dn]
+    assert e["adoptable"]
+    assert e["proposal"]["tool"] == "create_epg" and "vid" not in e["proposal"]["arguments"]
+    assert e["proposal"]["arguments"] == {"tenant": "acme", "application_profile": "AP1", "name": "ByHand",
+                                          "bridge_domain": "BD1", "description": "pilot"}
+    assert list(e["proposal"]["needs_from_approver"]) == ["vid"]
+    no_bd = _added_with("fvAEPg", dn, {})[dn]
+    assert not no_bd["adoptable"] and "bridge domain" in no_bd["not_adoptable_reason"]
+
+
+def test_children_of_a_hand_made_epg_say_which_adoption_comes_first():
+    epg, binding = "uni/tn-acme/ap-AP1/epg-ByHand", "uni/tn-acme/ap-AP1/epg-ByHand/rscons-Ct1"
+    got = _added_with("fvAEPg", epg, {}, children=[("fvRsBd", {"tnFvBDName": "BD1"})],
+                      extra_foreign=[{"class": "fvRsCons", "dn": binding, "annotation": ""}])
+    assert got[binding]["adoptable"] and got[binding]["adopt_after"] == got[epg]["id"]
 
 
 def test_ids_are_stable_and_follow_the_apic_value():
