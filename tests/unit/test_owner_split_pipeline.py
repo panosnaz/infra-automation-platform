@@ -88,6 +88,21 @@ def test_plan_template_is_read_only():
     assert "--check" in script and "prune.py plan" in script
     assert "prune.py apply" not in script
     assert "\nansible-playbook apply.yml -e" not in "\n" + script  # no run without --check
+    assert all("--check" in line for line in script.splitlines() if "ansible-playbook" in line)
+
+
+def test_plan_job_publishes_the_gui_change_report_but_not_the_raw_dry_run():
+    """The report is what list_gui_changes reads. The raw dry run holds whole APIC objects and is
+    not published; a failed report must not hide a failed dry run, nor fail a good one."""
+    job = _common()[".ansible_owner_plan"]
+    script = job["script"]
+    report = next(line for line in script if "drift.py report" in line)
+    assert "gui-changes.json" in report and "|| echo" in report
+    assert {"gui-changes.json", "gui-changes.txt", "ansible-check.txt"} <= set(job["artifacts"]["paths"])
+    assert not any("raw" in path for path in job["artifacts"]["paths"])
+    assert script[-1] == "test ! -e /tmp/ansible-check-failed"
+    raw_to_tmp = next(line for line in script if "ansible-playbook" in line)
+    assert "> /tmp/ansible-check-raw.txt" in raw_to_tmp and "aci_output_level=info" in raw_to_tmp
 
 
 def test_prune_applies_only_the_reviewed_plan_file():

@@ -2344,3 +2344,25 @@ def test_add_bd_subnet_scope_value_set_and_default():
     assert AddBridgeDomainSubnetRequest(tenant="t", bridge_domain="bd", gateway_ip="10.0.5.254/24").subnet_scope == "private"
     with pytest.raises(ValidationError):
         AddBridgeDomainSubnetRequest(tenant="t", bridge_domain="bd", gateway_ip="10.0.5.254/24", subnet_scope="external")
+
+
+# --- approved adoption of GUI changes (2026-11-12, ADR-023) ---------------------------
+
+def test_list_gui_changes_request_takes_an_optional_positive_pipeline_id():
+    from mcp_server.schemas.aci_adoption import ListGuiChangesRequest
+    assert ListGuiChangesRequest().pipeline_id is None
+    assert ListGuiChangesRequest(pipeline_id=99).pipeline_id == 99
+    with pytest.raises(ValidationError):
+        ListGuiChangesRequest(pipeline_id=0)
+
+
+def test_adopt_gui_change_request_needs_the_pipeline_the_change_and_the_approver():
+    from mcp_server.schemas.aci_adoption import AdoptGuiChangeRequest
+    ok = AdoptGuiChangeRequest(pipeline_id=99, change_id="0123456789", approved_by=" G. K. ")
+    assert ok.approved_by == "G. K."
+    for bad in ({"change_id": "0123456789", "approved_by": "x"},                      # no pipeline
+                {"pipeline_id": 99, "change_id": "0123456789"},                       # nobody approved
+                {"pipeline_id": 99, "change_id": "0123456789", "approved_by": "  "},  # blank approver
+                {"pipeline_id": 99, "change_id": "not-an-id!", "approved_by": "x"}):
+        with pytest.raises(ValidationError):
+            AdoptGuiChangeRequest(**bad)

@@ -2499,3 +2499,107 @@ def test_remove_bridge_domain_subnet_dispatch():
     assert fake.calls == [("remove_bridge_domain_subnet", {
         "tenant": "sales", "bridge_domain": "DB_BD", "gateway_ip": "10.0.5.254/24",
     })]
+
+
+# ---------------------------------------------------------------------------
+# Approved adoption of GUI changes (2026-11-12, ADR-023).
+# ---------------------------------------------------------------------------
+
+import json as _json  # noqa: E402
+
+from mcp_server.errors import ValidationError as _AdoptRefused  # noqa: E402
+from mcp_server.schemas.aci_adoption import AdoptGuiChangeRequest, ListGuiChangesRequest  # noqa: E402
+from mcp_server.tools.aci_adoption import adopt_gui_change, list_gui_changes  # noqa: E402
+
+_SUBNET_CHANGE = {
+    "id": "aaaaaaaaaa", "kind": "added", "class": "fvSubnet", "dn": "uni/tn-sales/BD-DB_BD/subnet-[10.0.5.254/24]",
+    "changed_side": "apic", "description": "fvSubnet ...: on the APIC, not in Nautobot", "attributes": {},
+    "adoptable": True, "not_adoptable_reason": "",
+    "proposal": {"tool": "add_bridge_domain_subnet", "arguments": {
+        "tenant": "sales", "bridge_domain": "DB_BD", "gateway_ip": "10.0.5.254/24", "subnet_scope": "public"}},
+}
+_REPORT_ONLY = {**_SUBNET_CHANGE, "id": "bbbbbbbbbb", "adoptable": False, "proposal": None,
+                "not_adoptable_reason": "no MCP tool can express this vzEntry change yet"}
+
+
+class _AdoptGitLab:
+    """Pipelines 98 (older) and 99; each has an ansible_owner_plan job with a report."""
+
+    def __init__(self, changes=(_SUBNET_CHANGE, _REPORT_ONLY), apply_status="manual", report=True, newer=True):
+        self._changes, self._apply, self._report = list(changes), apply_status, report
+        self._ids = [99, 98] if newer else [98]
+
+    def latest_run_pipeline(self):
+        return self.pipeline(self._ids[0])
+
+    def pipeline(self, pipeline_id):
+        return {"id": pipeline_id, "status": "manual", "ref": "work", "sha": "s", "web_url": "u"} \
+            if pipeline_id in self._ids else None
+
+    def recent_run_pipelines(self, limit=20):
+        return [self.pipeline(i) for i in self._ids]
+
+    def pipeline_jobs(self, pipeline_id):
+        return [{"id": pipeline_id * 10, "name": "ansible_owner_plan", "stage": "plan", "status": "success", "web_url": "u"},
+                {"id": pipeline_id * 10 + 1, "name": "terraform_apply", "stage": "apply", "status": self._apply, "web_url": "u"}]
+
+    def job_artifact_file(self, job_id, path):
+        assert path == "gui-changes.json"
+        if not self._report:
+            return None
+        return _json.dumps({"version": 1, "changes": self._changes, "summary": {}})
+
+
+def test_list_gui_changes_reads_the_latest_pipelines_report():
+    result = list_gui_changes(ListGuiChangesRequest(), gitlab=_AdoptGitLab())
+    assert result["found"] and result["pipeline_id"] == 99 and result["can_adopt_from_this_report"] is True
+    assert [(c["id"], c["adoptable"]) for c in result["changes"]] == [("aaaaaaaaaa", True), ("bbbbbbbbbb", False)]
+
+
+def test_list_gui_changes_says_so_when_a_pipeline_kept_no_report():
+    result = list_gui_changes(ListGuiChangesRequest(pipeline_id=99), gitlab=_AdoptGitLab(report=False))
+    assert result["found"] is False and "gui-changes.json" in result["reason"]
+
+
+def test_adopt_gui_change_calls_exactly_the_proposed_tool_with_the_proposed_arguments():
+    fake = _Recorder()
+    result = adopt_gui_change(AdoptGuiChangeRequest(pipeline_id=99, change_id="aaaaaaaaaa", approved_by="G. K."),
+                              nautobot=fake, gitlab=_AdoptGitLab())
+    assert fake.calls == [("add_bridge_domain_subnet", {
+        "tenant": "sales", "bridge_domain": "DB_BD", "gateway_ip": "10.0.5.254/24",
+        "subnet_scope": "public", "description": "",
+    })]
+    assert result["adopted"] is True and result["approved_by"] == "G. K."
+    assert result["written_with"] == "add_bridge_domain_subnet"
+
+
+@pytest.mark.parametrize("request_kw, gitlab_kw, expected", [
+    ({"change_id": "bbbbbbbbbb"}, {}, "cannot be adopted"),                       # report-only difference
+    ({"change_id": "cccccccccc"}, {}, "no difference with id"),                    # unknown id
+    ({"pipeline_id": 98}, {}, "newer pipeline 99"),                                # outdated report
+    ({}, {"apply_status": "success"}, "already applied"),                          # the run already decided
+    ({}, {"report": False}, "gui-changes.json"),                                   # no report at all
+])
+def test_adopt_gui_change_refuses_and_writes_nothing(request_kw, gitlab_kw, expected):
+    fake = _Recorder()
+    kw = {"pipeline_id": 99, "change_id": "aaaaaaaaaa", "approved_by": "G. K.", **request_kw}
+    with pytest.raises(_AdoptRefused, match=expected):
+        adopt_gui_change(AdoptGuiChangeRequest(**kw), nautobot=fake, gitlab=_AdoptGitLab(**gitlab_kw))
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("proposal, expected", [
+    ({"tool": "delete_tenant", "arguments": {"name": "sales", "confirm": "sales"}}, "not an adoption tool"),
+    ({"tool": "add_bridge_domain_subnet", "arguments": {"tenant": "sales", "bridge_domain": "DB_BD",
+                                                        "gateway_ip": "not-an-ip"}}, "do not fit"),
+    ({"tool": "add_bridge_domain_subnet", "arguments": {"tenant": "sales", "bridge_domain": "DB_BD",
+                                                        "gateway_ip": "10.0.5.254/24", "surprise": 1}}, "do not fit"),
+])
+def test_adopt_gui_change_never_trusts_the_report_beyond_its_tool_list_and_schemas(proposal, expected):
+    """The report is a pipeline artifact: treat it as input, not as an instruction."""
+    fake = _Recorder()
+    change = {**_SUBNET_CHANGE, "proposal": proposal}
+    with pytest.raises(_AdoptRefused, match=expected):
+        adopt_gui_change(AdoptGuiChangeRequest(pipeline_id=99, change_id="aaaaaaaaaa", approved_by="G. K."),
+                         nautobot=fake, gitlab=_AdoptGitLab(changes=(change,)))
+    assert fake.calls == []

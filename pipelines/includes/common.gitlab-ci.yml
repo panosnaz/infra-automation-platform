@@ -312,7 +312,18 @@ stages:
   script:
     - python3 platform/ansible/aci/executor/prune.py plan ansible-desired.yaml ansible-prune-plan.json | tee ansible-prune-plan.txt
     - cd platform/ansible/aci/executor
-    - ansible-playbook apply.yml --check -e desired_file="${CI_PROJECT_DIR}/ansible-desired.yaml" | tee "${CI_PROJECT_DIR}/ansible-check.txt"
+    # One dry run, two readers. The raw output (one JSON result per object, with
+    # the object as it is on the APIC) stays in /tmp; ansible-check.txt is the
+    # same output without the JSON, for the approver.
+    - ANSIBLE_CALLBACK_RESULT_FORMAT=json ANSIBLE_CALLBACK_FORMAT_PRETTY=false ansible-playbook -v apply.yml --check -e desired_file="${CI_PROJECT_DIR}/ansible-desired.yaml" -e aci_output_level=info > /tmp/ansible-check-raw.txt || touch /tmp/ansible-check-failed
+    - sed -E 's/ => \{.*\}[[:space:]]*$//' /tmp/ansible-check-raw.txt | tee "${CI_PROJECT_DIR}/ansible-check.txt"
+    # Hand-made APIC changes (ADR-023, approved adoption): what was added,
+    # changed or deleted on the APIC by hand, judged by the APIC audit log, each
+    # with the Nautobot change that would keep it. Read-only; a person adopts one
+    # at a time through the MCP tool adopt_gui_change. Never fails the job.
+    - cd "${CI_PROJECT_DIR}"
+    - python3 platform/ansible/aci/executor/drift.py report ansible-desired.yaml ansible-prune-plan.json /tmp/ansible-check-raw.txt gui-changes.json | tee gui-changes.txt || echo "[gui-changes] report failed; the dry run and prune plan above are unaffected"
+    - test ! -e /tmp/ansible-check-failed
   resource_group: "terraform-${POLICY_DOMAIN}-${CI_ENVIRONMENT_NAME}"
   artifacts:
     when: always
@@ -320,6 +331,8 @@ stages:
       - ansible-prune-plan.json
       - ansible-prune-plan.txt
       - ansible-check.txt
+      - gui-changes.json
+      - gui-changes.txt
     expire_in: "1 week"
 
 # Script only: runs inside .terraform_apply, after the APIC backup and BEFORE

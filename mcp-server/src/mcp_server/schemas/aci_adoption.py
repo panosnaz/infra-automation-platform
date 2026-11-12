@@ -1,0 +1,33 @@
+"""Request schemas for approved adoption of hand-made APIC changes (ADR-023)."""
+from __future__ import annotations
+
+from pydantic import BaseModel, Field, field_validator
+
+
+class ListGuiChangesRequest(BaseModel):
+    pipeline_id: int | None = Field(
+        default=None, ge=1,
+        description="Pipeline whose report to read. Omit for the newest pipeline that ran.",
+    )
+
+
+class AdoptGuiChangeRequest(BaseModel):
+    """One approved difference. Every field is required on purpose: the pipeline and the id pin
+    exactly what the person saw in list_gui_changes, and approved_by records who decided."""
+
+    pipeline_id: int = Field(ge=1, description="The pipeline_id that list_gui_changes returned.")
+    change_id: str = Field(
+        pattern=r"^[0-9a-f]{10}$",
+        description="The id of ONE difference from list_gui_changes. It changes when the APIC value changes.",
+    )
+    approved_by: str = Field(
+        description="Name of the person who approved keeping this change. Ask them; never fill it in yourself.",
+    )
+
+    @field_validator("approved_by")
+    @classmethod
+    def _someone(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("approved_by is empty: a person must approve each adoption")
+        return v

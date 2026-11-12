@@ -213,6 +213,11 @@ def test_live_verified_tools_match_the_documented_count():
     remove_bridge_domain_subnet, run over the real MCP protocol against live
     Nautobot (six refusals writing nothing; one subnet added to DB_BD, read
     back, removed, Nautobot and generator output byte-identical afterwards).
+
+    143 -> 145 and unit-tested 29 -> 31 on 2026-11-12: list_gui_changes and
+    adopt_gui_change (ADR-023, approved adoption). Unit-tested only: adopting a
+    real hand-made change needs a deliberate change on the lab APIC and a
+    Nautobot write, which had not been approved when they were built.
     """
     import mcp_server.tools.aci  # noqa: F401
     import mcp_server.tools.evpn  # noqa: F401
@@ -220,8 +225,8 @@ def test_live_verified_tools_match_the_documented_count():
     from mcp_server.tools.registry import registry
 
     assert len(registry.by_evidence("live-verified")) == 114
-    assert len(registry.by_evidence("unit-tested")) == 29
-    assert len(registry.catalogue()) == 143
+    assert len(registry.by_evidence("unit-tested")) == 31
+    assert len(registry.catalogue()) == 145
 
 
 def test_live_verified_tools_carry_a_note_saying_how():
