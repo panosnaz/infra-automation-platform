@@ -1,7 +1,7 @@
 ---
 type: adr
 domain: aci
-status: proposed
+status: accepted
 tags: [ownership, terraform, ansible, day-2, drift]
 owner: platform-engineering-team
 last_updated: 2026-11-12
@@ -9,10 +9,9 @@ last_updated: 2026-11-12
 
 # ADR-023 — One Owner per ACI Class: Terraform Foundation, Ansible Leaves
 
-**Status:** Proposed. The executor, the prune and the migration are built and were run on a
-throwaway tenant, including through GitLab on a trial branch; nothing is wired into the lab's
-pipeline and the lab's Terraform state is unchanged.
-Adoption, and the one-time migration, await team acceptance.
+**Status:** Accepted by the platform owner and adopted in the lab on 2026-11-12. The ACI pipeline
+is wired by owner, and the leaf classes of tenant `sales` were moved out of the Terraform state
+`cisco_aci-lab` (pipelines 96 and 98, verified by 99).
 
 **Date:** 2026-11-12
 
@@ -109,12 +108,16 @@ simulator's "node does not exist" kinds (F1298, F0699, F1299, F0749).
 | 2026-11-11 | Executor on tenant `evalansible`: Terraform foundation (8), Ansible leaves (76) | Repeat run and `--check` changed 0; Terraform re-plan "No changes"; prune removed the 10 undeclared top objects; a hand-made static path reported foreign and kept; faults 25 → 25 after destroy | live-verified (apply + prune + destroy) |
 | 2026-11-12 | Migration rehearsal: Terraform built all 93 resources from the unsplit YAML; 73 addresses removed with `terraform state rm`; Ansible adopted | Terraform plan: no resource change (one output); 165 objects compared before and after: none added or removed, 0 attribute changes, 83 labels terraform → ansible; repeat changed 0; prune 0, foreign 0 | live-verified (rehearsal, not the CI state) |
 | 2026-11-12 | **The four pipeline templates run in GitLab** (shared VM, runner with the `cisco.aci` mirror) on a trial branch whose only pipeline is the trial: tenant `evalansible`, own state `cisco_aci-ownertrial`, wired as the runbook says | Pipeline 94 (build): split, Terraform plan 20 to add, Ansible dry run, approval, APIC backup, prune 0, Terraform apply 20, Ansible apply 33 tasks changed, re-check: dry run changed 0, prune 0, Terraform "No changes". Pipeline 95 (objects removed from intent): prune plan 11, approved, exactly those 11 deleted (10 in the tenant, 1 interface selector), re-check clean. Destroy job; APIC faults 25 before and after; trial state and branch deleted | live-verified in CI on a throwaway tenant (apply + prune + destroy); **not** the lab's `sales` tenant or state |
-| 2026-11-12 | Ownership table, split, declared set, prune decisions, migration addresses, pipeline templates | 31 unit tests | unit-tested |
+| 2026-11-12 | **The lab migration** (tenant `sales`, state `cisco_aci-lab`, shared VM). Read-only dry run first; then pipeline 96 ran the one-time state job, pipeline 98 was approved, pipeline 99 (webhook, no intent change) re-checked | Dry run: 82 of 85 items label only; port 22 was sent as a change (fixed, now `ssh`); two VMM bindings gain a default-valued `vmmSecP` child. State job: 76 of 122 addresses removed in one command (serial 10 → 11). Pipeline 98: Terraform plan no resource change (one output), prune 0, foreign 0, adopt 86; APIC backup `ce2_platform-pre-apply-2026-11-12T12-19-33`; Terraform apply 0 / 0 / 0; Ansible 31 tasks changed, 0 failed. 197 objects compared before and after: none removed, 2 added (the `vmmSecP` children), 0 attribute changes, 85 labels terraform → ansible. Faults 25 → 25 (`verify_apic_faults` passed); `pyats_verify` passed. Pipeline 99: Terraform "No changes", Ansible changed 0, prune 0, foreign 0, adopt 0 | **live-verified on the lab tenant (apply; no destroy, by design)** |
+| 2026-11-12 | Ownership table, split, declared set, prune decisions, migration addresses, pipeline wiring and its guards | 37 unit tests | unit-tested |
 
 Found and fixed during the runs: `unspecified` for OSPF controls and static-route BFD, and OSPF
 area `0.0.0.0`, changed on every run (the APIC stores an empty value and `backbone`);
 `cisco.aci` writes no label on an external EPG's route-profile binding, so it takes its external
-EPG's label.
+EPG's label. Found by the lab run: `cisco.aci` 3.0.0 does not translate port 22 to `ssh`
+(translated in `yaml_delta.py`); the address lister printed a blank line for an empty result, which
+made the plan job's new state guard stop pipeline 96 although the state was clean (fixed, pipeline
+98); `aci_epg_to_domain` always writes a `vmmSecP` child for a VMware binding.
 
 ## Not covered yet
 
@@ -123,8 +126,11 @@ The executor **refuses** a YAML that contains any of these, rather than skipping
 - Endpoint security groups; EIGRP; L3Out loopbacks, vPC and floating-SVI interfaces; BFD, PIM,
   IGMP and custom-QoS interface sub-policies and their tenant policies; BGP best-path and route
   summarization policies; route-control set rules; filter entries with several TCP flags or DSCP.
-- Not run live, unit-tested only: a subject's service graph, EPG bindings to a VMM domain, vzAny
-  contract bindings through the playbook's own task (their DN and the Terraform side are proven).
+- A subject's service graph and EPG bindings to a VMM domain were **adopted** live in the lab
+  (2026-11-12, label only); creating or changing them through the playbook is unit-tested only.
+  vzAny contract bindings through the playbook's own task: unit-tested only.
+- The MCP plan tools and the reasoning layer's `review-plan` read only Terraform's plan. Leaf
+  changes are now in `ansible-check.txt` and `ansible-prune-plan.txt`, which they do not read yet.
 - Clearing an OSPF control or a static-route BFD setting that was set before (the task omits
   `unspecified`).
 - The L4-L7 device selection policy still lives in Terraform and names its contract by label; the
@@ -134,8 +140,8 @@ The executor **refuses** a YAML that contains any of these, rather than skipping
 
 ## Not built
 
-- Wiring into the pipeline and the one-time state migration:
-  [runbook](../runbooks/ACI-Move-Leaf-Classes-To-Ansible.md), prepared, not executed.
+- The wiring exists on the work branch only. The VM GitLab's default branch `main` is not wired:
+  a pipeline there would plan to re-create the moved objects and must not be approved.
 - A scheduled dry run per customer; the plan check that blocks a Terraform delete-and-recreate;
   an exact provider pin (`providers.tf` allows `~> 2.0` and the lock file is gitignored);
   approved adoption of GUI changes into Nautobot; customer isolation for more than one customer.

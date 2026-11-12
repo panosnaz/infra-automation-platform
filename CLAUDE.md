@@ -97,7 +97,7 @@ To rebuild a fabric from Nautobot (wipe the APIC, regenerate, re-apply), follow 
 | `reasoning/` | LangGraph reasoning layer ([ADR-022](knowledge/adr/ADR-022-LangGraph-Reasoning-Layer.md)) — an MCP client with no credentials; today two read-only workflows, deployment diagnosis and plan review (`review-plan`, a plain-words summary of a pending plan before approval). Own venv: `reasoning/.venv` |
 | `platform/terraform/aci/` | Terraform ACI module |
 | `platform/ansible/aci/` | Ansible Day-2 playbooks |
-| `platform/ansible/aci/executor/` | Ansible executor for the Ansible-owned ACI classes ([ADR-023](knowledge/adr/ADR-023-Config-Ownership-Per-ACI-Class.md), proposed): class table and YAML split, full declared set, playbook, prune. **Not wired into any pipeline job** |
+| `platform/ansible/aci/executor/` | Ansible executor for the Ansible-owned ACI classes ([ADR-023](knowledge/adr/ADR-023-Config-Ownership-Per-ACI-Class.md)): class table and YAML split, full declared set, playbook, prune. Wired into the ACI pipeline since 2026-11-12 (`owner_split`, `ansible_owner_plan`, `ansible_owner_apply`) |
 | `platform/netascode/aci/` | Generated NetAsCode YAML — committed by the `generate_nac` CI job, not gitignored |
 | `platform/workflows/scripts/` | Python scripts backing GitLab CI jobs (`write_results.py`, `capture_knowledge.py`, `check_determinism.sh`, `commit_generated_yaml.sh`, `policy_check.py`, `validate_nac.py`, `check_apic_faults.py`, `apic_backup.py`, `mask_secrets.py`) |
 | `tests/pyats/aci/` | pyATS validation tests |
@@ -112,8 +112,8 @@ To rebuild a fabric from Nautobot (wipe the APIC, regenerate, re-apply), follow 
 ## Conventions
 
 - **Source of Truth:** Nautobot owns all intent. Do not put infrastructure intent in Terraform variables or Ansible vars.
-- **Terraform:** consumes NetAsCode YAML; does not duplicate Nautobot data.
-- **Ansible:** Day-2 operations only; does not provision new infrastructure.
+- **Terraform:** consumes NetAsCode YAML; does not duplicate Nautobot data. For ACI it owns the foundation classes only and reads `terraform-part.yaml` ([ADR-023](knowledge/adr/ADR-023-Config-Ownership-Per-ACI-Class.md)).
+- **Ansible:** for ACI, owns the leaf classes listed in `platform/ansible/aci/executor/ownership.py`, Day-0 and Day-2 alike (ADR-023, since 2026-11-12). **Each ACI class has exactly one writer:** never add a Terraform resource for an Ansible-owned class or the reverse; an approver reads the Terraform plan, `ansible-check.txt` and `ansible-prune-plan.txt`. Elsewhere Ansible stays Day-2 only.
 - **Validation:** always independent of Terraform and Ansible.
 - **Secrets:** never hardcode tokens, passwords, or API keys. Use environment variables, or read from Vault at runtime. A secret never goes into Nautobot or the generated YAML either: store a **reference**, supply the value as a sensitive Terraform variable at apply time (`local_user_passwords`, `snmp_community_strings`). If the secret becomes part of an APIC DN (SNMP communities do), Terraform prints it as the resource id regardless of `sensitive` — run Terraform through `platform/workflows/scripts/mask_secrets.py`, as the CI plan/apply jobs do, and treat the state as a credential store.
 - **ACI system tenants** (`common`, `infra`, `mgmt`): Terraform must not recreate these.

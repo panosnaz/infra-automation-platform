@@ -1,16 +1,29 @@
 ---
 type: runbook
 domain: aci
-status: prepared-not-executed
+status: executed-2026-11-12
 last_updated: 2026-11-12
 ---
 
 # Move the ACI leaf classes from Terraform to Ansible (one-time migration)
 
-**Status: prepared, never executed against the CI state.** The wiring in step 1 ran in GitLab on
-a trial branch against a throwaway tenant and its own state (pipelines 94 and 95, 2026-11-12); the
-state migration in step 2 was rehearsed with local state on 2026-11-12 (see [ADR-023](../adr/ADR-023-Config-Ownership-Per-ACI-Class.md)).
-Do not start without the approvals in step 0.
+**Status: executed in the lab on 2026-11-12** (tenant `sales`, state `cisco_aci-lab`; pipelines 96,
+98 and 99; evidence in [ADR-023](../adr/ADR-023-Config-Ownership-Per-ACI-Class.md)). Kept as the
+procedure for another customer's state. Do not start without the approvals in step 0.
+
+What the lab run did differently from the text below, and why:
+
+- **Dry run first.** Before any change, `prune.py plan` and `ansible-playbook apply.yml --check
+  -e aci_output_level=debug` were run read-only against the tenant, and each item's `sent` payload
+  was checked for anything besides the label. It found two things the rehearsal had not. Do this.
+- **The prune line and a state guard are now in the shared templates** (`.terraform_apply`,
+  `.terraform_plan`), so step 1 needs only the job wiring in the domain file. The guard stops the
+  plan when the state still holds an Ansible-owned address.
+- **The state job removed all addresses in one command** (`xargs ... terraform state rm`), so the
+  state changes once or not at all, and `terraform_plan` and `ansible_owner_plan` listed it in
+  `needs:` so they could not run before it.
+- **A waiting job that GitLab refuses to cancel (403) can stay:** Terraform refuses its saved plan
+  because the state serial has moved on.
 
 ## What this does
 
