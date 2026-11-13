@@ -220,7 +220,7 @@ def test_every_proposed_tool_and_argument_exists_in_the_mcp_schemas():
     schema.update(delete_filter_entry=aci_lifecycle.DeleteFilterEntryRequest,
                   delete_contract_subject=aci_lifecycle.DeleteContractSubjectRequest,
                   remove_external_epg_subnet=aci_lifecycle.RemoveExternalEpgSubnetRequest)
-    assert set(schema) == set(ADOPTION_TOOLS)
+    assert set(schema) == set(ADOPTION_TOOLS) - {"create_contract"}   # first step of a contract adoption, tested below
     path = EPG + "/rspathAtt-[topology/pod-1/paths-101/pathep-[eth1/7]]"
     flt, ct = "uni/tn-acme/flt-F1", "uni/tn-acme/brc-Ct1"
     group1 = [
@@ -340,14 +340,6 @@ def test_a_subject_added_to_a_declared_contract():
     graph = _added_with("vzSubj", subj, {}, children=[*kids, ("vzRsSubjGraphAtt", {"tnVnsAbsGraphName": "G"})],
                         declared=[ct])[subj]
     assert not graph["adoptable"] and "service graph" in graph["not_adoptable_reason"]
-
-
-def test_a_hand_made_contract_is_a_structure_and_stays_report_only():
-    ct, subj = "uni/tn-acme/brc-ByHand", "uni/tn-acme/brc-ByHand/subj-S"
-    got = _added_with("vzBrCP", ct, {"scope": "context"},
-                      extra_foreign=[{"class": "vzSubj", "dn": subj, "annotation": ""}])
-    assert not got[ct]["adoptable"] and "several steps" in got[ct]["not_adoptable_reason"]
-    assert not got[subj]["adoptable"]
 
 
 def test_a_hand_made_epg_is_adoptable_once_the_approver_gives_a_vlan_id():
@@ -506,3 +498,92 @@ def test_an_edited_entry_whose_apic_state_cannot_be_read_is_not_offered():
                 apic_attrs=lambda dn: {})
     (e,) = r["changes"]
     assert not e["adoptable"] and "could not be read" in e["not_adoptable_reason"]
+
+
+# ---- group 3: a whole hand-made contract, adopted as ordered steps ----
+
+HCT = "uni/tn-acme/brc-ByHand"
+DECLARED_FILTERS = ["uni/tn-acme/flt-F1", "uni/tn-acme/flt-F2"]
+
+
+def _hand_contract(subjects, contract_attrs=None, declared=DECLARED_FILTERS, contract_children=None):
+    """subjects: {name: (attrs, [filter names] or [(class, attrs)])}"""
+    foreign, attrs, kids = [{"class": "vzBrCP", "dn": HCT, "annotation": ""}], {HCT: contract_attrs or {"scope": "context"}}, {}
+    for name, (sattrs, filters) in subjects.items():
+        sdn = f"{HCT}/subj-{name}"
+        foreign.append({"class": "vzSubj", "dn": sdn, "annotation": ""})
+        attrs[sdn] = {"name": name, **sattrs}
+        kids[sdn] = [f if isinstance(f, tuple) else ("vzRsSubjFiltAtt", {"tnVzFilterName": f}) for f in filters]
+        for f in filters:
+            if not isinstance(f, tuple):
+                foreign.append({"class": "vzRsSubjFiltAtt", "dn": f"{sdn}/rssubjFiltAtt-{f}", "annotation": ""})
+    kids[HCT] = contract_children if contract_children is not None else [("vzSubj", {"name": n}) for n in subjects]
+    r = _report(declared=[EPG, SUBNET, *declared], on_apic={EPG, SUBNET, *declared}, foreign=foreign,
+                apic_attrs=lambda d: attrs.get(d, {}), apic_children=lambda d: kids.get(d, []))
+    return {e["dn"]: e for e in r["changes"]}
+
+
+def test_a_hand_made_contract_is_adopted_as_ordered_steps():
+    got = _hand_contract({"Web": ({"revFltPorts": "yes"}, ["F1", "F2"]), "Mgmt": ({"revFltPorts": "no", "prio": "level2"}, ["F2"])},
+                         contract_attrs={"scope": "tenant", "descr": "made in the GUI"})
+    p = got[HCT]["proposal"]
+    assert got[HCT]["adoptable"] and got[HCT]["changed_side"] == "apic"
+    assert (p["tool"], p["arguments"]) == ("create_contract", {
+        "tenant": "acme", "name": "ByHand", "filter_name": "F2", "scope": "tenant", "description": "made in the GUI"})
+    assert p["then"] == [
+        {"tool": "create_contract_subject", "arguments": {
+            "tenant": "acme", "contract": "ByHand", "name": "Mgmt", "filters": ["F2"],
+            "apply_both_directions": True, "reverse_filter_ports": False, "priority": "level2"}},
+        {"tool": "create_contract_subject", "arguments": {
+            "tenant": "acme", "contract": "ByHand", "name": "Web", "filters": ["F1", "F2"],
+            "apply_both_directions": True, "reverse_filter_ports": True}},
+        # create_contract always makes a subject "<name>-subj"; the APIC has none of that name
+        {"tool": "delete_contract_subject", "arguments": {"tenant": "acme", "contract": "ByHand", "name": "ByHand-subj"}},
+    ]
+
+
+def test_a_subject_with_the_default_name_replaces_the_one_create_contract_makes():
+    p = _hand_contract({"ByHand-subj": ({}, ["F1"])})[HCT]["proposal"]
+    assert [s["tool"] for s in p["then"]] == ["create_contract_subject"]
+    assert p["then"][0]["arguments"]["name"] == "ByHand-subj"
+
+
+def test_the_parts_of_a_hand_made_contract_are_adopted_with_it_not_one_by_one():
+    got = _hand_contract({"Web": ({}, ["F1"])})
+    subj = got[HCT + "/subj-Web"]
+    assert not subj["adoptable"] and "adopted together with its contract" in subj["not_adoptable_reason"]
+    assert not got[HCT + "/subj-Web/rssubjFiltAtt-F1"]["adoptable"]
+
+
+def test_a_hand_made_contract_is_refused_whole_when_any_part_cannot_be_adopted():
+    cases = (
+        (dict(subjects={}), "no subject"),
+        (dict(subjects={"Web": ({}, ["F1", "Unknown"])}), "filter 'Unknown' is not in Nautobot"),
+        (dict(subjects={"Web": ({}, ["F1"])}, contract_attrs={"scope": "weird"}), "scope 'weird'"),
+        (dict(subjects={"Web": ({}, [("vzRsSubjFiltAtt", {"tnVzFilterName": "F1"}), ("vzRsSubjGraphAtt", {})])}), "service graph"),
+        (dict(subjects={"Web": ({}, [("vzInTerm", {})])}), "one-way"),
+        (dict(subjects={"Web": ({"targetDscp": "AF11"}, ["F1"])}), "target DSCP"),
+        # a subject the report did not list (it carries a label, or could not be read): never adopt half a contract
+        (dict(subjects={"Web": ({}, ["F1"])}, contract_children=[("vzSubj", {"name": "Web"}), ("vzSubj", {"name": "Other"})]),
+         "subject 'Other'"),
+        (dict(subjects={"Web": ({}, ["F1"])}, contract_children=[("vzSubj", {"name": "Web"}), ("vzRsGraphAtt", {})]),
+         "vzRsGraphAtt"),
+    )
+    for kwargs, expected in cases:
+        e = _hand_contract(**kwargs)[HCT]
+        assert not e["adoptable"] and e["proposal"] is None, expected
+        assert expected in e["not_adoptable_reason"], (expected, e["not_adoptable_reason"])
+
+
+def test_every_step_of_a_contract_adoption_fits_its_tools_schema():
+    sys.path.insert(0, str(ROOT / "mcp-server" / "src"))
+    import pytest
+    pytest.importorskip("pydantic")
+    from mcp_server.schemas import aci, aci_lifecycle
+    from mcp_server.tools.aci_adoption import ADOPTION_TOOLS
+    schema = {"create_contract": aci.CreateContractRequest, "create_contract_subject": aci.CreateContractSubjectRequest,
+              "delete_contract_subject": aci_lifecycle.DeleteContractSubjectRequest}
+    p = _hand_contract({"Web": ({}, ["F1", "F2"]), "Mgmt": ({"prio": "level2"}, ["F2"])})[HCT]["proposal"]
+    for step in [p, *p["then"]]:
+        assert step["tool"] in ADOPTION_TOOLS
+        schema[step["tool"]](**step["arguments"])

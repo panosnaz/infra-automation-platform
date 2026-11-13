@@ -2827,3 +2827,75 @@ def test_adoption_does_not_ask_to_start_a_pipeline_when_the_write_starts_one():
                                   "deploy": "Stored on the Tenant, so Nautobot's tenant webhook starts a pipeline; ..."}}),
                               gitlab=_AdoptGitLab(changes=(change,)))
     assert "tenant webhook starts a pipeline" in result["next"] and "start_pipeline" not in result["next"]
+
+
+# ---- multi-step adoption: a whole hand-made contract (group 3) ----
+
+_CONTRACT_CHANGE = {
+    "id": "eeeeeeeeee", "kind": "added", "class": "vzBrCP", "dn": "uni/tn-sales/brc-ByHand", "changed_side": "apic",
+    "description": "vzBrCP uni/tn-sales/brc-ByHand: on the APIC, not in Nautobot", "attributes": {}, "adoptable": True,
+    "not_adoptable_reason": "",
+    "proposal": {"tool": "create_contract",
+                 "arguments": {"tenant": "sales", "name": "ByHand", "filter_name": "Web_Fltr", "scope": "context"},
+                 "then": [{"tool": "create_contract_subject", "arguments": {
+                               "tenant": "sales", "contract": "ByHand", "name": "Web", "filters": ["Web_Fltr"],
+                               "apply_both_directions": True, "reverse_filter_ports": True}},
+                          {"tool": "delete_contract_subject", "arguments": {
+                              "tenant": "sales", "contract": "ByHand", "name": "ByHand-subj"}}]},
+}
+
+
+def _adopt_contract(change=_CONTRACT_CHANGE, fake=None):
+    fake = fake or _Recorder()
+    return fake, lambda: adopt_gui_change(
+        AdoptGuiChangeRequest(pipeline_id=99, change_id="eeeeeeeeee", approved_by="G. K."),
+        nautobot=fake, gitlab=_AdoptGitLab(changes=(change,)))
+
+
+def test_a_multi_step_adoption_runs_every_step_in_order_under_one_approval():
+    fake, run = _adopt_contract()
+    result = run()
+    assert [name for name, _ in fake.calls] == ["create_contract", "create_contract_subject", "delete_contract_subject"]
+    assert result["adopted"] is True and result["written_with"] == "create_contract"
+    assert [s["tool"] for s in result["steps"]] == ["create_contract", "create_contract_subject", "delete_contract_subject"]
+    assert all("result" in s for s in result["steps"])
+
+
+@pytest.mark.parametrize("bad_step, expected", [
+    ({"tool": "delete_tenant", "arguments": {"name": "sales"}}, "not an adoption tool"),
+    ({"tool": "delete_contract_subject", "arguments": {"tenant": "sales", "contract": "ByHand"}}, "do not fit"),
+    ({"tool": "delete_contract_subject", "arguments": {"tenant": "sales", "contract": "ByHand", "name": "x", "extra": 1}},
+     "do not fit"),
+    ("not a step", "malformed"),
+])
+def test_every_step_is_checked_before_the_first_one_is_written(bad_step, expected):
+    change = {**_CONTRACT_CHANGE, "proposal": {**_CONTRACT_CHANGE["proposal"],
+                                               "then": [_CONTRACT_CHANGE["proposal"]["then"][0], bad_step]}}
+    fake, run = _adopt_contract(change)
+    with pytest.raises(_AdoptRefused, match=expected):
+        run()
+    assert fake.calls == [], "a later step was invalid, so nothing may be written"
+
+
+def test_a_step_that_fails_midway_says_exactly_what_is_already_in_nautobot():
+    class _FailsOnSecond(_Recorder):
+        def __getattr__(self, name):
+            method = super().__getattr__(name)
+            if name == "create_contract_subject":
+                def boom(*a, **k):
+                    from mcp_server.errors import NautobotError
+                    raise NautobotError("Nautobot unreachable")
+                return boom
+            return method
+
+    fake, run = _adopt_contract(fake=_FailsOnSecond())
+    with pytest.raises(_AdoptRefused) as exc:
+        run()
+    message = str(exc.value)
+    assert "step 2 of 3 (create_contract_subject) failed" in message and "Nautobot unreachable" in message
+    assert "ALREADY in Nautobot: create_contract" in message and "NOT written: create_contract_subject, delete_contract_subject" in message
+    assert [name for name, _ in fake.calls] == ["create_contract"]
+
+
+def test_create_contract_may_be_called_by_an_adoption():
+    assert "create_contract" in ADOPTION_TOOLS

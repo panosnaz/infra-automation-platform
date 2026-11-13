@@ -104,6 +104,7 @@ retyping the change in Nautobot.
    | Entry added to an existing filter | `create_filter_entry` |
    | Subject added to an existing contract | `create_contract_subject` |
    | Filter or contract deleted | `delete_tenant_object` |
+   | **Whole contract added** (two-way subjects, filters already in Nautobot) | several ordered steps under one approval: `create_contract`, then `create_contract_subject` for every subject the APIC holds, then `delete_contract_subject` for the `<name>-subj` subject `create_contract` always makes (unless the APIC has a subject of that name) |
    | External-EPG subnet added / scope changed / deleted | `add_external_epg_subnet` / `set_external_epg_subnet_scope` / `remove_external_epg_subnet` |
    | One filter entry deleted | `delete_filter_entry` (not the filter's last entry) |
    | One filter entry edited | `create_filter_entry` with the entry as the APIC holds it (replaces in place) |
@@ -113,12 +114,15 @@ retyping the change in Nautobot.
    Reported with the reason, not offered: anything the Ansible executor could not then run
    (port-channel, vPC and FEX static paths; entries with several TCP flags or DSCP; a subject with a
    target DSCP), because adopting it would stop every later pipeline; and
-   whole structures (a hand-made contract or L3Out), which take several ordered steps. A hand-made
-   object inside a hand-made EPG names the adoption that must come first.
+   a whole hand-made L3Out, which is not built. A hand-made contract is adopted whole or not at
+   all: one subject that cannot be adopted (one-way, service graph, target DSCP, a filter that is
+   not in Nautobot, a subject the report does not list as hand-made) refuses the whole contract and
+   says why; its subjects are never offered one by one. A hand-made object inside a hand-made EPG
+   names the adoption that must come first.
 4. **Approve and write.** `list_gui_changes` shows the report; `adopt_gui_change` takes one
    difference id, the pipeline it came from and **the approver's name**, and calls exactly the
    proposed tool. It refuses a report-only difference, a newer pipeline, an already applied
-   pipeline, a tool outside its fixed list of nineteen, a VLAN ID where none is needed (or none
+   pipeline, a tool outside its fixed list of twenty, a VLAN ID where none is needed (or none
    where one is), and arguments that do not pass that tool's schema:
    the report is a pipeline artifact and is treated as input, not as an instruction.
 5. **The normal run follows** the Nautobot write: same policy check, same approval gate.
@@ -253,8 +257,15 @@ The executor **refuses** a YAML that contains any of these, rather than skipping
   jobs, none of them an apply or EVPN job, and was green; pipeline 120, with one throwaway
   hand-made subnet on the APIC, was red and named it (subnet removed afterwards, faults 25).
   The normal pipeline (117) kept all its jobs and its manual gate.
-- Customer isolation for more than one customer; for approved adoption: multi-step adoption of whole
-  structures (a hand-made contract or L3Out). The cases added on 2026-11-13 (an entry, subject or
+- **Built 2026-11-13: a whole hand-made contract.** The report proposes it as ordered steps
+  (`proposal.then`); `adopt_gui_change` checks every step (tool in the fixed list, arguments against
+  the tool's schema) before it writes the first, runs them in order, and returns each step's
+  result. If a later step fails, the error names what is already in Nautobot and what is not, so
+  a person can finish or undo it before any pipeline is approved. Unit-tested only (6 + 7 tests);
+  no hand-made contract has been adopted live yet. Each step is a write on the Tenant record, so
+  each fires the webhook: several pipelines start, and only the newest is the one to review.
+- Customer isolation for more than one customer; for approved adoption: a whole hand-made L3Out
+  (node and interface profiles, peers, routing: the reverse of the whole L3Out generator). The cases added on 2026-11-13 (an entry, subject or
   external subnet deleted by hand; an entry or subject edited by hand) are unit-tested as adoptions:
   the three new removal tools were run over the real MCP protocol against Nautobot (add, remove,
   intent byte-identical; refusals wrote nothing), but no such hand-made change has been reported

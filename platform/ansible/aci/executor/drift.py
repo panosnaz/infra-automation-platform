@@ -376,23 +376,7 @@ def propose(change: dict) -> tuple[dict | None, str]:
         if kind == "changed" and not apic:
             return None, "the subject's current state on the APIC could not be read"
         # added, or changed: create_contract_subject replaces a subject of the same name in place.
-        kinds = {c for c, _ in children}
-        if kinds & {"vzInTerm", "vzOutTerm"}:
-            return None, "a one-way subject (separate in and out filters) has no tool"
-        if "vzRsSubjGraphAtt" in kinds:
-            return None, "a subject with a service graph is not adopted by this tool"
-        filters = sorted(a["tnVzFilterName"] for c, a in children if c == "vzRsSubjFiltAtt" and a.get("tnVzFilterName"))
-        if not filters:
-            return None, "the subject has no filters on the APIC, and Nautobot stores a subject with at least one"
-        if apic.get("targetDscp", "unspecified") != "unspecified":
-            return None, "a subject with a target DSCP cannot be run by the Ansible executor yet"
-        args = {"tenant": tenant, "contract": contract, "name": subj, "filters": filters,
-                "apply_both_directions": True, "reverse_filter_ports": apic.get("revFltPorts", "yes") == "yes"}
-        if apic.get("prio", "unspecified") != "unspecified":
-            args["priority"] = apic["prio"]
-        if apic.get("descr"):
-            args["description"] = apic["descr"]
-        return {"tool": "create_contract_subject", "arguments": args}, ""
+        return _subject_proposal(tenant, contract, subj, apic, children)
 
     m = _CONTRACT.match(dn)
     if m and cls == "vzBrCP":
@@ -401,11 +385,86 @@ def propose(change: dict) -> tuple[dict | None, str]:
             return {"tool": "delete_tenant_object",
                     "arguments": {"tenant": tenant, "kind": "contract", "name": contract}}, ""
         if kind == "added":
-            return None, ("a hand-made contract is a structure (contract, subjects, filter links): adopting it "
-                          "takes several steps, which this tool does not do yet")
+            return _contract_proposal(tenant, contract, change, apic, children)
         return None, "a changed contract setting has no tool"
 
     return None, f"no MCP tool can express this {cls} change yet; enter it in Nautobot by hand"
+
+
+def _subject_proposal(tenant, contract, subj, apic: dict, children: list) -> tuple[dict | None, str]:
+    """One subject as the APIC holds it, as a create_contract_subject call (which replaces in place)."""
+    kinds = {c for c, _ in children}
+    if kinds & {"vzInTerm", "vzOutTerm"}:
+        return None, "a one-way subject (separate in and out filters) has no tool"
+    if "vzRsSubjGraphAtt" in kinds:
+        return None, "a subject with a service graph is not adopted by this tool"
+    filters = sorted(a["tnVzFilterName"] for c, a in children if c == "vzRsSubjFiltAtt" and a.get("tnVzFilterName"))
+    if not filters:
+        return None, "the subject has no filters on the APIC, and Nautobot stores a subject with at least one"
+    if apic.get("targetDscp", "unspecified") != "unspecified":
+        return None, "a subject with a target DSCP cannot be run by the Ansible executor yet"
+    args = {"tenant": tenant, "contract": contract, "name": subj, "filters": filters,
+            "apply_both_directions": True, "reverse_filter_ports": apic.get("revFltPorts", "yes") == "yes"}
+    if apic.get("prio", "unspecified") != "unspecified":
+        args["priority"] = apic["prio"]
+    if apic.get("descr"):
+        args["description"] = apic["descr"]
+    return {"tool": "create_contract_subject", "arguments": args}, ""
+
+
+_CONTRACT_SCOPES = ("context", "tenant", "application-profile", "global")
+
+
+def _contract_proposal(tenant, contract, change: dict, apic: dict, children: list) -> tuple[dict | None, str]:
+    """A whole hand-made contract as ordered steps under one approval, or a refusal for the whole of it.
+
+    `change["subjects"]`: its hand-made subjects as the report lists them ({"dn", "apic", "apic_children"});
+    `change["known_filters"]`: the filters Nautobot declares for this tenant. Never half a contract: one
+    part that cannot be adopted refuses all of it.
+
+    create_contract makes the contract with one subject named "<contract>-subj". So the steps are:
+    create_contract; create_contract_subject for every subject the APIC holds (a subject of that
+    default name is replaced in place); then delete_contract_subject for the default one, unless
+    the APIC holds a subject of that name.
+    """
+    scope = apic.get("scope") or "context"
+    if scope not in _CONTRACT_SCOPES:
+        return None, f"contract scope '{scope}' has no Nautobot equivalent"
+    other = sorted({c for c, _ in children if c != "vzSubj"})
+    if other:
+        return None, f"the contract holds {', '.join(other)} on the APIC, which no tool can express"
+    listed = {}
+    for s in change.get("subjects") or []:
+        m = _SUBJECT.match(s["dn"])
+        if m:
+            listed[m.group(3)] = s
+    for name in sorted(a.get("name", "") for c, a in children if c == "vzSubj"):
+        if name not in listed:
+            return None, (f"subject '{name}' of this contract is not in the report as hand-made (it carries a label, "
+                          "or could not be read), so the contract cannot be adopted whole")
+    if not listed:
+        return None, "the contract has no subject on the APIC, and Nautobot stores a contract with at least one"
+    known = set(change.get("known_filters") or [])
+    steps = []
+    for name in sorted(listed):
+        s = listed[name]
+        step, why = _subject_proposal(tenant, contract, name, s.get("apic") or {},
+                                      [tuple(c) for c in s.get("apic_children") or []])
+        if step is None:
+            return None, f"subject '{name}': {why}"
+        unknown = [f for f in step["arguments"]["filters"] if f not in known]
+        if unknown:
+            return None, (f"subject '{name}': filter '{unknown[0]}' is not in Nautobot for this tenant; adopt or "
+                          "create that filter first, then read the next report")
+        steps.append(step)
+    args = {"tenant": tenant, "name": contract, "filter_name": steps[0]["arguments"]["filters"][0], "scope": scope}
+    if apic.get("descr"):
+        args["description"] = apic["descr"]
+    default = f"{contract}-subj"
+    if default not in listed:
+        steps.append({"tool": "delete_contract_subject",
+                      "arguments": {"tenant": tenant, "contract": contract, "name": default}})
+    return {"tool": "create_contract", "arguments": args, "then": steps}, ""
 
 
 def _entry_spec(a: dict) -> tuple[dict | None, str]:
@@ -479,6 +538,11 @@ def build_report(declared: list[str], on_apic: set[str], foreign: list[dict], ch
     changes += [{"kind": "deleted", "class": _class_of(dn), "dn": dn} for dn in gone
                 if not any(dn != g and dn.startswith(g + "/") for g in gone)]
     out = []
+    for c in changes:
+        m = _CONTRACT.match(c["dn"]) if c["kind"] == "added" and c["class"] == "vzBrCP" else None
+        if m:
+            c["subjects"] = [x for x in added.values() if x["class"] == "vzSubj" and x["dn"].startswith(c["dn"] + "/subj-")]
+            c["known_filters"] = sorted(f.group(2) for f in map(_FILTER.match, declared) if f and f.group(1) == m.group(1))
     for c in sorted(changes, key=lambda c: (c["dn"], c["kind"])):
         records = history(c["dn"]) if history else None
         side = attribute(c, records)
@@ -501,7 +565,7 @@ def build_report(declared: list[str], on_apic: set[str], foreign: list[dict], ch
             if parent["class"] in ("vzFilter", "vzSubj"):
                 proposal, reason = None, f"adopted together with its {parent['class']} [{pid}]"
             elif parent["class"] == "vzBrCP":
-                proposal, reason = None, f"part of the hand-made contract [{pid}], which is report-only"
+                proposal, reason = None, f"adopted together with its contract [{pid}]"
             else:
                 adopt_after = pid   # e.g. a binding of a hand-made EPG: Nautobot needs the EPG first
         entry = {"id": change_id(c), "kind": c["kind"], "class": c["class"], "dn": c["dn"],

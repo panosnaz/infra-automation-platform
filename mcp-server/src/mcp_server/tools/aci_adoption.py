@@ -48,6 +48,7 @@ ADOPTION_TOOLS = frozenset({
     "create_filter", "create_filter_entry", "create_contract_subject",
     "create_epg",
     "delete_filter_entry", "delete_contract_subject", "remove_external_epg_subnet",
+    "create_contract",   # only as the first step of a whole hand-made contract (proposal "then")
 })
 
 
@@ -181,7 +182,8 @@ def list_gui_changes(request: ListGuiChangesRequest, *, gitlab: GitLabClient) ->
         "Keep ONE hand-made APIC change by writing it into Nautobot, after a person approved it. "
         "Takes the pipeline_id and the id of one difference from list_gui_changes and the name of "
         "the approver; calls exactly the tool and arguments the report proposes (a narrow, typed "
-        "Nautobot write), nothing else. Refused when the difference is report-only, when the intent "
+        "Nautobot write; for a whole hand-made contract several ordered writes, all checked before "
+        "the first is made), nothing else. Refused when the difference is report-only, when the intent "
         "changed on the Nautobot side, when a newer pipeline exists, or when the pipeline was "
         "already applied. Many of these writes (subnets, EPGs) do NOT start a pipeline by themselves: "
         "read 'next' in the reply. The next pipeline's plan should show no change for this object. "
@@ -209,30 +211,54 @@ def adopt_gui_change(request: AdoptGuiChangeRequest, *, nautobot: NautobotClient
         raise ValidationError(
             f"difference {request.change_id} cannot be adopted: "
             f"{change.get('not_adoptable_reason') or 'the report proposes no Nautobot change for it'}")
-    tool = proposal.get("tool")
-    spec = registry.get(tool) if tool in ADOPTION_TOOLS else None
-    if spec is None:
-        raise ValidationError(f"'{tool}' is not an adoption tool; refusing to call it from a report")
-    arguments = dict(proposal.get("arguments") or {})
+    # One approval may cover several ordered steps (a whole hand-made contract): the proposal's own
+    # tool call, then proposal["then"]. EVERY step is checked before the FIRST is written.
+    then = proposal.get("then") or []
+    raw_steps = [proposal, *(then if isinstance(then, list) else [then])]
     needs = set(proposal.get("needs_from_approver") or {})
-    if needs - {"vid"}:
-        raise ValidationError("the approver can supply only a VLAN ID; this report asks for "
-                              f"{sorted(needs - {'vid'})}. Refusing")
-    if "vid" in needs:
-        if request.vlan_id is None:
-            raise ValidationError(f"difference {request.change_id} needs vlan_id: Nautobot stores an EPG as a VLAN "
-                                  "record and the APIC's EPG has no VLAN ID. Ask the approver for it")
-        arguments["vid"] = request.vlan_id
-    elif request.vlan_id is not None:
-        raise ValidationError(f"difference {request.change_id} takes no vlan_id; leave it out")
-    try:
-        inner = spec.schema.model_validate(arguments, strict=False, extra="forbid")
-    except PydanticValidationError as exc:
-        raise ValidationError(f"the proposed arguments do not fit {tool}: {exc.errors()[0]['msg']}") from exc
+    steps = []
+    for number, step in enumerate(raw_steps, start=1):
+        if not isinstance(step, dict) or not isinstance(step.get("arguments") or {}, dict):
+            raise ValidationError(f"step {number} of the proposal is malformed; refusing the whole adoption")
+        tool = step.get("tool")
+        spec = registry.get(tool) if tool in ADOPTION_TOOLS else None
+        if spec is None:
+            raise ValidationError(f"'{tool}' is not an adoption tool; refusing to call it from a report")
+        arguments = dict(step.get("arguments") or {})
+        if number == 1:
+            if needs - {"vid"}:
+                raise ValidationError("the approver can supply only a VLAN ID; this report asks for "
+                                      f"{sorted(needs - {'vid'})}. Refusing")
+            if "vid" in needs:
+                if request.vlan_id is None:
+                    raise ValidationError(
+                        f"difference {request.change_id} needs vlan_id: Nautobot stores an EPG as a VLAN "
+                        "record and the APIC's EPG has no VLAN ID. Ask the approver for it")
+                arguments["vid"] = request.vlan_id
+            elif request.vlan_id is not None:
+                raise ValidationError(f"difference {request.change_id} takes no vlan_id; leave it out")
+        try:
+            inner = spec.schema.model_validate(arguments, strict=False, extra="forbid")
+        except PydanticValidationError as exc:
+            raise ValidationError(f"the proposed arguments do not fit {tool}: {exc.errors()[0]['msg']}") from exc
+        steps.append((tool, spec, arguments, inner))
 
-    wanted = set(inspect.signature(spec.handler).parameters) - {"request"}
-    deps = {k: v for k, v in {"nautobot": nautobot, "gitlab": gitlab}.items() if k in wanted}
-    result = spec.handler(inner, **deps)
+    done = []
+    for number, (tool, spec, arguments, inner) in enumerate(steps, start=1):
+        wanted = set(inspect.signature(spec.handler).parameters) - {"request"}
+        deps = {k: v for k, v in {"nautobot": nautobot, "gitlab": gitlab}.items() if k in wanted}
+        try:
+            result = spec.handler(inner, **deps)
+        except Exception as exc:  # noqa: BLE001 - whatever it is, say what was and was not written
+            if number == 1:
+                raise
+            raise ValidationError(
+                f"step {number} of {len(steps)} ({tool}) failed: {exc}. ALREADY in Nautobot: "
+                f"{', '.join(d['tool'] for d in done)}. NOT written: {', '.join(s[0] for s in steps[number - 1:])}. "
+                "Nautobot now holds part of this change: tell the person, and finish or undo it with the "
+                "named tools before any pipeline is approved") from exc
+        done.append({"tool": tool, "arguments": arguments, "result": result})
+    tool, arguments, result = done[0]["tool"], done[0]["arguments"], done[0]["result"]
     return {
         "adopted": True,
         "change_id": request.change_id,
@@ -242,5 +268,6 @@ def adopt_gui_change(request: AdoptGuiChangeRequest, *, nautobot: NautobotClient
         "written_with": tool,
         "arguments": arguments,
         "result": result,
-        "next": _next(result),
+        "steps": done,
+        "next": _next(done[-1]["result"]),
     }
