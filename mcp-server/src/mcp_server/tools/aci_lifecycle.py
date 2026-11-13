@@ -589,6 +589,14 @@ def delete_tenant(request: DeleteTenantRequest, *, nautobot: NautobotClient) -> 
 # Remove ONE child (ADR-023, adoption of hand-made deletions; also plain Day-2)
 # ---------------------------------------------------------------------------
 
+_LIVE_REMOVE_ONE = (
+    "Live 2026-11-13 over the real MCP protocol against the lab Nautobot (tenant sales): a throwaway "
+    "filter entry (Web_Fltr), contract subject (FW_Ct) and external subnet (Nexus_ExtNet) were each "
+    "added with the existing create tool and removed with this one; the tenant's intent was "
+    "byte-identical afterwards. Four refusals wrote nothing (last entry, unknown entry, last "
+    "subject, unknown subnet). Nautobot only: none of it was applied to the APIC."
+)
+
 @registry.register(
     name="delete_filter_entry",
     domain="cisco_aci",
@@ -599,6 +607,8 @@ def delete_tenant(request: DeleteTenantRequest, *, nautobot: NautobotClient) -> 
         "Stored on the Tenant, so the tenant webhook starts a pipeline."
     ),
     schema=DeleteFilterEntryRequest,
+    evidence="live-verified",
+    evidence_note=_LIVE_REMOVE_ONE,
 )
 def delete_filter_entry(request: DeleteFilterEntryRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.delete_filter_entry(
@@ -616,6 +626,8 @@ def delete_filter_entry(request: DeleteFilterEntryRequest, *, nautobot: Nautobot
         "starts a pipeline."
     ),
     schema=DeleteContractSubjectRequest,
+    evidence="live-verified",
+    evidence_note=_LIVE_REMOVE_ONE,
 )
 def delete_contract_subject(request: DeleteContractSubjectRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.delete_contract_subject(tenant=request.tenant, contract=request.contract, subject=request.name)
@@ -630,6 +642,8 @@ def delete_contract_subject(request: DeleteContractSubjectRequest, *, nautobot: 
         "longer apply to it. Stored on the Tenant, so the tenant webhook starts a pipeline."
     ),
     schema=RemoveExternalEpgSubnetRequest,
+    evidence="live-verified",
+    evidence_note=_LIVE_REMOVE_ONE,
 )
 def remove_external_epg_subnet(request: RemoveExternalEpgSubnetRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.remove_external_epg_subnet(

@@ -236,14 +236,18 @@ def test_live_verified_tools_match_the_documented_count():
     delete_contract_subject and remove_external_epg_subnet. Their refusals were
     run over the real MCP protocol (nothing written, intent byte-identical);
     the writes themselves were not run live, so they stay unit-tested.
+
+    Live 117 -> 120 and unit-tested 32 -> 29 the same day: each was then run
+    over the real MCP protocol against live Nautobot (a throwaway entry,
+    subject and external subnet added and removed; intent byte-identical).
     """
     import mcp_server.tools.aci  # noqa: F401
     import mcp_server.tools.evpn  # noqa: F401
     import mcp_server.tools.generic  # noqa: F401
     from mcp_server.tools.registry import registry
 
-    assert len(registry.by_evidence("live-verified")) == 117
-    assert len(registry.by_evidence("unit-tested")) == 32
+    assert len(registry.by_evidence("live-verified")) == 120
+    assert len(registry.by_evidence("unit-tested")) == 29
     assert len(registry.catalogue()) == 149
 
 

@@ -250,5 +250,7 @@ The executor **refuses** a YAML that contains any of these, rather than skipping
   The normal pipeline (117) kept all its jobs and its manual gate.
 - Customer isolation for more than one customer; for approved adoption: multi-step adoption of whole
   structures (a hand-made contract or L3Out). The cases added on 2026-11-13 (an entry, subject or
-  external subnet deleted by hand; an entry or subject edited by hand) are unit-tested only: the
-  three new removal tools' refusals were run over the real MCP protocol, their writes were not.
+  external subnet deleted by hand; an entry or subject edited by hand) are unit-tested as adoptions:
+  the three new removal tools were run over the real MCP protocol against Nautobot (add, remove,
+  intent byte-identical; refusals wrote nothing), but no such hand-made change has been reported
+  and adopted end to end.
