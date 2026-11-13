@@ -38,6 +38,10 @@ apic:
         public: false
         private: true
         shared: false
+      - ip: 10.0.19.254/24
+        public: true
+        private: false
+        shared: false
       vrf: Presales_VRF
     - name: SharedServices_BD
       unicast_routing: true
