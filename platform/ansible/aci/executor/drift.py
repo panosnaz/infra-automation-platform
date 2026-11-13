@@ -20,17 +20,32 @@ was edited and the run has not applied it yet. The APIC's audit log (aaaModLR) d
   deleted  is hand-made only when the newest audit record of the object is a deletion
 Anything the audit log cannot confirm is listed but not offered for adoption (fail closed).
 
+The audit log alone is not enough (found live 2026-11-13, pipeline 105): after a GUI edit was
+adopted and applied, Nautobot went back to the old value, and the old audit record still read
+"changed away from Nautobot's value". So the start of the last successful ansible_owner_apply job
+on this branch is read from GitLab (PIPELINE_STATUS_TOKEN, read_api, as write_results.py does). A
+successful apply leaves every declared setting equal to Nautobot, so a `changed` or `deleted`
+difference whose last APIC change is OLDER than that apply can only come from Nautobot. The rule
+never makes something hand-made; when the time cannot be read the audit log decides alone. The two
+clocks (GitLab's and the APIC's) are compared as they are: a GUI edit made within their skew of
+an apply's start can be misjudged.
+
 CHECK_RAW.txt: `ansible-playbook -v apply.yml --check -e aci_output_level=info` with
 ANSIBLE_CALLBACK_RESULT_FORMAT=json and ANSIBLE_CALLBACK_FORMAT_PRETTY=false (one JSON per item).
 
-EVIDENCE: unit-tested; see Evidence-Matrix.md for what was run live.
+EVIDENCE: live-verified 2026-11-13 for an added BD subnet and a changed EPG description (pipelines
+102, 103, 105; Evidence-Matrix.md). The other classes, `deleted`, and the last-apply rule are
+unit-tested only.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sys
+import urllib.request
+from datetime import datetime, timezone
 
 import yaml
 
@@ -120,6 +135,58 @@ def attribute(change: dict, records: list[dict] | None) -> str:
         if old != str(diff["nautobot"]):
             return "unknown"
     return "apic"
+
+
+def _when(text) -> datetime | None:
+    """An ISO time from the APIC or GitLab as an aware datetime (no zone = UTC), or None."""
+    try:
+        t = datetime.fromisoformat(str(text).strip().replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def settled_by_apply(change: dict, records: list[dict] | None, last_apply) -> bool:
+    """True when the APIC change the audit log would blame is older than the last successful apply.
+    That apply left the object equal to Nautobot, so today's difference comes from Nautobot."""
+    limit = _when(last_apply)
+    if limit is None or not records or change["kind"] == "added":
+        return False
+    if change["kind"] == "deleted":
+        blamed = [records[0]] if records[0].get("ind") == "deletion" else []
+    else:
+        blamed = [next((r for r in records if r.get("ind") == "modification"
+                        and _was_changed_from(r.get("changeSet"), attr) is not None), None)
+                  for attr in change.get("attributes") or {}]
+    times = [_when(r.get("created")) if r else None for r in blamed]
+    return bool(times) and all(t is not None and t < limit for t in times)
+
+
+def _get_json(url: str, token: str):
+    req = urllib.request.Request(url, headers={"PRIVATE-TOKEN": token})
+    with urllib.request.urlopen(req, timeout=20) as resp:  # noqa: S310 (the CI's own GitLab)
+        return json.loads(resp.read())
+
+
+def last_owner_apply(env=None, fetch=_get_json, pages: int = 5) -> str | None:
+    """started_at of the newest successful ansible_owner_apply job on this branch, or None.
+    Best effort: no token, no GitLab or no such job means None, and the audit log decides alone."""
+    env = os.environ if env is None else env
+    api = env.get("GITLAB_INTERNAL_API_URL") or env.get("CI_API_V4_URL")   # as the Terraform state address does
+    project, ref, token = (env.get(k) for k in ("CI_PROJECT_ID", "CI_COMMIT_REF_NAME", "PIPELINE_STATUS_TOKEN"))
+    if not all((api, project, ref, token)):
+        return None
+    try:
+        for page in range(1, pages + 1):
+            jobs = fetch(f"{api}/projects/{project}/jobs?scope[]=success&per_page=100&page={page}", token)
+            if not jobs:
+                return None
+            for job in jobs:   # GitLab lists the newest first
+                if job.get("name") == "ansible_owner_apply" and job.get("ref") == ref and job.get("started_at"):
+                    return job["started_at"]
+    except Exception:  # noqa: BLE001
+        return None
+    return None
 
 
 # ---- the proposed Nautobot change (the reverse of the generator, for the classes a tool covers) ----
@@ -383,9 +450,10 @@ def change_id(change: dict) -> str:
 
 
 def build_report(declared: list[str], on_apic: set[str], foreign: list[dict], check_lines,
-                 apic_attrs=None, history=None, apic_children=None) -> dict:
+                 apic_attrs=None, history=None, apic_children=None, last_apply=None) -> dict:
     """Pure assembly. `apic_attrs(dn) -> dict`, `apic_children(dn) -> [(class, attributes)]` and
-    `history(dn) -> [records newest first] | None` do the APIC reads."""
+    `history(dn) -> [records newest first] | None` do the APIC reads. `last_apply`: start of the
+    last successful apply (ISO text) or None."""
     changes = [{"kind": "added", "class": o["class"], "dn": o["dn"],
                 "apic": (apic_attrs(o["dn"]) if apic_attrs else {}) or {},
                 "apic_children": [list(c) for c in (apic_children(o["dn"]) if apic_children else [])]}
@@ -401,7 +469,12 @@ def build_report(declared: list[str], on_apic: set[str], foreign: list[dict], ch
         records = history(c["dn"]) if history else None
         side = attribute(c, records)
         proposal, reason = propose(c)
-        if side != "apic":
+        settled = side == "apic" and settled_by_apply(c, records, last_apply)
+        if settled:
+            side, proposal = "nautobot", None
+            reason = ("the APIC was last changed before the last successful apply, which left it equal to "
+                      "Nautobot: the difference comes from Nautobot, intent the run has not applied yet")
+        elif side != "apic":
             proposal, reason = None, {
                 "nautobot": "Nautobot's value was never on the APIC: this is intent the run has not applied yet",
                 "unknown": "the APIC audit log does not show that this was changed by hand",
@@ -428,7 +501,7 @@ def build_report(declared: list[str], on_apic: set[str], foreign: list[dict], ch
             entry["last_apic_change"] = {"user": r.get("user", ""), "time": r.get("created", ""),
                                          "action": r.get("ind", ""), "detail": r.get("descr", "")}
         out.append(entry)
-    return {"version": 1, "changes": out,
+    return {"version": 1, "last_apply_at": last_apply if _when(last_apply) else None, "changes": out,
             "summary": {"total": len(out),
                         "hand_made": sum(1 for e in out if e["changed_side"] == "apic"),
                         "adoptable": sum(1 for e in out if e["adoptable"])}}
@@ -524,7 +597,7 @@ def main(argv):
             on_apic.add(next(iter(o.values()))["attributes"]["dn"])
     attrs, history, children = _apic_readers(call)
     report = build_report(doc["executor_objects"], on_apic, plan.get("foreign") or [], lines, attrs, history,
-                          children)
+                          children, last_apply=last_owner_apply())
     with open(argv[5], "w", encoding="utf-8", newline="\n") as fh:
         json.dump(report, fh, indent=1)
     print_report(report)

@@ -218,14 +218,19 @@ def test_live_verified_tools_match_the_documented_count():
     adopt_gui_change (ADR-023, approved adoption). Unit-tested only: adopting a
     real hand-made change needs a deliberate change on the lab APIC and a
     Nautobot write, which had not been approved when they were built.
+
+    Live 114 -> 116 and unit-tested 31 -> 29 on 2026-11-13: both were run over
+    the real MCP protocol on the lab VM (pipelines 102, 103 and 105: two
+    deliberate hand-made changes reported, adopted with a named approver,
+    applied with only an owner label changing, then undone; faults 25 -> 25).
     """
     import mcp_server.tools.aci  # noqa: F401
     import mcp_server.tools.evpn  # noqa: F401
     import mcp_server.tools.generic  # noqa: F401
     from mcp_server.tools.registry import registry
 
-    assert len(registry.by_evidence("live-verified")) == 114
-    assert len(registry.by_evidence("unit-tested")) == 31
+    assert len(registry.by_evidence("live-verified")) == 116
+    assert len(registry.by_evidence("unit-tested")) == 29
     assert len(registry.catalogue()) == 145
 
 

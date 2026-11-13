@@ -160,7 +160,8 @@ simulator's "node does not exist" kinds (F1298, F0699, F1299, F0749).
 | 2026-11-12 | **The four pipeline templates run in GitLab** (shared VM, runner with the `cisco.aci` mirror) on a trial branch whose only pipeline is the trial: tenant `evalansible`, own state `cisco_aci-ownertrial`, wired as the runbook says | Pipeline 94 (build): split, Terraform plan 20 to add, Ansible dry run, approval, APIC backup, prune 0, Terraform apply 20, Ansible apply 33 tasks changed, re-check: dry run changed 0, prune 0, Terraform "No changes". Pipeline 95 (objects removed from intent): prune plan 11, approved, exactly those 11 deleted (10 in the tenant, 1 interface selector), re-check clean. Destroy job; APIC faults 25 before and after; trial state and branch deleted | live-verified in CI on a throwaway tenant (apply + prune + destroy); **not** the lab's `sales` tenant or state |
 | 2026-11-12 | **The lab migration** (tenant `sales`, state `cisco_aci-lab`, shared VM). Read-only dry run first; then pipeline 96 ran the one-time state job, pipeline 98 was approved, pipeline 99 (webhook, no intent change) re-checked | Dry run: 82 of 85 items label only; port 22 was sent as a change (fixed, now `ssh`); two VMM bindings gain a default-valued `vmmSecP` child. State job: 76 of 122 addresses removed in one command (serial 10 → 11). Pipeline 98: Terraform plan no resource change (one output), prune 0, foreign 0, adopt 86; APIC backup `ce2_platform-pre-apply-2026-11-12T12-19-33`; Terraform apply 0 / 0 / 0; Ansible 31 tasks changed, 0 failed. 197 objects compared before and after: none removed, 2 added (the `vmmSecP` children), 0 attribute changes, 85 labels terraform → ansible. Faults 25 → 25 (`verify_apic_faults` passed); `pyats_verify` passed. Pipeline 99: Terraform "No changes", Ansible changed 0, prune 0, foreign 0, adopt 0 | **live-verified on the lab tenant (apply; no destroy, by design)** |
 | 2026-11-12 | Ownership table, split, declared set, prune decisions, migration addresses, pipeline wiring and its guards | 38 unit tests | unit-tested |
-| 2026-11-12 | **Approved adoption:** `drift.py` report, MCP tools `list_gui_changes` / `adopt_gui_change` | 27 + 18 unit tests. Read-only against the lab APIC: the dry-run result format and the audit-log record format were read live and the parser run on them; a made-up Nautobot edit was classed as intent not applied yet. **No hand-made change has been detected or adopted end to end**; the tools are not deployed to the VM's MCP server | unit-tested |
+| 2026-11-12 | **Approved adoption:** `drift.py` report, MCP tools `list_gui_changes` / `adopt_gui_change` | Unit tests (34 + 18). Read-only against the lab APIC: the dry-run result format and the audit-log record format were read live and the parser run on them | unit-tested |
+| 2026-11-13 | **Approved adoption, end to end on the lab** (tenant `sales`, shared VM, tools deployed to the VM's MCP server). By hand on the APIC, with no label: subnet `10.0.19.254/24` added to `Backup_BD`, description of `Backup_EPG` changed | Pipeline 102: report listed both as hand-made with the APIC user and time, proposing `add_bridge_domain_subnet` and `update_epg`; Terraform "No changes". `list_gui_changes` and two `adopt_gui_change` calls over the real MCP protocol with a named approver wrote both into Nautobot. Pipeline 103: report 0 differences, prune 0, adopt 1; applied: Terraform 0 / 0 / 0, Ansible changed 1 (the subnet's owner label), the EPG kept the hand-made description, faults 25 → 25. Undo through Nautobot, pipeline 105: prune deleted exactly the test subnet, Ansible wrote the old description back, faults 25 → 25 | **live-verified (detect + adopt + apply + undo) for these two kinds of change**; every other class, deletions by hand and the refusals are unit-tested only |
 
 Found and fixed during the runs: `unspecified` for OSPF controls and static-route BFD, and OSPF
 area `0.0.0.0`, changed on every run (the APIC stores an empty value and `backbone`);
@@ -169,6 +170,15 @@ EPG's label. Found by the lab run: `cisco.aci` 3.0.0 does not translate port 22 
 (translated in `yaml_delta.py`); the address lister printed a blank line for an empty result, which
 made the plan job's new state guard stop pipeline 96 although the state was clean (fixed, pipeline
 98); `aci_epg_to_domain` always writes a `vmmSecP` child for a VMware binding.
+
+Found by the adoption run (2026-11-13): a subnet or EPG record does not fire the tenant webhook, so an
+adoption does not start a pipeline by itself (`adopt_gui_change` said it did; its `next` now repeats the
+writing tool's own note). Pipeline 105 reported Nautobot's own undo of an adopted description as
+hand-made, because the audit record still read "changed away from Nautobot's value". The report now
+also reads the start of the last successful `ansible_owner_apply` on the branch from GitLab
+(`PIPELINE_STATUS_TOKEN`): a changed or deleted object whose last APIC change is older than that
+apply is Nautobot's intent, not a hand-made change. That rule is unit-tested only, and it compares
+GitLab's clock with the APIC's as they are.
 
 ## Not covered yet
 

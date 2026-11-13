@@ -367,3 +367,70 @@ def test_ids_are_stable_and_follow_the_apic_value():
     a = _report(check_lines=[_epg_changed()])["changes"][0]["id"]
     assert a == _report(check_lines=[_epg_changed()])["changes"][0]["id"]
     assert a != _report(check_lines=[_epg_changed(apic_descr="edited again")])["changes"][0]["id"]
+
+
+# ---- the last successful apply settles what the audit log alone cannot (found live 2026-11-13) ----
+# Pipeline 105: a GUI edit was adopted and applied, then Nautobot went back to the old value. The
+# audit record still read "Old = Nautobot's value", so the report called Nautobot's own change hand-made.
+
+
+def test_a_difference_older_than_the_last_apply_comes_from_nautobot_not_from_the_gui():
+    # BY_HAND is from 14:02; an apply started at 15:00 left the APIC equal to Nautobot.
+    r = _report(check_lines=[_epg_changed()], last_apply="2026-11-12T15:00:00.000Z")
+    (e,) = r["changes"]
+    assert e["changed_side"] == "nautobot" and not e["adoptable"] and e["proposal"] is None
+    assert "last successful apply" in e["not_adoptable_reason"] and "last_apic_change" not in e
+    assert r["last_apply_at"] == "2026-11-12T15:00:00.000Z"
+
+
+def test_a_gui_change_made_after_the_last_apply_stays_hand_made():
+    (e,) = _report(check_lines=[_epg_changed()], last_apply="2026-11-12T13:00:00.000+00:00")["changes"]
+    assert e["changed_side"] == "apic" and e["adoptable"]
+
+
+def test_a_deletion_older_than_the_last_apply_is_not_offered_as_hand_made():
+    (e,) = _report(on_apic={EPG}, last_apply="2026-11-12T15:00:00Z")["changes"]
+    assert (e["kind"], e["changed_side"], e["adoptable"]) == ("deleted", "nautobot", False)
+
+
+def test_an_object_added_by_hand_stays_hand_made_whenever_the_last_apply_was():
+    # An apply never removes or labels an undeclared object, so its age says nothing.
+    r = _report(foreign=[{"class": "fvSubnet", "dn": "uni/tn-acme/BD-BD1/subnet-[10.9.9.1/24]"}],
+                apic_attrs=lambda dn: {"ip": "10.9.9.1/24", "scope": "private"},
+                last_apply="2026-11-12T15:00:00Z")
+    (e,) = r["changes"]
+    assert e["changed_side"] == "apic" and e["adoptable"]
+
+
+def test_an_unknown_or_unreadable_apply_time_changes_nothing():
+    for value in (None, "", "not a time"):
+        (e,) = _report(check_lines=[_epg_changed()], last_apply=value)["changes"]
+        assert e["changed_side"] == "apic" and e["adoptable"]
+
+
+def test_the_last_apply_is_the_newest_successful_owner_apply_job_on_this_branch():
+    env = {"CI_API_V4_URL": "http://gl/api/v4", "CI_PROJECT_ID": "1", "CI_COMMIT_REF_NAME": "work",
+           "PIPELINE_STATUS_TOKEN": "t"}
+    jobs = [{"name": "ansible_owner_plan", "ref": "work", "started_at": "2026-11-13T15:00:00Z"},
+            {"name": "ansible_owner_apply", "ref": "other", "started_at": "2026-11-13T14:30:00Z"},
+            {"name": "ansible_owner_apply", "ref": "work", "started_at": "2026-11-13T14:18:00Z"},
+            {"name": "ansible_owner_apply", "ref": "work", "started_at": "2026-11-12T12:20:00Z"}]
+    asked = []
+
+    def fetch(url, token):
+        asked.append((url, token))
+        return jobs if "page=1" in url else []
+
+    assert drift.last_owner_apply(env, fetch) == "2026-11-13T14:18:00Z"
+    assert asked[0] == ("http://gl/api/v4/projects/1/jobs?scope[]=success&per_page=100&page=1", "t")
+
+
+def test_the_last_apply_is_unknown_without_a_token_or_when_gitlab_fails():
+    env = {"CI_API_V4_URL": "http://gl/api/v4", "CI_PROJECT_ID": "1", "CI_COMMIT_REF_NAME": "work"}
+    assert drift.last_owner_apply(env, lambda url, token: 1 / 0) is None
+
+    def broken(url, token):
+        raise OSError("down")
+
+    assert drift.last_owner_apply({**env, "PIPELINE_STATUS_TOKEN": "t"}, broken) is None
+    assert drift.last_owner_apply({**env, "PIPELINE_STATUS_TOKEN": "t"}, lambda url, token: []) is None

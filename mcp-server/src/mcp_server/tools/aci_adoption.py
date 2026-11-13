@@ -31,6 +31,9 @@ from mcp_server.tools.registry import registry
 _PLAN_JOB = "ansible_owner_plan"
 _APPLY_JOB = "terraform_apply"
 _REPORT = "gui-changes.json"
+_LIVE = (
+    "Live 2026-11-13 on the shared lab VM, over the real MCP protocol: pipeline 102 reported two deliberate hand-made changes in tenant sales (a BD subnet added, an EPG description changed); list_gui_changes returned both; adopt_gui_change wrote both into Nautobot with a named approver; pipeline 103 then reported 0 differences and its apply changed only the subnet's owner label (faults 25 -> 25); pipeline 105 undid both. Refusals are unit-tested only."
+)
 
 # The only tools an adoption may call. Each writes one narrow thing to Nautobot.
 ADOPTION_TOOLS = frozenset({
@@ -75,6 +78,15 @@ def _blocked(loaded: dict) -> str | None:
     return None
 
 
+def _next(result) -> str:
+    """What happens after the write. The tool that wrote knows whether its record fires the webhook
+    (a subnet or EPG record does not: found live 2026-11-13), so its own note comes first."""
+    deploy = result.get("deploy") if isinstance(result, dict) else None
+    check = ("The next pipeline's Ansible dry run should show no change for this object, other than the "
+             "owner label on an object added by hand.")
+    return f"{deploy} {check}" if deploy else f"The change reaches the APIC on the next pipeline run. {check}"
+
+
 @registry.register(
     name="list_gui_changes",
     domain="cisco_aci",
@@ -89,6 +101,8 @@ def _blocked(loaded: dict) -> str | None:
         "one they want to keep."
     ),
     schema=ListGuiChangesRequest,
+    evidence="live-verified",
+    evidence_note=_LIVE,
 )
 def list_gui_changes(request: ListGuiChangesRequest, *, gitlab: GitLabClient) -> dict:
     loaded = _load(gitlab, request.pipeline_id)
@@ -116,11 +130,14 @@ def list_gui_changes(request: ListGuiChangesRequest, *, gitlab: GitLabClient) ->
         "the approver; calls exactly the tool and arguments the report proposes (a narrow, typed "
         "Nautobot write), nothing else. Refused when the difference is report-only, when the intent "
         "changed on the Nautobot side, when a newer pipeline exists, or when the pipeline was "
-        "already applied. The Nautobot write starts the normal pipeline; its plan should then show "
-        "no change for this object. NEVER call this without the person's explicit approval of that "
+        "already applied. Many of these writes (subnets, EPGs) do NOT start a pipeline by themselves: "
+        "read 'next' in the reply. The next pipeline's plan should show no change for this object. "
+        "NEVER call this without the person's explicit approval of that "
         "one difference, and never to 'clean up' a report."
     ),
     schema=AdoptGuiChangeRequest,
+    evidence="live-verified",
+    evidence_note=_LIVE,
 )
 def adopt_gui_change(request: AdoptGuiChangeRequest, *, nautobot: NautobotClient, gitlab: GitLabClient) -> dict:
     loaded = _load(gitlab, request.pipeline_id)
@@ -172,6 +189,5 @@ def adopt_gui_change(request: AdoptGuiChangeRequest, *, nautobot: NautobotClient
         "written_with": tool,
         "arguments": arguments,
         "result": result,
-        "next": "The Nautobot write starts a pipeline. Its Ansible dry run should show no change for this "
-                "object other than the owner label on an object added by hand.",
+        "next": _next(result),
     }

@@ -2562,7 +2562,7 @@ def test_list_gui_changes_says_so_when_a_pipeline_kept_no_report():
 
 
 def test_adopt_gui_change_calls_exactly_the_proposed_tool_with_the_proposed_arguments():
-    fake = _Recorder()
+    fake = _Recorder(returns={"add_bridge_domain_subnet": {"deploy": "A Prefix does NOT fire the tenant webhook."}})
     result = adopt_gui_change(AdoptGuiChangeRequest(pipeline_id=99, change_id="aaaaaaaaaa", approved_by="G. K."),
                               nautobot=fake, gitlab=_AdoptGitLab())
     assert fake.calls == [("add_bridge_domain_subnet", {
@@ -2571,6 +2571,9 @@ def test_adopt_gui_change_calls_exactly_the_proposed_tool_with_the_proposed_argu
     })]
     assert result["adopted"] is True and result["approved_by"] == "G. K."
     assert result["written_with"] == "add_bridge_domain_subnet"
+    # Found live 2026-11-13: a subnet write fires no webhook, so "next" must not promise a pipeline.
+    assert "does NOT fire the tenant webhook" in result["next"]
+    assert "starts a pipeline" not in result["next"]
 
 
 @pytest.mark.parametrize("request_kw, gitlab_kw, expected", [
