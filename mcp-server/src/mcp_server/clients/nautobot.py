@@ -4,6 +4,8 @@ directly, so client construction/error-mapping stays in one place.
 from __future__ import annotations
 
 import copy
+import json
+import re
 
 import pynautobot
 
@@ -46,6 +48,33 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
         if self._api is None:
             self._api = pynautobot.api(self._url, token=self._token)
         return self._api
+
+    def pipeline_trigger(self, name: str = "gitlab-pipeline-trigger") -> dict:
+        """{"url", "ref"} of the webhook Nautobot itself uses to start the GitLab pipeline.
+
+        The URL holds the pipeline trigger token: it is for GitLabClient.trigger_pipeline only and
+        must never be returned to a caller, logged or put in an error.
+        """
+        try:
+            hooks = list(self.api.extras.webhooks.filter(name=name))
+        except Exception as exc:  # noqa: BLE001
+            raise NautobotError(f"Nautobot unreachable or auth failed: {exc}") from exc
+        if not hooks:
+            raise NautobotError(f"Nautobot has no webhook named '{name}', so there is nothing to start a pipeline with")
+        if len(hooks) > 1:
+            raise NautobotError(f"Nautobot has more than one webhook named '{name}'")
+        hook = hooks[0]
+        if not hook.enabled:
+            raise NautobotError(f"Nautobot's webhook '{name}' is disabled")
+        body = hook.body_template or ""
+        try:
+            ref = json.loads(body).get("ref")
+        except (ValueError, AttributeError):
+            found = re.search(r'"ref"\s*:\s*"([^"{}]+)"', body)
+            ref = found.group(1) if found else None
+        if not ref:
+            raise NautobotError(f"Nautobot's webhook '{name}' names no branch (\"ref\") in its body template")
+        return {"url": hook.payload_url, "ref": ref}
 
     def create_tenant(self, name: str, description: str = "") -> dict:
         """Create a Tenant object -- the same shape a human editing the

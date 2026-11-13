@@ -2376,3 +2376,11 @@ def test_adopt_gui_change_request_vlan_id_is_optional_and_a_real_vlan():
     for bad in (0, 4095):
         with pytest.raises(ValidationError):
             AdoptGuiChangeRequest(**base, vlan_id=bad)
+
+
+def test_start_pipeline_request_needs_the_name_of_the_person_who_confirmed():
+    from mcp_server.schemas.aci_adoption import StartPipelineRequest
+    assert StartPipelineRequest(confirmed_by=" G. K. ").confirmed_by == "G. K."
+    for bad in ({}, {"confirmed_by": ""}, {"confirmed_by": "   "}):
+        with pytest.raises(ValidationError):
+            StartPipelineRequest(**bad)

@@ -6,8 +6,10 @@ created against tenancy.tenant in Nautobot, not this client).
 from __future__ import annotations
 
 import re
+from urllib.parse import parse_qs, urlsplit
 
 import gitlab
+import requests
 
 from mcp_server.errors import GitLabError
 
@@ -304,3 +306,27 @@ class GitLabClient:
         except Exception as exc:  # noqa: BLE001
             raise GitLabError(f"could not read {path} at {ref}: {exc}") from exc
         return (raw or b"").decode("utf-8", errors="replace")
+
+    def trigger_pipeline(self, trigger_url: str, ref: str, variables: dict[str, str]) -> dict:
+        """Start a pipeline through a pipeline-trigger URL (the one Nautobot's webhook uses).
+
+        This client's own token is read-only and cannot start anything. The trigger URL carries its
+        own token in the query string, so the URL never appears in an error or a result. Only this
+        project's trigger endpoint on this GitLab is accepted: a webhook pointed elsewhere is refused
+        rather than followed.
+        """
+        got, own = urlsplit(trigger_url), urlsplit(self._url)
+        expected = f"{own.path.rstrip('/')}/api/v4/projects/{self._project_id}/trigger/pipeline"
+        if (got.scheme, got.netloc, got.path.rstrip("/")) != (own.scheme, own.netloc, expected) \
+                or not parse_qs(got.query).get("token"):
+            raise GitLabError("the pipeline trigger is not this project's trigger endpoint with a token; "
+                              "refusing to use it")
+        try:
+            resp = requests.post(trigger_url, json={"ref": ref, "variables": variables}, timeout=30)
+        except Exception as exc:  # noqa: BLE001 - the message may hold the URL, so only its type is kept
+            raise GitLabError(f"GitLab pipeline trigger failed: {type(exc).__name__}") from None
+        if resp.status_code not in (200, 201):
+            raise GitLabError(f"GitLab refused the pipeline trigger: HTTP {resp.status_code}")
+        p = resp.json()
+        return {"id": p.get("id"), "status": p.get("status"), "ref": p.get("ref"),
+                "web_url": p.get("web_url"), "sha": p.get("sha")}

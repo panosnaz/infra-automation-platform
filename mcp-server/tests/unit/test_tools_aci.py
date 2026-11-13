@@ -2639,3 +2639,57 @@ def test_adopt_gui_change_is_strict_about_what_the_approver_supplies(change, req
     with pytest.raises(_AdoptRefused, match=expected):
         adopt_gui_change(AdoptGuiChangeRequest(**kw), nautobot=fake, gitlab=_AdoptGitLab(changes=(change,)))
     assert fake.calls == []
+
+
+# ---- start_pipeline: a person confirmed; the pipeline still stops at the approval gate ----
+
+from mcp_server.schemas.aci_adoption import StartPipelineRequest  # noqa: E402
+from mcp_server.tools.aci_adoption import start_pipeline  # noqa: E402
+
+_TRIGGER = {"url": "http://gl/api/v4/projects/1/trigger/pipeline?token=SECRET", "ref": "work"}
+
+
+class _StartGitLab:
+    def __init__(self, statuses=("manual", "success")):
+        self._statuses, self.triggered = statuses, []
+
+    def recent_run_pipelines(self, limit=20):
+        return [{"id": 99 - i, "status": s, "ref": "work", "sha": "s", "web_url": "u"}
+                for i, s in enumerate(self._statuses)]
+
+    def trigger_pipeline(self, trigger_url, ref, variables):
+        self.triggered.append((trigger_url, ref, variables))
+        return {"id": 100, "status": "created", "ref": ref, "web_url": "http://gl/p/100", "sha": "s"}
+
+
+def test_start_pipeline_uses_the_webhooks_trigger_and_records_who_confirmed():
+    gitlab = _StartGitLab()
+    result = start_pipeline(StartPipelineRequest(confirmed_by="G. K."),
+                            nautobot=_Recorder(returns={"pipeline_trigger": _TRIGGER}), gitlab=gitlab)
+    assert gitlab.triggered == [(_TRIGGER["url"], "work", {"TRIGGER_SOURCE": "mcp_start_pipeline",
+                                                           "CONFIRMED_BY": "G. K."})]
+    assert result["started"] is True and result["pipeline_id"] == 100 and result["confirmed_by"] == "G. K."
+    assert result["ref"] == "work" and "approval gate" in result["next"]
+    assert "SECRET" not in _json.dumps(result) and "trigger/pipeline" not in _json.dumps(result)
+
+
+@pytest.mark.parametrize("status", ["created", "pending", "running", "preparing", "waiting_for_resource"])
+def test_start_pipeline_refuses_while_one_is_still_running_on_the_branch(status):
+    gitlab = _StartGitLab(statuses=("manual", status))
+    with pytest.raises(_AdoptRefused, match="pipeline 98 is still"):
+        start_pipeline(StartPipelineRequest(confirmed_by="G. K."),
+                       nautobot=_Recorder(returns={"pipeline_trigger": _TRIGGER}), gitlab=gitlab)
+    assert gitlab.triggered == []
+
+
+def test_a_pipeline_waiting_at_the_gate_does_not_block_a_new_one():
+    gitlab = _StartGitLab(statuses=("manual", "manual", "failed", "canceled"))
+    start_pipeline(StartPipelineRequest(confirmed_by="G. K."),
+                   nautobot=_Recorder(returns={"pipeline_trigger": _TRIGGER}), gitlab=gitlab)
+    assert len(gitlab.triggered) == 1
+
+
+def test_adopt_gui_change_tells_the_agent_to_ask_before_starting_a_pipeline():
+    result = adopt_gui_change(AdoptGuiChangeRequest(pipeline_id=99, change_id="aaaaaaaaaa", approved_by="G. K."),
+                              nautobot=_Recorder(), gitlab=_AdoptGitLab())
+    assert "start_pipeline" in result["next"] and "ASK the person" in result["next"]

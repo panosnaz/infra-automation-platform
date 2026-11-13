@@ -635,3 +635,36 @@ def test_no_locations_at_all_says_what_to_do():
 
     with pytest.raises(NautobotError, match="No Nautobot Location exists"):
         client._get_location_or_raise()
+
+
+# ---- pipeline_trigger: where Nautobot's own webhook starts the pipeline ----
+
+
+class _Hook:
+    def __init__(self, **kw):
+        self.__dict__.update({"name": "gitlab-pipeline-trigger", "enabled": True, "http_method": "POST",
+                              "payload_url": "http://gl/api/v4/projects/1/trigger/pipeline?token=SECRET",
+                              "body_template": '{"ref": "work", "variables": {"ENTITY_NAME": "{{ data.name }}"}}', **kw})
+
+
+def _hook_client(hooks):
+    from types import SimpleNamespace
+    from mcp_server.clients.nautobot import NautobotClient
+    client = NautobotClient("http://nb", "t")
+    client._api = SimpleNamespace(extras=SimpleNamespace(webhooks=SimpleNamespace(filter=lambda **kw: hooks)))
+    return client
+
+
+def test_pipeline_trigger_reads_the_webhooks_url_and_branch():
+    assert _hook_client([_Hook()]).pipeline_trigger() == {
+        "url": "http://gl/api/v4/projects/1/trigger/pipeline?token=SECRET", "ref": "work"}
+
+
+def test_pipeline_trigger_fails_plainly_and_never_shows_the_token():
+    import pytest
+    from mcp_server.errors import NautobotError
+    for hooks, expected in (([], "no webhook"), ([_Hook(enabled=False)], "disabled"),
+                            ([_Hook(body_template="{}")], "branch"), ([_Hook(), _Hook()], "more than one")):
+        with pytest.raises(NautobotError, match=expected) as exc:
+            _hook_client(hooks).pipeline_trigger()
+        assert "SECRET" not in str(exc.value)

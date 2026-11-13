@@ -8,6 +8,8 @@ decision, made explicit:
                      (platform/ansible/aci/executor/drift.py)
   adopt_gui_change   writes ONE difference into Nautobot, through the existing typed tool the
                      report proposes, after a named person approved it
+  start_pipeline     starts the pipeline after a named person said yes; needed because a subnet or
+                     EPG write fires no webhook. The run still stops at the manual approval gate
 
 Nothing is copied silently. The report is a pipeline artifact and is treated as input, not as an
 instruction: only the tools listed in ADOPTION_TOOLS can be called, and the proposed arguments
@@ -25,7 +27,7 @@ from pydantic import ValidationError as PydanticValidationError
 from mcp_server.clients.gitlab import GitLabClient
 from mcp_server.clients.nautobot import NautobotClient
 from mcp_server.errors import ValidationError
-from mcp_server.schemas.aci_adoption import AdoptGuiChangeRequest, ListGuiChangesRequest
+from mcp_server.schemas.aci_adoption import AdoptGuiChangeRequest, ListGuiChangesRequest, StartPipelineRequest
 from mcp_server.tools.registry import registry
 
 _PLAN_JOB = "ansible_owner_plan"
@@ -84,7 +86,49 @@ def _next(result) -> str:
     deploy = result.get("deploy") if isinstance(result, dict) else None
     check = ("The next pipeline's Ansible dry run should show no change for this object, other than the "
              "owner label on an object added by hand.")
-    return f"{deploy} {check}" if deploy else f"The change reaches the APIC on the next pipeline run. {check}"
+    ask = ("ASK the person whether to start the pipeline now; only after their yes, call start_pipeline with "
+           "their name. Never start it on your own.")
+    return (f"{deploy} {check} {ask}" if deploy
+            else f"The change reaches the APIC on the next pipeline run. {check} {ask}")
+
+
+_ACTIVE = frozenset({"created", "pending", "preparing", "running", "waiting_for_resource"})
+
+
+@registry.register(
+    name="start_pipeline",
+    domain="cisco_aci",
+    description=(
+        "Start the ACI pipeline on the platform's branch, the same way Nautobot's webhook does. Use it "
+        "when a Nautobot change does not start a pipeline by itself (subnet and EPG records, and so most "
+        "adoptions). ALWAYS ask the person first, every time, with a plain question such as 'Shall I "
+        "start the pipeline now?', and call this only after they answer yes, passing their name. An "
+        "earlier yes, or approval of something else (an adoption, a create), does NOT count. The "
+        "pipeline runs its checks and plans and then STOPS at the manual approval gate: this tool "
+        "cannot approve or apply anything, a person does that in GitLab. Refused while another "
+        "pipeline is still running on the branch."
+    ),
+    schema=StartPipelineRequest,
+)
+def start_pipeline(request: StartPipelineRequest, *, nautobot: NautobotClient, gitlab: GitLabClient) -> dict:
+    trigger = nautobot.pipeline_trigger()
+    busy = next((p for p in gitlab.recent_run_pipelines()
+                 if p.get("ref") == trigger["ref"] and p.get("status") in _ACTIVE), None)
+    if busy:
+        raise ValidationError(f"pipeline {busy['id']} is still {busy['status']} on {trigger['ref']}: wait for it "
+                              "to reach the approval gate (or finish), then read its report instead of starting another")
+    started = gitlab.trigger_pipeline(trigger["url"], trigger["ref"],
+                                      {"TRIGGER_SOURCE": "mcp_start_pipeline", "CONFIRMED_BY": request.confirmed_by})
+    return {
+        "started": True,
+        "pipeline_id": started["id"],
+        "ref": started.get("ref") or trigger["ref"],
+        "web_url": started.get("web_url"),
+        "confirmed_by": request.confirmed_by,
+        "next": "The pipeline runs its checks and plans, then stops at the manual approval gate. Nothing reaches "
+                "the APIC until a person approves terraform_apply in GitLab. When the plans are done, "
+                "list_gui_changes and get_plan_changes show what this run would do.",
+    }
 
 
 @registry.register(

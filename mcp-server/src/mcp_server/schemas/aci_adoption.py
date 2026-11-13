@@ -37,3 +37,20 @@ class AdoptGuiChangeRequest(BaseModel):
         if not v:
             raise ValueError("approved_by is empty: a person must approve each adoption")
         return v
+
+
+class StartPipelineRequest(BaseModel):
+    """A person said yes to starting a pipeline, just now. The name is required on purpose."""
+
+    confirmed_by: str = Field(
+        description="Name of the person who just answered yes to 'shall I start the pipeline now?'. Ask them "
+                    "every time, right before this call; never fill it in yourself and never reuse an earlier yes.",
+    )
+
+    @field_validator("confirmed_by")
+    @classmethod
+    def _someone(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("confirmed_by is empty: a person must confirm each pipeline start")
+        return v

@@ -223,6 +223,10 @@ def test_live_verified_tools_match_the_documented_count():
     the real MCP protocol on the lab VM (pipelines 102, 103 and 105: two
     deliberate hand-made changes reported, adopted with a named approver,
     applied with only an owner label changing, then undone; faults 25 -> 25).
+
+    145 -> 146 and unit-tested 29 -> 30 the same day: start_pipeline, which
+    starts the pipeline through the Nautobot webhook's trigger after a named
+    person confirmed. Unit-tested: its first real call is the person's own.
     """
     import mcp_server.tools.aci  # noqa: F401
     import mcp_server.tools.evpn  # noqa: F401
@@ -230,8 +234,8 @@ def test_live_verified_tools_match_the_documented_count():
     from mcp_server.tools.registry import registry
 
     assert len(registry.by_evidence("live-verified")) == 116
-    assert len(registry.by_evidence("unit-tested")) == 29
-    assert len(registry.catalogue()) == 145
+    assert len(registry.by_evidence("unit-tested")) == 30
+    assert len(registry.catalogue()) == 146
 
 
 def test_live_verified_tools_carry_a_note_saying_how():

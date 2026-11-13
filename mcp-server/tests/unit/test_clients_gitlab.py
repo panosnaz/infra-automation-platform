@@ -83,3 +83,61 @@ def test_terraform_errors_are_collected_but_python_exception_names_are_not():
         "Error: Invalid reference",
     ])
     assert result["errors"] == ["Creation of rest request failed", "Invalid reference"]
+
+
+# ---- trigger_pipeline: the trigger URL holds a token and must never leak ----
+
+
+class _Resp:
+    def __init__(self, status=201, body=None):
+        self.status_code, self._body = status, body or {"id": 100, "status": "created", "ref": "work",
+                                                        "web_url": "http://gl/p/100", "sha": "abc"}
+
+    def json(self):
+        return self._body
+
+
+def _trigger_client():
+    from mcp_server.clients.gitlab import GitLabClient
+    return GitLabClient("http://gl:8929", "read-token", "1")
+
+
+_URL = "http://gl:8929/api/v4/projects/1/trigger/pipeline?token=SECRET"
+
+
+def test_trigger_pipeline_posts_the_ref_and_variables(monkeypatch):
+    import mcp_server.clients.gitlab as mod
+    sent = {}
+    monkeypatch.setattr(mod.requests, "post", lambda url, json, timeout: sent.update(url=url, json=json) or _Resp())
+    result = _trigger_client().trigger_pipeline(_URL, "work", {"A": "b"})
+    assert sent == {"url": _URL, "json": {"ref": "work", "variables": {"A": "b"}}}
+    assert result == {"id": 100, "status": "created", "ref": "work", "web_url": "http://gl/p/100", "sha": "abc"}
+
+
+def test_trigger_pipeline_refuses_a_url_that_is_not_this_projects_trigger(monkeypatch):
+    import pytest
+    import mcp_server.clients.gitlab as mod
+    from mcp_server.errors import GitLabError
+    monkeypatch.setattr(mod.requests, "post", lambda *a, **k: 1 / 0)
+    for url in ("http://evil.example/api/v4/projects/1/trigger/pipeline?token=SECRET",
+                "http://gl:8929/api/v4/projects/2/trigger/pipeline?token=SECRET",
+                "http://gl:8929/api/v4/projects/1/pipeline?token=SECRET",
+                "http://gl:8929/api/v4/projects/1/trigger/pipeline"):
+        with pytest.raises(GitLabError) as exc:
+            _trigger_client().trigger_pipeline(url, "work", {})
+        assert "SECRET" not in str(exc.value)
+
+
+def test_trigger_pipeline_errors_never_show_the_token(monkeypatch):
+    import pytest
+    import mcp_server.clients.gitlab as mod
+    from mcp_server.errors import GitLabError
+
+    def boom(url, json, timeout):
+        raise RuntimeError(f"connection to {url} failed")
+
+    for post in (boom, lambda url, json, timeout: _Resp(status=404, body={"message": f"bad {url}"})):
+        monkeypatch.setattr(mod.requests, "post", post)
+        with pytest.raises(GitLabError) as exc:
+            _trigger_client().trigger_pipeline(_URL, "work", {})
+        assert "SECRET" not in str(exc.value)

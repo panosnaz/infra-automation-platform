@@ -180,6 +180,14 @@ also reads the start of the last successful `ansible_owner_apply` on the branch 
 apply is Nautobot's intent, not a hand-made change. That rule is unit-tested only, and it compares
 GitLab's clock with the APIC's as they are.
 
+**Starting the pipeline after an adoption (2026-11-13).** Because those writes fire no webhook, the MCP
+tool `start_pipeline` starts the run. It takes the name of the person who confirmed, and the agent
+must ask that question every time; an earlier yes does not count. It needs no new secret: it reads
+the URL and branch of Nautobot's own `gitlab-pipeline-trigger` webhook and posts to it, accepts only
+this project's trigger endpoint, and never returns or logs the URL (it holds the trigger token). It
+is refused while a pipeline is still running on the branch. The MCP server's own GitLab token stays
+read-only, and the run still stops at the manual approval gate. Unit-tested only.
+
 ## Not covered yet
 
 The executor **refuses** a YAML that contains any of these, rather than skipping them:
