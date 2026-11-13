@@ -1,6 +1,6 @@
 """Stop a Terraform plan that would delete and re-create (REPLACE) an object nobody asked to replace.
 
-Usage: terraform show -json tfplan | check_plan_replace.py [--allow ADDRESS[,ADDRESS...]]
+Usage: terraform show -json tfplan | check_plan_replace.py [--allow ADDRESS[,ADDRESS...]] [--summary OUT.json]
 
 Why: in ACI, deleting an object deletes everything under it. A tenant, VRF or bridge domain that
 Terraform "must replace" takes its EPGs, subnets and bindings with it, and Terraform re-creates only
@@ -15,6 +15,9 @@ TF_ALLOW_REPLACE set to those exact addresses (comma-separated). Nothing else is
 
 Plain deletes are not stopped here: removing an object from Nautobot is an ordinary request, and the
 plan review lists every delete by name.
+
+--summary writes what the plan would do as addresses and actions only (no values), for the
+scheduled dry run's check (scheduled_check.py).
 
 Reads the plan JSON on stdin and prints ONLY resource addresses. The JSON holds provider
 credentials and must never be saved or printed (CLAUDE.md, Secrets).
@@ -37,6 +40,24 @@ def replaces(plan: dict) -> list[str]:
         if "delete" in actions and "create" in actions:
             out.append(rc.get("address", "?"))
     return out
+
+
+def summarise(plan: dict) -> dict:
+    """What the plan would do, as addresses and actions only: safe to keep as a job artifact."""
+    changes = []
+    for rc in plan.get("resource_changes") or []:
+        actions = (rc.get("change") or {}).get("actions") or []
+        if "delete" in actions and "create" in actions:
+            action = "replace"
+        elif len(actions) == 1 and actions[0] in ("create", "update", "delete"):
+            action = actions[0]
+        else:
+            continue   # no-op, read
+        changes.append({"address": rc.get("address", "?"), "action": action})
+    counts = {a: sum(1 for c in changes if c["action"] == a) for a in ("create", "update", "delete", "replace")}
+    drift = [rd.get("address", "?") for rd in plan.get("resource_drift") or []
+             if ((rd.get("change") or {}).get("actions") or ["no-op"]) != ["no-op"]]
+    return {**counts, "changes": changes, "drift": drift}
 
 
 def decide(plan: dict, allowed: set[str]) -> tuple[list[str], list[str]]:
@@ -62,6 +83,9 @@ def main(argv: list[str], stdin=sys.stdin, env=os.environ) -> int:
     if not isinstance(plan, dict) or "resource_changes" not in plan and "format_version" not in plan:
         print("[replace-check] input is not a Terraform plan; refusing to pass an unread plan", file=sys.stderr)
         return 2
+    if "--summary" in argv and argv.index("--summary") + 1 < len(argv):
+        with open(argv[argv.index("--summary") + 1], "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(summarise(plan), fh, indent=1)
     blocked, allowed = decide(plan, _allowed(argv, env))
     for address in allowed:
         print(f"[replace-check] REPLACE allowed by TF_ALLOW_REPLACE: {address}")

@@ -25,6 +25,23 @@ stages:
   - verify
   - capture
 
+# The scheduled dry run (ADR-023). A pipeline started by a GitLab schedule plans
+# and reports; it must never be able to apply. Every job that changes anything,
+# or that only makes sense after an apply, carries this rule and so does not
+# exist in a scheduled pipeline -- there is no gate to approve by mistake. The
+# rule has no `when`: outside a schedule the job keeps its own (manual, always).
+.skip_on_schedule:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE != "schedule"'
+
+# Only in a scheduled pipeline: read both plans and go red when the APIC and
+# Nautobot differ (hand-made change, or intent nobody applied). Changes nothing.
+.scheduled_drift_check:
+  stage: apply
+  image: "python:3.12-slim"
+  script:
+    - python3 platform/workflows/scripts/scheduled_check.py "${TERRAFORM_DIR}/plan-summary.json" ansible-prune-plan.json gui-changes.json
+
 .generate_nac:
   stage: generate
   image: "python:3.12-slim"
@@ -128,7 +145,7 @@ stages:
     # addresses are printed. The plan JSON holds the APIC password, so it is
     # piped and never written. To accept a replace after reading the plan,
     # re-run with TF_ALLOW_REPLACE set to the exact addresses.
-    - 'bash -o pipefail -c "terraform show -json tfplan | python3 \"${CI_PROJECT_DIR}/platform/workflows/scripts/check_plan_replace.py\""'
+    - 'bash -o pipefail -c "terraform show -json tfplan | python3 \"${CI_PROJECT_DIR}/platform/workflows/scripts/check_plan_replace.py\" --summary plan-summary.json"'
     # Snapshot APIC faults BEFORE anything changes. This fabric already
     # carries unrelated faults (undiscovered nodes, licensing), so only a
     # before/after delta can attribute a fault to this deployment.
@@ -139,6 +156,7 @@ stages:
   artifacts:
     paths:
       - "${TERRAFORM_DIR}/tfplan"
+      - "${TERRAFORM_DIR}/plan-summary.json"
       - "apic-faults-before.json"
     expire_in: "1 week"
 

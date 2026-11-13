@@ -101,7 +101,17 @@ ansible_owner_plan:
   variables:
     <<: *aci_job_vars
 
+# Scheduled dry run only: the verdict on both plans. See .scheduled_drift_check.
+scheduled_drift_check:
+  extends: ".scheduled_drift_check"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+  needs: ["terraform_plan", "ansible_owner_plan", "generate_nac"]
+  variables:
+    <<: *aci_job_vars
+
 terraform_apply:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
   extends: ".terraform_apply"
   # The single approval gate. Runs: APIC backup, Ansible prune (the plan file
   # from ansible_owner_plan), then Terraform's saved plan.
@@ -115,12 +125,14 @@ terraform_apply:
 
 # After Terraform: applies Ansible's full declared set.
 ansible_owner_apply:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
   extends: ".ansible_owner_apply"
   needs: ["terraform_apply", "generate_nac", "owner_split"]
   variables:
     <<: *aci_job_vars
 
 ansible_configure:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
   extends: ".ansible_configure"
   # generate_nac listed too: needs: is not transitive, and without it this job
   # reads the git checkout's NETASCODE_YAML -- the PREVIOUS pipeline's output
@@ -131,6 +143,7 @@ ansible_configure:
     NAUTOBOT_URL: "http://host.docker.internal:8080"
 
 pyats_verify:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
   extends: ".pyats_verify"
   # generate_nac listed too: needs: is not transitive, and without it this job
   # reads the git checkout's NETASCODE_YAML -- the PREVIOUS pipeline's output
@@ -141,6 +154,7 @@ pyats_verify:
     NAUTOBOT_URL: "http://host.docker.internal:8080"
 
 verify_apic_faults:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
   extends: ".verify_apic_faults"
   needs:
     - job: "terraform_plan"          # supplies apic-faults-before.json
@@ -159,6 +173,7 @@ verify_apic_faults:
 # artifact from this SAME pipeline run (confirmed live: a leftover test
 # tenant from an earlier commit resurfaced this way).
 write_results:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
   extends: ".write_results"
   needs:
     - job: "generate_nac"
@@ -169,6 +184,7 @@ write_results:
     NAUTOBOT_URL: "http://host.docker.internal:8080"
 
 knowledge_capture:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
   extends: ".knowledge_capture"
   needs:
     - job: "generate_nac"

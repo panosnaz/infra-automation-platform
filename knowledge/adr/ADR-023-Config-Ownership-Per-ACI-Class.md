@@ -231,6 +231,16 @@ The executor **refuses** a YAML that contains any of these, rather than skipping
   `CiscoDevNet/aci` to `2.20.0` (was `~> 2.0`). Still open: the lock file stays gitignored, so the
   provider's checksum is not pinned; committing it needs hashes for every platform that runs
   Terraform (the Linux runner and the Windows laptops), and the lab VM cannot reach the registry.
-- A scheduled dry run per customer; customer isolation for more than one customer; for approved adoption: the missing edit and delete
+- **Built 2026-11-13: the scheduled dry run.** A pipeline started by a GitLab schedule runs generate,
+  validate, policy, the owner split and both plan jobs, then `scheduled_drift_check`
+  (`platform/workflows/scripts/scheduled_check.py`), which lists every difference between the APIC and
+  Nautobot and fails the job when there is one, so the pipeline goes red and someone looks. It cannot
+  apply: every apply, configure, verify and capture job, and every EVPN job, carries the rule
+  `.skip_on_schedule` and does not exist in a scheduled pipeline, so there is no gate to approve by
+  mistake. Terraform's half comes from `plan-summary.json` (addresses and actions only, written by
+  `check_plan_replace.py --summary`); Ansible's from the prune plan and the hand-made changes report.
+  A red result means a hand-made change (adopt it or let the next approved run undo it) or Nautobot
+  intent nobody applied (start a pipeline). One schedule per customer branch; today there is one.
+- Customer isolation for more than one customer; for approved adoption: the missing edit and delete
   tools (one filter entry, one subject, external subnet removal) and multi-step adoption of whole
   structures (a hand-made contract or L3Out).

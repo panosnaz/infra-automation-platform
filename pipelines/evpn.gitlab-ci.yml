@@ -40,15 +40,18 @@ include:
   MINIO_KNOWLEDGE_KEY: "evpn/deployments.jsonl"
 
 evpn_generate_nac:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
   extends: ".generate_nac"
   variables: *evpn_job_vars
 
 evpn_validate_nac:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
   extends: ".validate_nac"
   needs: ["evpn_generate_nac"]
   variables: *evpn_job_vars
 
 evpn_policy_check:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
   extends: ".policy_check"
   needs: ["evpn_validate_nac"]
   variables: *evpn_job_vars
@@ -69,6 +72,7 @@ evpn_policy_check:
 # a completely separate later one), so two concurrent pipeline runs
 # genuinely can't both use it at once, not just a Terraform-state concern.
 evpn_lab_connectivity_check:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
   stage: plan
   image: "python:3.12-slim"
   before_script:
@@ -94,6 +98,7 @@ evpn_lab_connectivity_check:
 # device per provider block; defaults to dc1_leaf in
 # load-vault-evpn-tf-creds.sh.
 evpn_terraform_plan:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
   stage: plan
   image: "python:3.12-slim"
   before_script:
@@ -120,6 +125,7 @@ evpn_terraform_plan:
     expire_in: "1 week"
 
 evpn_terraform_apply:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
   stage: apply
   image: "python:3.12-slim"
   before_script:
@@ -142,6 +148,7 @@ evpn_terraform_apply:
   allow_failure: false
 
 evpn_ansible_configure:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
   stage: configure
   image: "python:3.12-slim"
   before_script:
@@ -166,6 +173,7 @@ evpn_ansible_configure:
 # plain-Python reimplementation of the same check with no pyATS/genie
 # dependency at all, via the already-provisioned jump host Python env.
 evpn_pyats_verify:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
   stage: verify
   image: "python:3.12-slim"
   before_script:
@@ -181,6 +189,7 @@ evpn_pyats_verify:
   resource_group: "evpn-jump-host-${CI_ENVIRONMENT_NAME}"
 
 evpn_write_results:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
   extends: ".write_results"
   needs:
     - job: "evpn_generate_nac"
@@ -189,6 +198,7 @@ evpn_write_results:
   variables: *evpn_job_vars
 
 evpn_knowledge_capture:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
   extends: ".knowledge_capture"
   needs:
     - job: "evpn_generate_nac"
