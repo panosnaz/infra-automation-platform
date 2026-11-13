@@ -47,6 +47,7 @@ ADOPTION_TOOLS = frozenset({
     "create_static_path_binding", "unbind_epg_static_path",
     "create_filter", "create_filter_entry", "create_contract_subject",
     "create_epg",
+    "delete_filter_entry", "delete_contract_subject", "remove_external_epg_subnet",
 })
 
 
@@ -88,8 +89,10 @@ def _next(result) -> str:
              "owner label on an object added by hand.")
     ask = ("ASK the person whether to start the pipeline now; only after their yes, call start_pipeline with "
            "their name. Never start it on your own.")
+    if deploy and "webhook starts a pipeline" in deploy:
+        return f"{deploy} {check} Do not start another one."
     return (f"{deploy} {check} {ask}" if deploy
-            else f"The change reaches the APIC on the next pipeline run. {check} {ask}")
+            else f"The change reaches the APIC on the next pipeline run. If no pipeline started by itself: {check} {ask}")
 
 
 _ACTIVE = frozenset({"created", "pending", "preparing", "running", "waiting_for_resource"})

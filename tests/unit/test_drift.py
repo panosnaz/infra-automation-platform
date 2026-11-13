@@ -217,6 +217,9 @@ def test_every_proposed_tool_and_argument_exists_in_the_mcp_schemas():
               "create_contract_subject": aci.CreateContractSubjectRequest, "create_epg": aci.CreateEpgRequest}
     from mcp_server.schemas import aci_access
     schema["unbind_epg_static_path"] = aci_access.UnbindEpgStaticPathRequest
+    schema.update(delete_filter_entry=aci_lifecycle.DeleteFilterEntryRequest,
+                  delete_contract_subject=aci_lifecycle.DeleteContractSubjectRequest,
+                  remove_external_epg_subnet=aci_lifecycle.RemoveExternalEpgSubnetRequest)
     assert set(schema) == set(ADOPTION_TOOLS)
     path = EPG + "/rspathAtt-[topology/pod-1/paths-101/pathep-[eth1/7]]"
     flt, ct = "uni/tn-acme/flt-F1", "uni/tn-acme/brc-Ct1"
@@ -248,6 +251,9 @@ def test_every_proposed_tool_and_argument_exists_in_the_mcp_schemas():
     proposals.append(drift.propose({
         "kind": "changed", "class": "l3extSubnet", "dn": "uni/tn-acme/out-O/instP-E/extsubnet-[1.1.1.0/24]",
         "attributes": {"scope": {"apic": "export-rtctrl", "nautobot": "import-security"}}})[0])
+    for dn in ("uni/tn-acme/flt-web/e-http", "uni/tn-acme/brc-Web_Ct/subj-s1",
+               "uni/tn-acme/out-L3/instP-Ext/extsubnet-[10.1.0.0/16]"):
+        proposals.append(_report(declared=[dn], on_apic=set(), history=gone(dn))["changes"][0]["proposal"])
     assert all(proposals)
     assert {p["tool"] for p in proposals} == set(schema)   # every adoption tool is exercised here
     for p in proposals:
@@ -434,3 +440,69 @@ def test_the_last_apply_is_unknown_without_a_token_or_when_gitlab_fails():
 
     assert drift.last_owner_apply({**env, "PIPELINE_STATUS_TOKEN": "t"}, broken) is None
     assert drift.last_owner_apply({**env, "PIPELINE_STATUS_TOKEN": "t"}, lambda url, token: []) is None
+
+
+# ---- group 2: one entry, one subject, one external subnet, removed or edited by hand ----
+
+ENTRY = "uni/tn-acme/flt-web/e-http"
+SUBJ = "uni/tn-acme/brc-Web_Ct/subj-s1"
+EXTSN = "uni/tn-acme/out-L3/instP-Ext/extsubnet-[10.1.0.0/16]"
+
+
+def _gone(dn, cls):
+    return _report(declared=[dn], on_apic=set(), history=_history({dn: [{**DELETED, "descr": f"{cls} deleted"}]}))
+
+
+def test_an_entry_a_subject_and_an_external_subnet_deleted_by_hand_propose_their_removal():
+    assert _gone(ENTRY, "vzEntry")["changes"][0]["proposal"] == {
+        "tool": "delete_filter_entry", "arguments": {"tenant": "acme", "filter_name": "web", "entry_name": "http"}}
+    assert _gone(SUBJ, "vzSubj")["changes"][0]["proposal"] == {
+        "tool": "delete_contract_subject", "arguments": {"tenant": "acme", "contract": "Web_Ct", "name": "s1"}}
+    assert _gone(EXTSN, "l3extSubnet")["changes"][0]["proposal"] == {
+        "tool": "remove_external_epg_subnet",
+        "arguments": {"tenant": "acme", "l3out": "L3", "external_epg": "Ext", "ip": "10.1.0.0/16"}}
+
+
+def _entry_changed():
+    return _line("changed", {
+        "changed": True, "item": {"tenant": "acme", "filter": "web", "entry": "http"},
+        "previous": [{"vzEntry": {"attributes": {"dn": ENTRY, "name": "http", "etherT": "ip", "prot": "tcp",
+                                                "dFromPort": "8080", "dToPort": "8080"}}}],
+        "sent": {"vzEntry": {"attributes": {"dFromPort": "http", "dToPort": "http"}}}})
+
+
+def test_an_entry_edited_by_hand_is_adopted_by_replacing_it_with_what_the_apic_holds():
+    hand = {"ind": "modification", "user": "jdoe", "created": "2026-11-12T14:02:00", "descr": "Entry modified",
+            "changeSet": "dFromPort (Old: http, New: 8080), dToPort (Old: http, New: 8080)"}
+    r = _report(declared=[ENTRY], on_apic={ENTRY}, check_lines=[_entry_changed()], history=_history({ENTRY: [hand]}),
+                apic_attrs=lambda dn: {"name": "http", "etherT": "ip", "prot": "tcp", "dFromPort": "8080", "dToPort": "8080",
+                                       "sFromPort": "unspecified", "sToPort": "unspecified", "tcpRules": ""})
+    (e,) = r["changes"]
+    assert e["changed_side"] == "apic" and e["proposal"] == {"tool": "create_filter_entry", "arguments": {
+        "tenant": "acme", "filter_name": "web",
+        "entry": {"name": "http", "ether_type": "ip", "ip_protocol": "tcp", "dest_from_port": "8080", "dest_to_port": "8080"}}}
+
+
+def test_a_subject_edited_by_hand_is_adopted_by_replacing_it_with_its_filters():
+    line = _line("changed", {
+        "changed": True, "item": {"tenant": "acme", "contract": "Web_Ct", "subject": "s1"},
+        "previous": [{"vzSubj": {"attributes": {"dn": SUBJ, "name": "s1", "revFltPorts": "no", "descr": ""}}}],
+        "sent": {"vzSubj": {"attributes": {"revFltPorts": "yes"}}}})
+    hand = {"ind": "modification", "user": "jdoe", "created": "2026-11-12T14:02:00", "descr": "Subj modified",
+            "changeSet": "revFltPorts (Old: yes, New: no)"}
+    r = _report(declared=[SUBJ], on_apic={SUBJ}, check_lines=[line], history=_history({SUBJ: [hand]}),
+                apic_attrs=lambda dn: {"name": "s1", "revFltPorts": "no", "prio": "unspecified", "targetDscp": "unspecified"},
+                apic_children=lambda dn: [("vzRsSubjFiltAtt", {"tnVzFilterName": "web"})])
+    (e,) = r["changes"]
+    assert e["proposal"] == {"tool": "create_contract_subject", "arguments": {
+        "tenant": "acme", "contract": "Web_Ct", "name": "s1", "filters": ["web"],
+        "apply_both_directions": True, "reverse_filter_ports": False}}
+
+
+def test_an_edited_entry_whose_apic_state_cannot_be_read_is_not_offered():
+    hand = {"ind": "modification", "user": "jdoe", "created": "2026-11-12T14:02:00", "descr": "Entry modified",
+            "changeSet": "dFromPort (Old: http, New: 8080), dToPort (Old: http, New: 8080)"}
+    r = _report(declared=[ENTRY], on_apic={ENTRY}, check_lines=[_entry_changed()], history=_history({ENTRY: [hand]}),
+                apic_attrs=lambda dn: {})
+    (e,) = r["changes"]
+    assert not e["adoptable"] and "could not be read" in e["not_adoptable_reason"]

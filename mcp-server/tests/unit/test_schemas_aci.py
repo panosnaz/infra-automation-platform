@@ -2384,3 +2384,20 @@ def test_start_pipeline_request_needs_the_name_of_the_person_who_confirmed():
     for bad in ({}, {"confirmed_by": ""}, {"confirmed_by": "   "}):
         with pytest.raises(ValidationError):
             StartPipelineRequest(**bad)
+
+
+def test_the_three_single_object_removal_requests_need_every_identifier():
+    from mcp_server.schemas.aci_lifecycle import (
+        DeleteContractSubjectRequest, DeleteFilterEntryRequest, RemoveExternalEpgSubnetRequest)
+    assert DeleteFilterEntryRequest(tenant="sales", filter_name="web", entry_name="http").entry_name == "http"
+    assert DeleteContractSubjectRequest(tenant="sales", contract="Web_Ct", name="s1").name == "s1"
+    assert RemoveExternalEpgSubnetRequest(tenant="sales", l3out="L", external_epg="E", ip="10.1.0.0/16").ip == "10.1.0.0/16"
+    for model, good in ((DeleteFilterEntryRequest, {"tenant": "sales", "filter_name": "web", "entry_name": "http"}),
+                        (DeleteContractSubjectRequest, {"tenant": "sales", "contract": "Web_Ct", "name": "s1"}),
+                        (RemoveExternalEpgSubnetRequest, {"tenant": "sales", "l3out": "L", "external_epg": "E", "ip": "10.1.0.0/16"})):
+        for missing in good:
+            with pytest.raises(ValidationError):
+                model(**{k: v for k, v in good.items() if k != missing})
+        for blank in good:
+            with pytest.raises(ValidationError):
+                model(**{**good, blank: "  "})

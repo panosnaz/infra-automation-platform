@@ -231,6 +231,11 @@ def test_live_verified_tools_match_the_documented_count():
     Live 116 -> 117 and unit-tested 30 -> 29 later that day: that first call
     started pipeline 111 over the real MCP protocol, for a subnet a person had
     made by hand in the APIC GUI and adopted with adopt_gui_change.
+
+    146 -> 149 and unit-tested 29 -> 32 on 2026-11-13: delete_filter_entry,
+    delete_contract_subject and remove_external_epg_subnet. Their refusals were
+    run over the real MCP protocol (nothing written, intent byte-identical);
+    the writes themselves were not run live, so they stay unit-tested.
     """
     import mcp_server.tools.aci  # noqa: F401
     import mcp_server.tools.evpn  # noqa: F401
@@ -238,8 +243,8 @@ def test_live_verified_tools_match_the_documented_count():
     from mcp_server.tools.registry import registry
 
     assert len(registry.by_evidence("live-verified")) == 117
-    assert len(registry.by_evidence("unit-tested")) == 29
-    assert len(registry.catalogue()) == 146
+    assert len(registry.by_evidence("unit-tested")) == 32
+    assert len(registry.catalogue()) == 149
 
 
 def test_live_verified_tools_carry_a_note_saying_how():

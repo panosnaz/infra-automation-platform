@@ -2777,3 +2777,53 @@ def test_get_plan_changes_never_reports_an_unread_ansible_plan_as_empty(gitlab, 
 def test_the_ansible_half_is_reported_even_when_the_terraform_plan_failed():
     result = get_plan_changes(GetPlanChangesRequest(pipeline_id=71), gitlab=_OwnerSplitGitLab(plan_status="failed"))
     assert "there is no plan to summarise" in result["reason"] and result["ansible"]["found"] is True
+
+
+# ---- adoption group 2: remove ONE filter entry, ONE subject, ONE external subnet ----
+
+from mcp_server.schemas.aci_lifecycle import (  # noqa: E402
+    DeleteContractSubjectRequest,
+    DeleteFilterEntryRequest,
+    RemoveExternalEpgSubnetRequest,
+)
+from mcp_server.tools.aci_adoption import ADOPTION_TOOLS  # noqa: E402
+from mcp_server.tools.aci_lifecycle import (  # noqa: E402
+    delete_contract_subject,
+    delete_filter_entry,
+    remove_external_epg_subnet,
+)
+
+
+def test_the_single_object_removal_tools_pass_their_identifiers_through():
+    fake = _Recorder()
+    delete_filter_entry(DeleteFilterEntryRequest(tenant="sales", filter_name="web", entry_name="http"), nautobot=fake)
+    delete_contract_subject(DeleteContractSubjectRequest(tenant="sales", contract="Web_Ct", name="s2"), nautobot=fake)
+    remove_external_epg_subnet(RemoveExternalEpgSubnetRequest(tenant="sales", l3out="L", external_epg="E", ip="10.1.0.0/16"),
+                               nautobot=fake)
+    assert fake.calls == [
+        ("delete_filter_entry", {"tenant": "sales", "filter_name": "web", "entry_name": "http"}),
+        ("delete_contract_subject", {"tenant": "sales", "contract": "Web_Ct", "subject": "s2"}),
+        ("remove_external_epg_subnet", {"tenant": "sales", "l3out": "L", "external_epg": "E", "ip": "10.1.0.0/16"}),
+    ]
+
+
+def test_the_removal_tools_say_that_the_tenant_webhook_starts_the_pipeline():
+    from mcp_server.clients.nautobot import NautobotClient
+    from mcp_server.clients.nautobot_lifecycle import DEPLOY_VIA_TENANT
+    assert "tenant webhook starts a pipeline" in DEPLOY_VIA_TENANT
+    for method in ("delete_filter_entry", "delete_contract_subject", "remove_external_epg_subnet"):
+        assert "DEPLOY_VIA_TENANT" in __import__("inspect").getsource(getattr(NautobotClient, method))
+
+
+def test_the_three_removal_tools_may_be_called_by_an_adoption():
+    assert {"delete_filter_entry", "delete_contract_subject", "remove_external_epg_subnet"} <= ADOPTION_TOOLS
+
+
+def test_adoption_does_not_ask_to_start_a_pipeline_when_the_write_starts_one():
+    change = {**_SUBNET_CHANGE, "id": "dddddddddd", "proposal": {
+        "tool": "delete_filter_entry", "arguments": {"tenant": "sales", "filter_name": "web", "entry_name": "http"}}}
+    result = adopt_gui_change(AdoptGuiChangeRequest(pipeline_id=99, change_id="dddddddddd", approved_by="G. K."),
+                              nautobot=_Recorder(returns={"delete_filter_entry": {
+                                  "deploy": "Stored on the Tenant, so Nautobot's tenant webhook starts a pipeline; ..."}}),
+                              gitlab=_AdoptGitLab(changes=(change,)))
+    assert "tenant webhook starts a pipeline" in result["next"] and "start_pipeline" not in result["next"]

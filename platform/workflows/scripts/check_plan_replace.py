@@ -23,7 +23,9 @@ Reads the plan JSON on stdin and prints ONLY resource addresses. The JSON holds 
 credentials and must never be saved or printed (CLAUDE.md, Secrets).
 
 Exit 0: no replace, or every replace is allowed. Exit 1: a replace that is not allowed. Exit 2: unreadable input.
-EVIDENCE: unit-tested.
+EVIDENCE: run on real Terraform 1.9.8 plans (lab VM, a throwaway local resource: pass / stop /
+allowed / wrong address) and in the lab pipeline since 115 (no replace found). It has never yet
+stopped a replace of a real APIC object.
 """
 from __future__ import annotations
 

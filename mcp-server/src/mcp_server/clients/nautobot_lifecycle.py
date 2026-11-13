@@ -732,6 +732,93 @@ class LifecycleMixin:
         }
 
 
+    # -- removing ONE child of a contract structure or an external EPG (ADR-023, adoption) --------
+    # All three live on the Tenant record, so the tenant webhook starts the pipeline.
+
+    def _contracts_or_raise(self, tenant: str):
+        tenant_obj = self._get_tenant_or_raise(tenant)
+        existing = dict(tenant_obj.custom_fields or {}).get("aci_contracts") or {}
+        return tenant_obj, copy.deepcopy(list(existing.get("filters") or [])), \
+            copy.deepcopy(list(existing.get("contracts") or []))
+
+    def delete_filter_entry(self, tenant: str, filter_name: str, entry_name: str) -> dict:
+        """Remove one entry from a Filter. The last entry is refused: delete the filter instead."""
+        try:
+            tenant_obj, filters, contracts = self._contracts_or_raise(tenant)
+            target = next((f for f in filters if f.get("name") == filter_name), None)
+            if target is None:
+                raise NautobotError(f"Filter '{filter_name}' not found in tenant '{tenant}'")
+            entries = list(target.get("entries") or [])
+            if not any(e.get("name") == entry_name for e in entries):
+                known = ", ".join(sorted(e.get("name", "") for e in entries)) or "none"
+                raise NautobotError(f"Entry '{entry_name}' is not in filter '{filter_name}' (known: {known})")
+            if len(entries) == 1:
+                raise NautobotError(
+                    f"'{entry_name}' is the last entry of filter '{filter_name}': a filter needs at least one. "
+                    "Delete the filter itself with delete_tenant_object kind=filter")
+            target["entries"] = [e for e in entries if e.get("name") != entry_name]
+            tenant_obj.update({"custom_fields": {"aci_contracts": {"filters": filters, "contracts": contracts}}})
+        except pynautobot.RequestError as exc:
+            raise NautobotError(f"Nautobot rejected removing entry '{entry_name}': {exc}") from exc
+        except NautobotError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise NautobotError(f"Nautobot unreachable or auth failed: {exc}") from exc
+        return {"tenant": tenant, "filter": filter_name, "removed": entry_name,
+                "remaining_entries": [e.get("name") for e in target["entries"]], "deploy": DEPLOY_VIA_TENANT}
+
+    def delete_contract_subject(self, tenant: str, contract: str, subject: str) -> dict:
+        """Remove one Subject from a Contract. The last subject is refused: delete the contract instead."""
+        try:
+            tenant_obj, filters, contracts = self._contracts_or_raise(tenant)
+            target = next((c for c in contracts if c.get("name") == contract), None)
+            if target is None:
+                raise NautobotError(f"Contract '{contract}' not found in tenant '{tenant}'")
+            subjects = list(target.get("subjects") or [])
+            if not any(s.get("name") == subject for s in subjects):
+                known = ", ".join(sorted(s.get("name", "") for s in subjects)) or "none"
+                raise NautobotError(f"Subject '{subject}' is not in contract '{contract}' (known: {known})")
+            if len(subjects) == 1:
+                raise NautobotError(
+                    f"'{subject}' is the last subject of contract '{contract}': a contract without a subject "
+                    "permits nothing. Delete the contract itself with delete_tenant_object kind=contract")
+            target["subjects"] = [s for s in subjects if s.get("name") != subject]
+            tenant_obj.update({"custom_fields": {"aci_contracts": {"filters": filters, "contracts": contracts}}})
+        except pynautobot.RequestError as exc:
+            raise NautobotError(f"Nautobot rejected removing subject '{subject}': {exc}") from exc
+        except NautobotError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise NautobotError(f"Nautobot unreachable or auth failed: {exc}") from exc
+        return {"tenant": tenant, "contract": contract, "removed": subject,
+                "remaining_subjects": [s.get("name") for s in target["subjects"]], "deploy": DEPLOY_VIA_TENANT}
+
+    def remove_external_epg_subnet(self, tenant: str, l3out: str, external_epg: str, ip: str) -> dict:
+        """Remove one subnet from an L3Out external EPG."""
+        try:
+            tenant_obj = self._get_tenant_or_raise(tenant)
+            custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))
+            l3out_cf, l3outs, target, epgs, epg = self._get_external_epg_or_raise(
+                tenant_obj, custom_fields, l3out, external_epg)
+            subnets = list(epg.get("subnets") or [])
+            if not any(sn.get("ip") == ip for sn in subnets):
+                known = ", ".join(sorted(sn.get("ip", "") for sn in subnets)) or "none"
+                raise NautobotError(f"Subnet '{ip}' is not on external EPG '{external_epg}' (known: {known})")
+            epg["subnets"] = [sn for sn in subnets if sn.get("ip") != ip]
+            target["external_epgs"] = epgs
+            l3out_cf["l3outs"] = l3outs
+            custom_fields["aci_l3outs"] = l3out_cf
+            tenant_obj.update({"custom_fields": custom_fields})
+        except pynautobot.RequestError as exc:
+            raise NautobotError(f"Nautobot rejected removing subnet '{ip}': {exc}") from exc
+        except NautobotError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise NautobotError(f"Nautobot unreachable or auth failed: {exc}") from exc
+        return {"tenant": tenant, "l3out": l3out, "external_epg": external_epg, "removed": ip,
+                "remaining_subnets": [sn.get("ip") for sn in epg["subnets"]], "deploy": DEPLOY_VIA_TENANT}
+
+
 def _cf_dict(fields: dict, key: str) -> dict:
     value = fields.get(key)
     return value if isinstance(value, dict) else {}

@@ -668,3 +668,88 @@ def test_pipeline_trigger_fails_plainly_and_never_shows_the_token():
         with pytest.raises(NautobotError, match=expected) as exc:
             _hook_client(hooks).pipeline_trigger()
         assert "SECRET" not in str(exc.value)
+
+
+# ---- removing ONE filter entry, ONE contract subject, ONE external subnet (adoption group 2) ----
+
+
+class _TenantRecord:
+    def __init__(self, custom_fields):
+        self.custom_fields, self.updates = custom_fields, []
+
+    def update(self, data):
+        self.updates.append(data)
+        self.custom_fields.update(data["custom_fields"])
+        return True
+
+
+def _tenant_client(custom_fields):
+    from mcp_server.clients.nautobot import NautobotClient
+    client, record = NautobotClient("http://nb", "t"), _TenantRecord(custom_fields)
+    client._get_tenant_or_raise = lambda name: record
+    return client, record
+
+
+def _contracts():
+    return {"aci_contracts": {
+        "filters": [{"name": "web", "entries": [{"name": "http", "dest_from_port": "80"}, {"name": "https", "dest_from_port": "443"}]},
+                    {"name": "one", "entries": [{"name": "only"}]}],
+        "contracts": [{"name": "Web_Ct", "subjects": [{"name": "s1", "filters": ["web"]}, {"name": "s2", "filters": ["one"]}]},
+                      {"name": "Single_Ct", "subjects": [{"name": "s"}]}]}}
+
+
+def test_delete_filter_entry_removes_exactly_that_entry():
+    client, record = _tenant_client(_contracts())
+    result = client.delete_filter_entry("sales", "web", "http")
+    stored = record.updates[0]["custom_fields"]["aci_contracts"]
+    assert [e["name"] for e in stored["filters"][0]["entries"]] == ["https"]
+    assert stored["filters"][1] == {"name": "one", "entries": [{"name": "only"}]} and len(stored["contracts"]) == 2
+    assert result["removed"] == "http" and result["remaining_entries"] == ["https"]
+
+
+def test_delete_contract_subject_removes_exactly_that_subject():
+    client, record = _tenant_client(_contracts())
+    result = client.delete_contract_subject("sales", "Web_Ct", "s2")
+    stored = record.updates[0]["custom_fields"]["aci_contracts"]
+    assert [s["name"] for s in stored["contracts"][0]["subjects"]] == ["s1"] and len(stored["filters"]) == 2
+    assert result["removed"] == "s2" and result["remaining_subjects"] == ["s1"]
+
+
+def test_removing_one_entry_or_subject_refuses_and_writes_nothing():
+    import pytest
+    from mcp_server.errors import NautobotError
+    for call, expected in (
+        (lambda c: c.delete_filter_entry("sales", "nope", "http"), "Filter 'nope' not found"),
+        (lambda c: c.delete_filter_entry("sales", "web", "nope"), "known: http, https"),
+        (lambda c: c.delete_filter_entry("sales", "one", "only"), "last entry"),
+        (lambda c: c.delete_contract_subject("sales", "Nope_Ct", "s1"), "Contract 'Nope_Ct' not found"),
+        (lambda c: c.delete_contract_subject("sales", "Web_Ct", "nope"), "known: s1, s2"),
+        (lambda c: c.delete_contract_subject("sales", "Single_Ct", "s"), "last subject"),
+    ):
+        client, record = _tenant_client(_contracts())
+        with pytest.raises(NautobotError, match=expected):
+            call(client)
+        assert record.updates == []
+
+
+def _l3outs():
+    return {"aci_l3outs": {"l3outs": [{"name": "BGP_L3Out", "external_epgs": [
+        {"name": "Ext", "subnets": [{"ip": "10.1.0.0/16", "scope": ["import-security"]},
+                                    {"ip": "10.2.0.0/16", "scope": ["import-security"]}]}]}]}}
+
+
+def test_remove_external_epg_subnet_removes_exactly_that_subnet():
+    client, record = _tenant_client(_l3outs())
+    result = client.remove_external_epg_subnet("sales", "BGP_L3Out", "Ext", "10.1.0.0/16")
+    epg = record.updates[0]["custom_fields"]["aci_l3outs"]["l3outs"][0]["external_epgs"][0]
+    assert [s["ip"] for s in epg["subnets"]] == ["10.2.0.0/16"]
+    assert result["removed"] == "10.1.0.0/16" and result["remaining_subnets"] == ["10.2.0.0/16"]
+
+
+def test_remove_external_epg_subnet_refuses_an_unknown_subnet_and_writes_nothing():
+    import pytest
+    from mcp_server.errors import NautobotError
+    client, record = _tenant_client(_l3outs())
+    with pytest.raises(NautobotError, match="known: 10.1.0.0/16, 10.2.0.0/16"):
+        client.remove_external_epg_subnet("sales", "BGP_L3Out", "Ext", "10.9.0.0/16")
+    assert record.updates == []

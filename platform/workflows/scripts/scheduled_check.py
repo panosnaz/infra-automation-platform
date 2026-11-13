@@ -19,7 +19,8 @@ Nautobot holds intent that no pipeline has applied yet (start one).
 
 An input that is missing or unreadable is a finding, never a pass.
 Exit 0: nothing differs. Exit 1: something differs or could not be read.
-EVIDENCE: unit-tested.
+EVIDENCE: live-verified 2026-11-13 on the lab VM (scheduled pipelines 118 green, 120 red on one
+hand-made subnet); the other kinds of finding are unit-tested only.
 """
 from __future__ import annotations
 

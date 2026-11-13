@@ -307,7 +307,7 @@ def propose(change: dict) -> tuple[dict | None, str]:
                 if scope and set(scope) <= _EXT_SCOPES:
                     return {"tool": "set_external_epg_subnet_scope", "arguments": {**base, "scope": scope}}, ""
             return None, "only the scope of an external subnet can be adopted"
-        return None, "removing an external subnet has no tool"
+        return {"tool": "remove_external_epg_subnet", "arguments": base}, ""
 
     m = _STATIC_PATH.match(dn)
     if m and cls == "fvRsPathAtt":
@@ -333,9 +333,13 @@ def propose(change: dict) -> tuple[dict | None, str]:
 
     m = _FILTER_ENTRY.match(dn)
     if m and cls == "vzEntry":
-        tenant, flt, _name = m.groups()
-        if kind != "added":
-            return None, "changing or removing one filter entry has no tool yet"
+        tenant, flt, name = m.groups()
+        if kind == "deleted":
+            return {"tool": "delete_filter_entry",
+                    "arguments": {"tenant": tenant, "filter_name": flt, "entry_name": name}}, ""
+        if kind == "changed" and not apic:
+            return None, "the entry's current state on the APIC could not be read"
+        # added, or changed: create_filter_entry replaces an entry of the same name in place.
         entry, why = _entry_spec(apic)
         if entry is None:
             return None, why
@@ -366,8 +370,12 @@ def propose(change: dict) -> tuple[dict | None, str]:
     m = _SUBJECT.match(dn)
     if m and cls == "vzSubj":
         tenant, contract, subj = m.groups()
-        if kind != "added":
-            return None, "changing or removing one contract subject has no tool yet"
+        if kind == "deleted":
+            return {"tool": "delete_contract_subject",
+                    "arguments": {"tenant": tenant, "contract": contract, "name": subj}}, ""
+        if kind == "changed" and not apic:
+            return None, "the subject's current state on the APIC could not be read"
+        # added, or changed: create_contract_subject replaces a subject of the same name in place.
         kinds = {c for c, _ in children}
         if kinds & {"vzInTerm", "vzOutTerm"}:
             return None, "a one-way subject (separate in and out filters) has no tool"
@@ -459,7 +467,13 @@ def build_report(declared: list[str], on_apic: set[str], foreign: list[dict], ch
                 "apic_children": [list(c) for c in (apic_children(o["dn"]) if apic_children else [])]}
                for o in foreign]
     added = {c["dn"]: c for c in changes}
-    changes += changed_from_check(check_lines)
+    edited = changed_from_check(check_lines)
+    for c in edited:
+        # An edited entry or subject is adopted by replacing it, which needs all of it as the APIC holds it.
+        if c["class"] in ("vzEntry", "vzSubj"):
+            c["apic"] = (apic_attrs(c["dn"]) if apic_attrs else {}) or {}
+            c["apic_children"] = [list(x) for x in (apic_children(c["dn"]) if apic_children else [])]
+    changes += edited
     # Only the top of a missing subtree: its children are gone (or not yet made) with it.
     gone = [dn for dn in declared if dn not in on_apic]
     changes += [{"kind": "deleted", "class": _class_of(dn), "dn": dn} for dn in gone

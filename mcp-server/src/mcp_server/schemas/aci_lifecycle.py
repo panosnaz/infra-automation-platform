@@ -284,3 +284,39 @@ class DeleteTenantRequest(BaseModel):
         if self.confirm != self.name:
             raise ValueError("confirm must repeat the tenant name exactly")
         return self
+
+
+# ---------------------------------------------------------------------------
+# Remove ONE child: a filter entry, a contract subject, an external EPG subnet.
+# (Editing one is create_filter_entry / create_contract_subject with the same
+# name -- both replace in place -- and set_external_epg_subnet_scope.)
+# ---------------------------------------------------------------------------
+
+class _Named(BaseModel):
+    @field_validator("*", mode="before")
+    @classmethod
+    def _not_blank(cls, v):
+        if isinstance(v, str):
+            v = v.strip()
+            if not v:
+                raise ValueError("must not be empty")
+        return v
+
+
+class DeleteFilterEntryRequest(_Named):
+    tenant: str = Field(description="Name of the Tenant that owns the Filter.")
+    filter_name: str = Field(description="Name of the existing Filter.")
+    entry_name: str = Field(description="Name of the entry to remove. The filter's last entry is refused.")
+
+
+class DeleteContractSubjectRequest(_Named):
+    tenant: str = Field(description="Name of the Tenant that owns the Contract.")
+    contract: str = Field(description="Name of the existing Contract.")
+    name: str = Field(description="Name of the Subject to remove. The contract's last subject is refused.")
+
+
+class RemoveExternalEpgSubnetRequest(_Named):
+    tenant: str = Field(description="Name of the existing Tenant.")
+    l3out: str = Field(description="Name of the existing L3Out.")
+    external_epg: str = Field(description="Name of the existing external EPG.")
+    ip: str = Field(description="The subnet to remove, exactly as stored, e.g. '172.16.199.199/32'.")

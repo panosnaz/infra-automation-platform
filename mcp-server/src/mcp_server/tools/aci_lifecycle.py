@@ -29,6 +29,9 @@ from mcp_server.clients.nautobot_lifecycle import DEPLOY_NOT_TRIGGERED as _DEPLO
 from mcp_server.not_settable import NOT_SETTABLE
 from mcp_server.schemas.aci_lifecycle import (
     AddBridgeDomainSubnetRequest,
+    DeleteContractSubjectRequest,
+    DeleteFilterEntryRequest,
+    RemoveExternalEpgSubnetRequest,
     DeleteFabricObjectRequest,
     DeleteTenantObjectRequest,
     DeleteTenantRequest,
@@ -580,3 +583,54 @@ def unbind_epg_domain(request: UnbindEpgDomainRequest, *, nautobot: NautobotClie
 )
 def delete_tenant(request: DeleteTenantRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.delete_tenant(request.name)
+
+
+# ---------------------------------------------------------------------------
+# Remove ONE child (ADR-023, adoption of hand-made deletions; also plain Day-2)
+# ---------------------------------------------------------------------------
+
+@registry.register(
+    name="delete_filter_entry",
+    domain="cisco_aci",
+    description=(
+        "Remove ONE entry from an existing Filter; the other entries and the filter stay. Refused "
+        "for the filter's last entry (delete the filter with delete_tenant_object kind=filter). "
+        "To change an entry, call create_filter_entry with the same entry name: it replaces in place. "
+        "Stored on the Tenant, so the tenant webhook starts a pipeline."
+    ),
+    schema=DeleteFilterEntryRequest,
+)
+def delete_filter_entry(request: DeleteFilterEntryRequest, *, nautobot: NautobotClient) -> dict:
+    return nautobot.delete_filter_entry(
+        tenant=request.tenant, filter_name=request.filter_name, entry_name=request.entry_name)
+
+
+@registry.register(
+    name="delete_contract_subject",
+    domain="cisco_aci",
+    description=(
+        "Remove ONE Subject from an existing Contract; the other subjects, the contract and its "
+        "filters stay. Refused for the contract's last subject (delete the contract with "
+        "delete_tenant_object kind=contract). To change a subject, call create_contract_subject "
+        "with the same name: it replaces in place. Stored on the Tenant, so the tenant webhook "
+        "starts a pipeline."
+    ),
+    schema=DeleteContractSubjectRequest,
+)
+def delete_contract_subject(request: DeleteContractSubjectRequest, *, nautobot: NautobotClient) -> dict:
+    return nautobot.delete_contract_subject(tenant=request.tenant, contract=request.contract, subject=request.name)
+
+
+@registry.register(
+    name="remove_external_epg_subnet",
+    domain="cisco_aci",
+    description=(
+        "Remove ONE subnet from an L3Out external EPG; the EPG and its other subnets stay. With "
+        "scope import-security that subnet stops classifying traffic into the EPG, so contracts no "
+        "longer apply to it. Stored on the Tenant, so the tenant webhook starts a pipeline."
+    ),
+    schema=RemoveExternalEpgSubnetRequest,
+)
+def remove_external_epg_subnet(request: RemoveExternalEpgSubnetRequest, *, nautobot: NautobotClient) -> dict:
+    return nautobot.remove_external_epg_subnet(
+        tenant=request.tenant, l3out=request.l3out, external_epg=request.external_epg, ip=request.ip)

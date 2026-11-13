@@ -104,18 +104,21 @@ retyping the change in Nautobot.
    | Entry added to an existing filter | `create_filter_entry` |
    | Subject added to an existing contract | `create_contract_subject` |
    | Filter or contract deleted | `delete_tenant_object` |
-   | External-EPG subnet added / scope changed | `add_external_epg_subnet` / `set_external_epg_subnet_scope` |
+   | External-EPG subnet added / scope changed / deleted | `add_external_epg_subnet` / `set_external_epg_subnet_scope` / `remove_external_epg_subnet` |
+   | One filter entry deleted | `delete_filter_entry` (not the filter's last entry) |
+   | One filter entry edited | `create_filter_entry` with the entry as the APIC holds it (replaces in place) |
+   | One subject deleted | `delete_contract_subject` (not the contract's last subject) |
+   | One subject edited (two-way, no service graph) | `create_contract_subject` with the subject as the APIC holds it (replaces in place) |
 
    Reported with the reason, not offered: anything the Ansible executor could not then run
    (port-channel, vPC and FEX static paths; entries with several TCP flags or DSCP; a subject with a
-   target DSCP), because adopting it would stop every later pipeline; changes that need an edit or
-   delete tool that does not exist (one filter entry, one subject, an external subnet's removal); and
+   target DSCP), because adopting it would stop every later pipeline; and
    whole structures (a hand-made contract or L3Out), which take several ordered steps. A hand-made
    object inside a hand-made EPG names the adoption that must come first.
 4. **Approve and write.** `list_gui_changes` shows the report; `adopt_gui_change` takes one
    difference id, the pipeline it came from and **the approver's name**, and calls exactly the
    proposed tool. It refuses a report-only difference, a newer pipeline, an already applied
-   pipeline, a tool outside its fixed list of sixteen, a VLAN ID where none is needed (or none
+   pipeline, a tool outside its fixed list of nineteen, a VLAN ID where none is needed (or none
    where one is), and arguments that do not pass that tool's schema:
    the report is a pipeline artifact and is treated as input, not as an instruction.
 5. **The normal run follows** the Nautobot write: same policy check, same approval gate.
@@ -241,6 +244,11 @@ The executor **refuses** a YAML that contains any of these, rather than skipping
   `check_plan_replace.py --summary`); Ansible's from the prune plan and the hand-made changes report.
   A red result means a hand-made change (adopt it or let the next approved run undo it) or Nautobot
   intent nobody applied (start a pipeline). One schedule per customer branch; today there is one.
-- Customer isolation for more than one customer; for approved adoption: the missing edit and delete
-  tools (one filter entry, one subject, external subnet removal) and multi-step adoption of whole
-  structures (a hand-made contract or L3Out).
+  Run live on the lab VM: schedule 1 (daily 06:00 Europe/Athens); pipeline 118 had exactly seven
+  jobs, none of them an apply or EVPN job, and was green; pipeline 120, with one throwaway
+  hand-made subnet on the APIC, was red and named it (subnet removed afterwards, faults 25).
+  The normal pipeline (117) kept all its jobs and its manual gate.
+- Customer isolation for more than one customer; for approved adoption: multi-step adoption of whole
+  structures (a hand-made contract or L3Out). The cases added on 2026-11-13 (an entry, subject or
+  external subnet deleted by hand; an entry or subject edited by hand) are unit-tested only: the
+  three new removal tools' refusals were run over the real MCP protocol, their writes were not.
