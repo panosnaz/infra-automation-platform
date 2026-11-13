@@ -1,0 +1,81 @@
+"""Stop a Terraform plan that would delete and re-create (REPLACE) an object nobody asked to replace.
+
+Usage: terraform show -json tfplan | check_plan_replace.py [--allow ADDRESS[,ADDRESS...]]
+
+Why: in ACI, deleting an object deletes everything under it. A tenant, VRF or bridge domain that
+Terraform "must replace" takes its EPGs, subnets and bindings with it, and Terraform re-creates only
+what it owns (ADR-023: the leaves are Ansible's). A replace is almost never something a person asked
+for: a rename in Nautobot is a delete of one address and a create of another, not a replace. Replaces
+come from a provider upgrade, an import, or a state that disagrees with the APIC about an attribute
+the provider cannot change in place (measured 2026-11-10: an imported aci_match_rule planned one).
+
+So the plan job fails when the plan holds any replace, and names the addresses. A person who has
+read the plan and wants the replace re-runs the pipeline with the CI variable
+TF_ALLOW_REPLACE set to those exact addresses (comma-separated). Nothing else is allowed by it.
+
+Plain deletes are not stopped here: removing an object from Nautobot is an ordinary request, and the
+plan review lists every delete by name.
+
+Reads the plan JSON on stdin and prints ONLY resource addresses. The JSON holds provider
+credentials and must never be saved or printed (CLAUDE.md, Secrets).
+
+Exit 0: no replace, or every replace is allowed. Exit 1: a replace that is not allowed. Exit 2: unreadable input.
+EVIDENCE: unit-tested.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+
+def replaces(plan: dict) -> list[str]:
+    """Addresses the plan deletes and creates in one step, in plan order."""
+    out = []
+    for rc in plan.get("resource_changes") or []:
+        actions = (rc.get("change") or {}).get("actions") or []
+        if "delete" in actions and "create" in actions:
+            out.append(rc.get("address", "?"))
+    return out
+
+
+def decide(plan: dict, allowed: set[str]) -> tuple[list[str], list[str]]:
+    """(blocked, allowed_and_present)."""
+    found = replaces(plan)
+    return [a for a in found if a not in allowed], [a for a in found if a in allowed]
+
+
+def _allowed(argv: list[str], env) -> set[str]:
+    raw = env.get("TF_ALLOW_REPLACE", "")
+    if "--allow" in argv:
+        i = argv.index("--allow")
+        raw = argv[i + 1] if i + 1 < len(argv) else ""
+    return {a.strip() for a in raw.split(",") if a.strip()}
+
+
+def main(argv: list[str], stdin=sys.stdin, env=os.environ) -> int:
+    try:
+        plan = json.load(stdin)
+    except ValueError:
+        print("[replace-check] could not read the plan JSON; refusing to pass an unread plan", file=sys.stderr)
+        return 2
+    if not isinstance(plan, dict) or "resource_changes" not in plan and "format_version" not in plan:
+        print("[replace-check] input is not a Terraform plan; refusing to pass an unread plan", file=sys.stderr)
+        return 2
+    blocked, allowed = decide(plan, _allowed(argv, env))
+    for address in allowed:
+        print(f"[replace-check] REPLACE allowed by TF_ALLOW_REPLACE: {address}")
+    if not blocked:
+        print(f"[replace-check] OK: no unrequested replace ({len(plan.get('resource_changes') or [])} resource change(s) read)")
+        return 0
+    print(f"[replace-check] STOP. The plan would DELETE and RE-CREATE {len(blocked)} object(s). In ACI that deletes "
+          "everything under each of them:")
+    for address in blocked:
+        print(f"  {address}")
+    print("[replace-check] If, after reading the plan, this is what you want: re-run the pipeline with the CI variable "
+          "TF_ALLOW_REPLACE set to exactly these addresses, comma-separated.")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

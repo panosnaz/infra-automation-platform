@@ -99,7 +99,7 @@ To rebuild a fabric from Nautobot (wipe the APIC, regenerate, re-apply), follow 
 | `platform/ansible/aci/` | Ansible Day-2 playbooks |
 | `platform/ansible/aci/executor/` | Ansible executor for the Ansible-owned ACI classes ([ADR-023](knowledge/adr/ADR-023-Config-Ownership-Per-ACI-Class.md)): class table and YAML split, full declared set, playbook, prune. Wired into the ACI pipeline since 2026-11-12 (`owner_split`, `ansible_owner_plan`, `ansible_owner_apply`) |
 | `platform/netascode/aci/` | Generated NetAsCode YAML — committed by the `generate_nac` CI job, not gitignored |
-| `platform/workflows/scripts/` | Python scripts backing GitLab CI jobs (`write_results.py`, `capture_knowledge.py`, `check_determinism.sh`, `commit_generated_yaml.sh`, `policy_check.py`, `validate_nac.py`, `check_apic_faults.py`, `apic_backup.py`, `mask_secrets.py`) |
+| `platform/workflows/scripts/` | Python scripts backing GitLab CI jobs (`write_results.py`, `capture_knowledge.py`, `check_determinism.sh`, `commit_generated_yaml.sh`, `policy_check.py`, `validate_nac.py`, `check_apic_faults.py`, `apic_backup.py`, `mask_secrets.py`, `check_plan_replace.py`) |
 | `tests/pyats/aci/` | pyATS validation tests |
 | `tests/unit/` | Generator unit tests |
 | `tests/integration/` | Live-lab integration smoke tests |

@@ -123,6 +123,12 @@ stages:
     # which Terraform prints as the resource id on refresh/create/destroy --
     # `sensitive` does not hide it there, and this log is readable in GitLab.
     - python3 "${CI_PROJECT_DIR}/platform/workflows/scripts/mask_secrets.py" --env TF_VAR_snmp_community_strings -- terraform plan -input=false -lock-timeout=60s -out=tfplan
+    # Stop a delete-and-recreate nobody asked for: in ACI a replaced tenant, VRF
+    # or bridge domain takes everything under it along (ADR-023). Only
+    # addresses are printed. The plan JSON holds the APIC password, so it is
+    # piped and never written. To accept a replace after reading the plan,
+    # re-run with TF_ALLOW_REPLACE set to the exact addresses.
+    - 'bash -o pipefail -c "terraform show -json tfplan | python3 \"${CI_PROJECT_DIR}/platform/workflows/scripts/check_plan_replace.py\""'
     # Snapshot APIC faults BEFORE anything changes. This fabric already
     # carries unrelated faults (undiscovered nodes, licensing), so only a
     # before/after delta can attribute a fault to this deployment.

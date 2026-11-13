@@ -220,8 +220,17 @@ The executor **refuses** a YAML that contains any of these, rather than skipping
 
 - The wiring exists on the work branch only. The VM GitLab's default branch `main` is not wired:
   a pipeline there would plan to re-create the moved objects and must not be approved.
-- A scheduled dry run per customer; the plan check that blocks a Terraform delete-and-recreate;
-  an exact provider pin (`providers.tf` allows `~> 2.0` and the lock file is gitignored);
-  customer isolation for more than one customer; for approved adoption: the missing edit and delete
+- **Built 2026-11-13: the replace check.** `platform/workflows/scripts/check_plan_replace.py` runs in
+  `terraform_plan` on the saved plan and fails the job when the plan would delete and re-create any
+  object, naming the addresses (never values; the plan JSON is piped, not written). A person who
+  wants the replace re-runs with the CI variable `TF_ALLOW_REPLACE` set to the exact addresses.
+  Plain deletes are not stopped: removing an object from Nautobot is an ordinary request and the
+  review lists it. 9 unit tests; run on real Terraform 1.9.8 plans on the lab VM with a throwaway
+  local resource (no replace: pass; `-replace`: stop; allowed address: pass; other address: stop).
+- **Built 2026-11-13: the exact provider pin.** `platform/terraform/aci/providers.tf` pins
+  `CiscoDevNet/aci` to `2.20.0` (was `~> 2.0`). Still open: the lock file stays gitignored, so the
+  provider's checksum is not pinned; committing it needs hashes for every platform that runs
+  Terraform (the Linux runner and the Windows laptops), and the lab VM cannot reach the registry.
+- A scheduled dry run per customer; customer isolation for more than one customer; for approved adoption: the missing edit and delete
   tools (one filter entry, one subject, external subnet removal) and multi-step adoption of whole
   structures (a hand-made contract or L3Out).
