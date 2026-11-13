@@ -38,6 +38,10 @@ apic:
         public: false
         private: true
         shared: false
+      - ip: 10.0.19.254/24
+        public: false
+        private: true
+        shared: false
       vrf: Presales_VRF
     - name: SharedServices_BD
       unicast_routing: true
@@ -95,7 +99,7 @@ apic:
           resolution_immediacy: immediate
       - name: Backup_EPG
         bridge_domain: Backup_BD
-        description: Backup tier EPG -- PBR provider
+        description: Backup tier EPG -- edited by hand in the GUI
         provided_contracts:
         - FW_Ct
         domains:
