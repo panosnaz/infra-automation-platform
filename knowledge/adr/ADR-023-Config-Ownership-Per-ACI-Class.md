@@ -221,8 +221,13 @@ The executor **refuses** a YAML that contains any of these, rather than skipping
 
 ## Not built
 
-- The wiring exists on the work branch only. The VM GitLab's default branch `main` is not wired:
-  a pipeline there would plan to re-create the moved objects and must not be approved.
+- **Done 2026-11-13: the VM GitLab's `main` is wired.** It held 11 commits the work branch lacked by
+  id: nine patch-identical to commits the work branch already carries, two superseded generated
+  `tenants.yaml` snapshots. A merge that takes none of main's content (strategy `ours`, same tree as
+  the work branch) was pushed to both branches without force; both are at the same commit. Pipeline
+  130 on `main` planned no change on either side. The Nautobot webhook, `start_pipeline` and the
+  schedule still name the work branch. On `origin` (GitHub) nothing has changed: its branches are
+  not wired until this work is pushed there.
 - **Built 2026-11-13: the replace check.** `platform/workflows/scripts/check_plan_replace.py` runs in
   `terraform_plan` on the saved plan and fails the job when the plan would delete and re-create any
   object, naming the addresses (never values; the plan JSON is piped, not written). A person who
