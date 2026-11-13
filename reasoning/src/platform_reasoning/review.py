@@ -73,6 +73,7 @@ class PlanSummary:
     caveats: list[str] = field(default_factory=list)
     drift: list[str] = field(default_factory=list)
     check: str = ""
+    ansible: list[str] = field(default_factory=list)
 
 
 def summarise(payload: dict) -> PlanSummary:
@@ -120,6 +121,51 @@ def summarise(payload: dict) -> PlanSummary:
             headline += " Nothing is deleted or replaced."
             risk = "low"
 
+    # The other half of a plan split by owner (ADR-023): the same approval runs Ansible.
+    ansible_lines, a = [], payload.get("ansible")
+    if a is not None and a.get("found"):
+        writes, deletes = a.get("would_write") or [], a.get("would_delete") or []
+        labels, foreign = a.get("label_only") or [], a.get("hand_made_left_unmanaged") or []
+        if writes:
+            ansible_lines.append(f"Would write {_plural(len(writes), 'item')}:")
+            ansible_lines += [f"  {w['task']}: {w['item']}" if w.get("item") else f"  {w['task']}" for w in writes[:_MAX_KEYS * 3]]
+            if len(writes) > _MAX_KEYS * 3:
+                ansible_lines.append(f"  (+{len(writes) - _MAX_KEYS * 3} more)")
+        if deletes:
+            ansible_lines.append(f"Would DELETE {_plural(len(deletes), 'object')} (no longer in Nautobot):")
+            ansible_lines += [f"  {o['dn']}" for o in deletes]
+        if labels:
+            ansible_lines.append(f"Of the writes, {_plural(len(labels), 'object')} already exist and only get the "
+                                 "platform's owner label:")
+            ansible_lines += [f"  {o['dn']}" for o in labels[:_MAX_KEYS * 3]]
+        if foreign:
+            ansible_lines.append(f"Made on the APIC by hand, left as they are and unmanaged ({len(foreign)}):")
+            ansible_lines += [f"  {o['dn']}" for o in foreign[:_MAX_KEYS * 3]]
+        report = a.get("hand_made_changes") or {}
+        if report.get("total"):
+            ansible_lines.append(f"The APIC differs from Nautobot in {report['total']} place(s), {report.get('hand_made', 0)} "
+                                 f"made by hand, {report.get('adoptable', 0)} adoptable: see list_gui_changes before approving.")
+        if a.get("failed"):
+            ansible_lines.append(f"WARNING: {len(a['failed'])} task(s) failed in the dry run.")
+        if not a.get("consistent"):
+            ansible_lines.append("WARNING: this list does not match Ansible's own count -- read the ansible_owner_plan log.")
+        if risk in ("low", "review deletions") and (writes or deletes):
+            mine = f"Ansible would write {len(writes)}" + (f" and DELETE {len(deletes)}" if deletes else "") + " leaf object(s)."
+            headline = f"Terraform: no changes. {mine}" if not changes else f"{headline} {mine}"
+            if deletes:
+                risk = "review deletions"
+                if "Review each deletion" not in headline:
+                    headline += " Review each deletion below before approving."
+        if risk == "low" and (a.get("failed") or not a.get("consistent")):
+            risk = "incomplete"
+    elif a is not None and a.get("job") is not None:
+        # The pipeline is split by owner, but its Ansible half could not be read.
+        ansible_lines.append(f"WARNING: {a.get('reason', 'the Ansible part of this plan is UNKNOWN')}")
+        if risk in ("low", "review deletions"):
+            headline = (f"INCOMPLETE: {a.get('reason', 'the Ansible part of this plan is UNKNOWN')}. "
+                        f"(Terraform's half: {'no changes.' if not changes else headline})")
+            risk = "incomplete"
+
     # An outdated plan outranks everything else: GitLab's cancel does not
     # cancel a waiting manual job, so an older pipeline stays approvable.
     if payload.get("superseded_by"):
@@ -141,7 +187,7 @@ def summarise(payload: dict) -> PlanSummary:
 
     drift = [f"{friendly(d['type'])} {d['key'] or d['address']} {d['kind']} outside Terraform since the last apply"
              for d in payload.get("drift") or []]
-    return PlanSummary(pipeline, awaiting, risk, headline, lines, caveats, drift, check)
+    return PlanSummary(pipeline, awaiting, risk, headline, lines, caveats, drift, check, ansible_lines)
 
 
 _LABEL = {"create": "Creates", "update": "Changes", "delete": "DELETES", "replace": "REPLACES (deleted, then re-created)"}
@@ -155,6 +201,9 @@ def render(s: PlanSummary, reads: list[str]) -> str:
     for action in ACTIONS:
         if s.lines.get(action):
             out += ["", f"{_LABEL[action]}:"] + [f"  {line}" for line in s.lines[action]]
+    if s.ansible:
+        out += ["", "Ansible (EPGs, bindings, subnets, contracts, filters, L3Outs), run by the same approval:"] \
+            + [f"  {line}" for line in s.ansible]
     if s.caveats:
         out += ["", "Caveats the module records on what changes:"] + [f"  {c}" for c in s.caveats]
     if s.drift:

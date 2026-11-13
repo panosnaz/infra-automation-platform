@@ -129,3 +129,57 @@ async def test_the_graph_reads_one_tool_and_writes_nothing():
     state = await review.review(reader, pipeline_id=66)
     assert reader.calls == ["get_plan_changes"]
     assert "Creates 1, changes 1, deletes 0" in state["report"]
+
+
+# ---- the Ansible half of an owner-split plan (ADR-023) ----
+
+ANSIBLE = {"found": True, "job": {"id": 662, "status": "success"}, "consistent": True,
+           "recap": {"ok": 31, "changed": 1, "failed": 0}, "failed": [],
+           "would_write": [{"task": "BD subnets", "item": "sales/Backup_BD 10.0.19.254/24"}],
+           "would_delete": [], "label_only": [], "hand_made_left_unmanaged": [],
+           "hand_made_changes": {"total": 0, "hand_made": 0, "adoptable": 0}}
+
+
+def _plan(ansible, **over):
+    p = copy.deepcopy(PLAN)
+    p.update(changes=[], summary={"add": 0, "change": 0, "destroy": 0}, counted={"add": 0, "change": 0, "destroy": 0},
+             markers={}, ansible=ansible, **over)
+    return p
+
+
+def test_no_terraform_change_is_not_called_nothing_when_ansible_would_write():
+    s = review.summarise(_plan(ANSIBLE))
+    assert "approving would apply nothing" not in s.headline
+    assert "Ansible would write 1" in s.headline and s.risk == "low"
+    text = review.render(s, reads=["get_plan_changes"])
+    assert "sales/Backup_BD 10.0.19.254/24" in text and "BD subnets" in text
+
+
+def test_an_ansible_deletion_is_called_out_like_a_terraform_one():
+    a = {**ANSIBLE, "would_delete": [{"class": "fvSubnet", "dn": "uni/tn-sales/BD-DB_BD/subnet-[10.0.3.254/24]"}]}
+    s = review.summarise(_plan(a))
+    assert s.risk == "review deletions" and "DELETE 1" in s.headline
+    assert "uni/tn-sales/BD-DB_BD/subnet-[10.0.3.254/24]" in review.render(s, reads=["get_plan_changes"])
+
+
+def test_nothing_on_either_side_still_says_approving_would_apply_nothing():
+    s = review.summarise(_plan({**ANSIBLE, "would_write": [], "recap": {"ok": 32, "changed": 0, "failed": 0}}))
+    assert s.headline == "No changes: approving would apply nothing." and s.risk == "low"
+
+
+def test_an_unread_ansible_plan_is_never_presented_as_no_change():
+    s = review.summarise(_plan({"found": False, "job": {"id": 662, "status": "failed"}, "reason": "ansible_owner_plan failed: the Ansible part of this plan is UNKNOWN"}))
+    assert s.risk == "incomplete" and "UNKNOWN" in s.headline and "apply nothing" not in s.headline
+
+
+def test_hand_made_objects_and_label_only_adoptions_are_explained():
+    a = {**ANSIBLE, "label_only": [{"class": "fvSubnet", "dn": "uni/tn-sales/BD-Backup_BD/subnet-[10.0.19.254/24]"}],
+         "hand_made_left_unmanaged": [{"class": "fvRsPathAtt", "dn": "uni/tn-sales/ap-A/epg-E/rspathAtt-[x]"}],
+         "hand_made_changes": {"total": 2, "hand_made": 2, "adoptable": 1}}
+    text = review.render(review.summarise(_plan(a)), reads=["get_plan_changes"])
+    assert "owner label" in text and "rspathAtt-[x]" in text and "list_gui_changes" in text
+
+
+def test_a_plan_from_before_the_owner_split_reads_as_before():
+    p = copy.deepcopy(PLAN)
+    assert "Ansible" not in review.render(review.summarise(p), reads=["get_plan_changes"])

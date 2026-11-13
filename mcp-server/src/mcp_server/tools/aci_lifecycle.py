@@ -17,6 +17,9 @@ Imported by tools/aci.py, so importing the ACI tools registers these too.
 """
 from __future__ import annotations
 
+import json as _json
+import re as _re
+
 import yaml
 
 from mcp_server.clients.gitlab import GitLabClient, clean_trace, parse_plan_changes, parse_resource_markers
@@ -190,6 +193,69 @@ _PLAN_JOB = "terraform_plan"
 _APPLY_JOB = "terraform_apply"
 _MODULE_PATH = "platform/terraform/aci/main.tf"
 
+# The Ansible half of a plan split by owner (ADR-023): the leaf objects Terraform no longer sees.
+_ANSIBLE_PLAN_JOB = "ansible_owner_plan"
+_TASK = _re.compile(r"^TASK \[(.*?)\] \*+\s*$")
+_RESULT = _re.compile(r"^(changed|failed|fatal): \[[^\]]+\][^(]*(?:\(item=(.*)\))?\s*$")
+_RECAP = _re.compile(r"\bok=(\d+)\s+changed=(\d+)\s+unreachable=\d+\s+failed=(\d+)")
+
+
+def parse_ansible_plan(check_text: str, prune_plan: str | None, gui_changes: str | None) -> dict:
+    """What approving would make Ansible do, from the ansible_owner_plan job's artifacts.
+
+    check_text: the dry run (`ansible-playbook --check`), one line per item. `would_write` lists the
+    items a task would create or change; it includes an existing object that only gets the owner
+    label (those objects are in `label_only`, by DN). `consistent` is false when the parsed list
+    does not match Ansible's own recap line: then read the job log.
+    """
+    task, writes, failed, recap = "", [], [], None
+    for line in (check_text or "").splitlines():
+        if (m := _TASK.match(line)):
+            task = m.group(1)
+        elif (m := _RESULT.match(line)):
+            (writes if m.group(1) == "changed" else failed).append({"task": task, "item": m.group(2) or ""})
+        elif (m := _RECAP.search(line)):
+            recap = {"ok": int(m.group(1)), "changed": int(m.group(2)), "failed": int(m.group(3))}
+    try:
+        plan = _json.loads(prune_plan) if prune_plan else {}
+    except ValueError:
+        plan = {}
+    try:
+        report = (_json.loads(gui_changes) if gui_changes else {}).get("summary")
+    except (ValueError, AttributeError):
+        report = None
+    tasks_that_write = len({w["task"] for w in writes})
+    return {
+        "would_write": writes,
+        "failed": failed,
+        "recap": recap,
+        # Ansible counts tasks, not items: a looped task that changes three items counts once.
+        "consistent": recap is not None and recap["changed"] == tasks_that_write,
+        "would_delete": plan.get("prune") or [],
+        "label_only": plan.get("adopt") or [],
+        "hand_made_left_unmanaged": plan.get("foreign") or [],
+        "hand_made_changes": report,
+    }
+
+
+def _ansible_half(gitlab: GitLabClient, by_name: dict) -> dict:
+    job = by_name.get(_ANSIBLE_PLAN_JOB)
+    if job is None:
+        return {"found": False, "reason": f"this pipeline has no {_ANSIBLE_PLAN_JOB} job: it is not split by owner, "
+                                          "so Terraform's plan is the whole plan"}
+    ref = {"id": job["id"], "status": job["status"]}
+    if job["status"] != "success":
+        return {"found": False, "job": ref,
+                "reason": f"{_ANSIBLE_PLAN_JOB} is {job['status']}: the Ansible part of this plan is UNKNOWN, not empty"}
+    check = gitlab.job_artifact_file(job["id"], "ansible-check.txt")
+    prune = gitlab.job_artifact_file(job["id"], "ansible-prune-plan.json")
+    if check is None or prune is None:
+        return {"found": False, "job": ref,
+                "reason": f"{_ANSIBLE_PLAN_JOB} kept no dry run or prune plan (expired?): the Ansible part of this "
+                          "plan is UNKNOWN, not empty"}
+    return {"found": True, "job": ref,
+            **parse_ansible_plan(check, prune, gitlab.job_artifact_file(job["id"], "gui-changes.json"))}
+
 
 def _superseded_by(gitlab: GitLabClient, pipeline: dict) -> int | None:
     """The nearest newer pipeline on the same branch whose ACI plan succeeded.
@@ -211,7 +277,12 @@ def _superseded_by(gitlab: GitLabClient, pipeline: dict) -> int | None:
     domain="cisco_aci",
     description=(
         "Read-only. Before approving a pipeline's terraform_apply: every resource its plan will "
-        "create, update, DELETE or REPLACE (from the plan job's log, secrets masked), anything "
+        "create, update, DELETE or REPLACE (from the plan job's log, secrets masked), and under "
+        "`ansible` what the SAME approval makes Ansible do to the leaf objects Terraform does not "
+        "manage (EPGs, bindings, subnets, contracts, filters, L3Outs): `would_write`, "
+        "`would_delete`, `label_only` (existing objects that only get the owner label) and "
+        "`hand_made_left_unmanaged`. 'No changes' is true only when both halves are empty; "
+        "`ansible.found` false means that half is unknown, not empty. Also: anything "
         "Terraform found changed outside it (drift), and for each changed resource the module's "
         "own caveats -- `# EVIDENCE:` notes (not fully proven) and NOT-SETTABLE ids with their "
         "titles -- read from main.tf at the exact commit the pipeline ran. `consistent` is false "
@@ -226,7 +297,8 @@ def _superseded_by(gitlab: GitLabClient, pipeline: dict) -> int | None:
         "superseded by 65), 65 (no changes), 70 (1 VRF create, NS-10 caveat) and 73 (1 create + "
         "2 in-place VRF updates, consistent with 'Plan: 1 to add, 2 to change'); the default "
         "selection picked the newest pipeline awaiting approval each time. Read-only: no APIC "
-        "apply to run."
+        "apply to run. The Ansible half was checked 2026-11-13 the same way against pipelines "
+        "111, 105, 102 (owner-split) and 90 (not split), each matching the job's artifacts."
     ),
 )
 def get_plan_changes(request: GetPlanChangesRequest, *, gitlab: GitLabClient) -> dict:
@@ -259,6 +331,7 @@ def get_plan_changes(request: GetPlanChangesRequest, *, gitlab: GitLabClient) ->
         "awaiting_approval": bool(apply_job and apply_job["status"] == "manual"),
         "superseded_by": _superseded_by(gitlab, pipeline),
     }
+    result["ansible"] = _ansible_half(gitlab, by_name)
     if plan_job is None or plan_job["status"] != "success":
         result["reason"] = (f"{_PLAN_JOB} {'did not run' if plan_job is None else plan_job['status']} "
                             "-- there is no plan to summarise")

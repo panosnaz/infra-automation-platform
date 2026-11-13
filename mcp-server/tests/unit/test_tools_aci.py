@@ -2693,3 +2693,87 @@ def test_adopt_gui_change_tells_the_agent_to_ask_before_starting_a_pipeline():
     result = adopt_gui_change(AdoptGuiChangeRequest(pipeline_id=99, change_id="aaaaaaaaaa", approved_by="G. K."),
                               nautobot=_Recorder(), gitlab=_AdoptGitLab())
     assert "start_pipeline" in result["next"] and "ASK the person" in result["next"]
+
+
+# ---- get_plan_changes: the Ansible half of an owner-split plan (ADR-023) ----
+# Found live 2026-11-13 (pipeline 111): the tool said "0 changes" while Ansible was about to write.
+
+from mcp_server.tools.aci_lifecycle import parse_ansible_plan  # noqa: E402
+
+_ANSIBLE_CHECK = """
+PLAY [Ansible executor (Ansible-owned ACI classes, full declared set)] *********
+
+TASK [BD subnets] **************************************************************
+ok: [localhost] => (item=sales/Backup_BD 10.0.9.254/24)
+changed: [localhost] => (item=sales/Backup_BD 10.0.19.254/24)
+
+TASK [EPGs] ********************************************************************
+ok: [localhost] => (item=sales/eCommerce_AP/Web_EPG)
+skipping: [localhost] => (item=x)
+
+TASK [One thing without a loop] ************************************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=31   changed=2    unreachable=0    failed=0    skipped=3    rescued=0    ignored=0
+"""
+_PRUNE_PLAN = {"prune": [{"class": "fvSubnet", "dn": "uni/tn-sales/BD-DB_BD/subnet-[10.0.3.254/24]"}],
+               "foreign": [{"class": "fvRsPathAtt", "dn": "uni/tn-sales/ap-A/epg-E/rspathAtt-[x]"}],
+               "adopt": [{"class": "fvSubnet", "dn": "uni/tn-sales/BD-Backup_BD/subnet-[10.0.19.254/24]"}]}
+
+
+def test_parse_ansible_plan_lists_what_would_be_written_deleted_and_left_alone():
+    a = parse_ansible_plan(_ANSIBLE_CHECK, _json.dumps(_PRUNE_PLAN), _json.dumps({"summary": {"total": 1, "hand_made": 1, "adoptable": 0}}))
+    assert a["would_write"] == [{"task": "BD subnets", "item": "sales/Backup_BD 10.0.19.254/24"},
+                                {"task": "One thing without a loop", "item": ""}]
+    assert a["recap"] == {"ok": 31, "changed": 2, "failed": 0} and a["consistent"] is True
+    assert [o["dn"] for o in a["would_delete"]] == ["uni/tn-sales/BD-DB_BD/subnet-[10.0.3.254/24]"]
+    assert len(a["hand_made_left_unmanaged"]) == 1 and len(a["label_only"]) == 1
+    assert a["hand_made_changes"] == {"total": 1, "hand_made": 1, "adoptable": 0}
+
+
+def test_parse_ansible_plan_says_when_its_list_does_not_match_ansibles_own_count():
+    a = parse_ansible_plan(_ANSIBLE_CHECK.replace("changed=2", "changed=5"), _json.dumps(_PRUNE_PLAN), None)
+    assert a["consistent"] is False and a["hand_made_changes"] is None
+
+
+def test_parse_ansible_plan_reports_failed_tasks():
+    text = _ANSIBLE_CHECK.replace("ok: [localhost] => (item=sales/eCommerce_AP/Web_EPG)",
+                                  "failed: [localhost] (item=sales/eCommerce_AP/Web_EPG)")
+    assert parse_ansible_plan(text, None, None)["failed"] == [{"task": "EPGs", "item": "sales/eCommerce_AP/Web_EPG"}]
+
+
+class _OwnerSplitGitLab(_PlanGitLab):
+    def __init__(self, ansible_status="success", files=None, **kw):
+        super().__init__(**kw)
+        self._jobs[71].append({"id": 712, "name": "ansible_owner_plan", "status": ansible_status})
+        self._files = {"ansible-check.txt": _ANSIBLE_CHECK, "ansible-prune-plan.json": _json.dumps(_PRUNE_PLAN),
+                       "gui-changes.json": _json.dumps({"summary": {"total": 0, "hand_made": 0, "adoptable": 0}})} \
+            if files is None else files
+
+    def job_artifact_file(self, job_id, path):
+        assert job_id == 712
+        return self._files.get(path)
+
+
+def test_get_plan_changes_includes_the_ansible_half_of_the_plan():
+    result = get_plan_changes(GetPlanChangesRequest(pipeline_id=71), gitlab=_OwnerSplitGitLab())
+    a = result["ansible"]
+    assert a["found"] is True and a["job"] == {"id": 712, "status": "success"}
+    assert [w["item"] for w in a["would_write"]][0] == "sales/Backup_BD 10.0.19.254/24"
+    assert len(a["would_delete"]) == 1
+
+
+@pytest.mark.parametrize("gitlab, expected", [
+    (_PlanGitLab(), "has no ansible_owner_plan job"),                          # a pipeline not split by owner
+    (_OwnerSplitGitLab(ansible_status="failed"), "UNKNOWN"),                   # the dry run failed
+    (_OwnerSplitGitLab(files={}), "UNKNOWN"),                                  # artifacts expired
+])
+def test_get_plan_changes_never_reports_an_unread_ansible_plan_as_empty(gitlab, expected):
+    a = get_plan_changes(GetPlanChangesRequest(pipeline_id=71), gitlab=gitlab)["ansible"]
+    assert a["found"] is False and expected in a["reason"] and "would_write" not in a
+
+
+def test_the_ansible_half_is_reported_even_when_the_terraform_plan_failed():
+    result = get_plan_changes(GetPlanChangesRequest(pipeline_id=71), gitlab=_OwnerSplitGitLab(plan_status="failed"))
+    assert "there is no plan to summarise" in result["reason"] and result["ansible"]["found"] is True

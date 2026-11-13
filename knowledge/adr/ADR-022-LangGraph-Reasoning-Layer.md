@@ -227,7 +227,7 @@ What the approver is told, in this order:
 * **Drift** that Terraform noticed while refreshing.
 * **Whether the list adds up** to Terraform's own Plan line. If it does not, the headline says so and sends the approver to the job log.
 
-The MCP tool `get_plan_changes` parses the plan job's log, which `mask_secrets.py` has already masked. The client allowlist admits only tools named `get_` / `list_` / `show_`, and a test enforces that.
+The MCP tool `get_plan_changes` parses the plan job's log, which `mask_secrets.py` has already masked. Since 2026-11-13 it also returns the Ansible half of a plan split by owner (ADR-023), and the review prints it: what Ansible would write, what its prune would delete, which objects only get the owner label, and which hand-made objects stay unmanaged. "Approving would apply nothing" is said only when both halves are empty; an Ansible half that could not be read makes the review INCOMPLETE. Run live against pipeline 105 on the lab VM. The client allowlist admits only tools named `get_` / `list_` / `show_`, and a test enforces that.
 
 Run (the selection defaults to the newest pipeline awaiting approval):
 

@@ -180,6 +180,13 @@ also reads the start of the last successful `ansible_owner_apply` on the branch 
 apply is Nautobot's intent, not a hand-made change. That rule is unit-tested only, and it compares
 GitLab's clock with the APIC's as they are.
 
+**The plan tools show both halves (2026-11-13).** `get_plan_changes` now returns an `ansible` part read
+from the `ansible_owner_plan` job (what would be written, what the prune would delete, which existing
+objects only get the owner label, which hand-made objects stay unmanaged), and `review-plan` prints
+it. "No changes: approving would apply nothing" is said only when both halves are empty; a dry run
+that failed or whose artifacts are gone makes the review INCOMPLETE, never empty. Live-verified
+read-only against pipelines 102, 105, 111 and, for a pipeline not split by owner, 90.
+
 **Starting the pipeline after an adoption (2026-11-13).** Because those writes fire no webhook, the MCP
 tool `start_pipeline` starts the run. It takes the name of the person who confirmed, and the agent
 must ask that question every time; an earlier yes does not count. It needs no new secret: it reads
@@ -202,8 +209,6 @@ The executor **refuses** a YAML that contains any of these, rather than skipping
 - A subject's service graph and EPG bindings to a VMM domain were **adopted** live in the lab
   (2026-11-12, label only); creating or changing them through the playbook is unit-tested only.
   vzAny contract bindings through the playbook's own task: unit-tested only.
-- The MCP plan tools and the reasoning layer's `review-plan` read only Terraform's plan. Leaf
-  changes are now in `ansible-check.txt` and `ansible-prune-plan.txt`, which they do not read yet.
 - Clearing an OSPF control or a static-route BFD setting that was set before (the task omits
   `unspecified`).
 - The L4-L7 device selection policy still lives in Terraform and names its contract by label; the
