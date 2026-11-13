@@ -227,14 +227,18 @@ def test_live_verified_tools_match_the_documented_count():
     145 -> 146 and unit-tested 29 -> 30 the same day: start_pipeline, which
     starts the pipeline through the Nautobot webhook's trigger after a named
     person confirmed. Unit-tested: its first real call is the person's own.
+
+    Live 116 -> 117 and unit-tested 30 -> 29 later that day: that first call
+    started pipeline 111 over the real MCP protocol, for a subnet a person had
+    made by hand in the APIC GUI and adopted with adopt_gui_change.
     """
     import mcp_server.tools.aci  # noqa: F401
     import mcp_server.tools.evpn  # noqa: F401
     import mcp_server.tools.generic  # noqa: F401
     from mcp_server.tools.registry import registry
 
-    assert len(registry.by_evidence("live-verified")) == 116
-    assert len(registry.by_evidence("unit-tested")) == 30
+    assert len(registry.by_evidence("live-verified")) == 117
+    assert len(registry.by_evidence("unit-tested")) == 29
     assert len(registry.catalogue()) == 146
 
 

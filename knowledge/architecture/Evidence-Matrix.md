@@ -23,7 +23,7 @@ Three evidence levels, defined in [`mcp-server/src/mcp_server/tools/registry.py`
 | `plan-verified` | The Terraform it drives produces a clean plan against the real APIC. | That the resource is actually produced or valid — a clean plan validates against the provider schema only, never live APIC state (see the OSPF fixture note below). |
 | `live-verified` | Exercised for real — over the MCP protocol against live Nautobot, and/or a genuine Terraform apply + destroy with the APIC fault delta checked. | That it is fault-free forever, or that the current session's containers are up right now — this records a session that *happened*, not a live health check. |
 
-**Live counts** (`registry.by_evidence()`, re-confirmed 2026-11-13): 146 tools total — **116 live-verified, 0 plan-verified, 30 unit-tested**. If these numbers drift from what's below, `mcp-server/tests/unit/test_registry.py::test_live_verified_tools_match_the_documented_count` will fail — that test is the drift guard.
+**Live counts** (`registry.by_evidence()`, re-confirmed 2026-11-13): 146 tools total — **117 live-verified, 0 plan-verified, 29 unit-tested**. If these numbers drift from what's below, `mcp-server/tests/unit/test_registry.py::test_live_verified_tools_match_the_documented_count` will fail — that test is the drift guard.
 
 **What cannot be set at all** — as opposed to how far it is proven — is §6, with one ID per gap.
 
@@ -33,7 +33,7 @@ Three evidence levels, defined in [`mcp-server/src/mcp_server/tools/registry.py`
 
 ## 1. MCP Tools — all 146
 
-### Live-verified (116)
+### Live-verified (117)
 
 | # | Tool | Domain | Evidence note |
 |---|---|---|---|
@@ -152,9 +152,9 @@ Three evidence levels, defined in [`mcp-server/src/mcp_server/tools/registry.py`
 | 142 | `add_bridge_domain_subnet` | cisco_aci | 2026-10-30, over the real MCP protocol against live Nautobot: unknown BD (`dummy_bd`), overlap in the VRF, network address as gateway, absent gateway, last subnet and a no-subnet BD all refused with prefixes, VLANs and VRF assignments byte-identical; `10.0.5.254/24` added to `DB_BD`, read back via `get_tenant_intent`, REST and the generator (one `DB_BD`, three subnets, VRF and L3Out unchanged), removed, Nautobot and generator output byte-identical to before. Carry-over of BD-level settings unit-tested only. Not applied to the APIC: no generator or Terraform change; multi-subnet BDs applied by pipeline 78 |
 | 143 | `remove_bridge_domain_subnet` | cisco_aci | 2026-10-30, over the real MCP protocol against live Nautobot: unknown BD (`dummy_bd`), overlap in the VRF, network address as gateway, absent gateway, last subnet and a no-subnet BD all refused with prefixes, VLANs and VRF assignments byte-identical; `10.0.5.254/24` added to `DB_BD`, read back via `get_tenant_intent`, REST and the generator (one `DB_BD`, three subnets, VRF and L3Out unchanged), removed, Nautobot and generator output byte-identical to before. Carry-over of BD-level settings unit-tested only. Not applied to the APIC: no generator or Terraform change; multi-subnet BDs applied by pipeline 78 |
 
-### Unit-tested only (30) — reason stated per tool, not as a group
+### Unit-tested only (29) — reason stated per tool, not as a group
 
-Rows 144 and 145 (`list_gui_changes`, `adopt_gui_change`) stay in this table by number but are **live-verified** since 2026-11-13.
+Rows 144, 145 and 146 (`list_gui_changes`, `adopt_gui_change`, `start_pipeline`) stay in this table by number but are **live-verified** since 2026-11-13.
 
 | # | Tool | Domain | Reason |
 |---|---|---|---|
@@ -189,7 +189,7 @@ Rows 144 and 145 (`list_gui_changes`, `adopt_gui_change`) stay in this table by 
 | 135 | `create_concrete_device` | cisco_aci | **New 2026-09-15**, closing the gap the PBR lab exposed: `main.tf` had read `vnic_name` since the concrete-device work landed but nothing upstream could produce it, so a virtual concrete device was unexpressible. **Plan-verified** via `tests/fixtures/l4l7-concrete-virtual.yaml` - `Plan: 30 to add`, emitting 1 `aci_concrete_device` (with the `vmm_controller_dn` the client builds), 2 `aci_concrete_interface` carrying `vnic_name`, and **0 `pathep-` references**. Not live-verified: VIRTUAL needs a real vCenter with the appliance VM present, PHYSICAL needs leaf switches. Both blocked on lab hardware, not on this code |
 | 144 | `list_gui_changes` | cisco_aci | **Live-verified 2026-11-13** over the real MCP protocol on the lab VM (pipelines 102, 103, 105): two deliberate hand-made changes in `sales` (BD subnet added, EPG description changed) were reported, returned by `list_gui_changes`, adopted by `adopt_gui_change` with a named approver, applied with only the owner label changing (faults 25 → 25) and then undone. The refusals and every other adoptable class are unit-tested only |
 | 145 | `adopt_gui_change` | cisco_aci | **Live-verified 2026-11-13** over the real MCP protocol on the lab VM (pipelines 102, 103, 105): two deliberate hand-made changes in `sales` (BD subnet added, EPG description changed) were reported, returned by `list_gui_changes`, adopted by `adopt_gui_change` with a named approver, applied with only the owner label changing (faults 25 → 25) and then undone. The refusals and every other adoptable class are unit-tested only |
-| 146 | `start_pipeline` | cisco_aci | 2026-11-13: built and unit-tested (schema, dispatch, refusal while a pipeline is running, and the two clients: only this project's trigger endpoint is accepted, the trigger token never appears in a result or an error). It starts the pipeline through the trigger of Nautobot's own webhook after a named person confirmed; the run still stops at the manual gate. Reading the webhook was checked read-only on the VM; **the tool has not started a real pipeline yet**, because every start needs a person's confirmation |
+| 146 | `start_pipeline` | cisco_aci | **Live-verified 2026-11-13** over the real MCP protocol on the lab VM: a subnet a person had made by hand in the APIC GUI (`10.0.19.254/24` on `Backup_BD`, tenant `sales`) was listed from pipeline 110, adopted under that person's name, and after their yes `start_pipeline` started pipeline 111 (source `trigger`). Its report showed 0 differences, Terraform "No changes", prune 0, adopt 1; approved by hand, it applied only the subnet's owner label (faults 25 → 25). Unit-tested only: the refusal while a pipeline is running, and the two clients' guards (only this project's trigger endpoint is accepted; the trigger token never appears in a result or an error) |
 
 **On row 35** (`create_fabric_device`) — the one genuinely ambiguous case. Its Nautobot write path is proven correct by direct evidence, but not through the real MCP transport, so it stays at the weaker level by design.
 

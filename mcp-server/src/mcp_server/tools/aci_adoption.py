@@ -109,6 +109,12 @@ _ACTIVE = frozenset({"created", "pending", "preparing", "running", "waiting_for_
         "pipeline is still running on the branch."
     ),
     schema=StartPipelineRequest,
+    evidence="live-verified",
+    evidence_note=(
+        "Live 2026-11-13 on the shared lab VM, over the real MCP protocol: after a person's yes it started "
+        "pipeline 111 (source 'trigger') on the platform's branch; the run stopped at the manual gate, was "
+        "approved by hand and applied one owner label (faults 25 -> 25). The refusals are unit-tested only."
+    ),
 )
 def start_pipeline(request: StartPipelineRequest, *, nautobot: NautobotClient, gitlab: GitLabClient) -> dict:
     trigger = nautobot.pipeline_trigger()

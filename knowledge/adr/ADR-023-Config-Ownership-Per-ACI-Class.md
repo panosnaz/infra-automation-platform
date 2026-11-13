@@ -186,7 +186,11 @@ must ask that question every time; an earlier yes does not count. It needs no ne
 the URL and branch of Nautobot's own `gitlab-pipeline-trigger` webhook and posts to it, accepts only
 this project's trigger endpoint, and never returns or logs the URL (it holds the trigger token). It
 is refused while a pipeline is still running on the branch. The MCP server's own GitLab token stays
-read-only, and the run still stops at the manual approval gate. Unit-tested only.
+read-only, and the run still stops at the manual approval gate.
+
+Run live the same day on a change a person made in the GUI: a subnet a person had made by hand in the APIC GUI (`10.0.19.254/24` on `Backup_BD`, tenant `sales`) was listed from pipeline 110, adopted under that person's name, and after their yes `start_pipeline` started pipeline 111 (source `trigger`). Its report showed 0 differences, Terraform "No changes", prune 0, adopt 1; approved by hand, it applied only the subnet's owner label (faults 25 → 25). So
+`start_pipeline` is live-verified for the start itself; its refusals and the clients' guards are
+unit-tested only. The operator agent has not yet been tried with its new instructions.
 
 ## Not covered yet
 
