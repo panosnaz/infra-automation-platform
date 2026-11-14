@@ -56,3 +56,19 @@ that does not create a webhook pipeline when **only** those four result fields c
 
 If the template does not render, Nautobot sends nothing and **no** tenant change starts a pipeline. Put
 the saved copy back first, then look for the error in the Nautobot worker's log.
+
+## Evidence
+
+Installed in the lab VM's Nautobot on 2026-11-14 (the previous template is kept on the VM as
+`~/webhook-body-template.before-2026-11-14.txt`). Checked live the same day:
+
+- Two result-only updates of tenant `sales` (`last_pipeline_id` and `validation_status` changed, then
+  restored): GitLab answered "Pipeline filtered out by workflow rules" and no pipeline was created.
+- A real change (a throwaway external subnet added, then removed): a pipeline was created for each,
+  with `CHANGED_FIELDS` = `aci_l3outs`.
+- A push pipeline and the API-started ones were created as before.
+- A tenant save that changes no field value sends an empty list, and the pipeline runs (seen twice:
+  a `PATCH` of an undeclared field, and Nautobot adding a new custom field to the tenant).
+
+Not yet seen live: a full pipeline finishing its own `write_results` job after this fix. The rule is the
+same one the two manual result-only updates exercised.
