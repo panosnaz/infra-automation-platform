@@ -206,20 +206,6 @@ apic:
         filters:
         - FileServices_Fltr
       description: Transit routing between the Catalyst and Nexus external EPGs
-    - name: zz_ByHand_Ct
-      scope: context
-      subjects:
-      - name: Mgmt
-        filters:
-        - FileServices_Fltr
-        reverse_filter_ports: false
-        apply_both_directions: true
-      - name: Web
-        filters:
-        - Web_Fltr
-        reverse_filter_ports: true
-        apply_both_directions: true
-      description: hand-made adoption test
     l3outs:
     - vrf: Presales_VRF
       name: BGP_L3Out
