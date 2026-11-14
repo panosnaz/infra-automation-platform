@@ -115,3 +115,12 @@ def test_a_changed_field_outside_custom_fields_a_removed_one_and_a_create_all_ru
     for snapshots in (None, {"prechange": None, "postchange": {"custom_fields": {}}, "differences": {}}):
         changed = _render(snapshots, event="created")["variables"]["CHANGED_FIELDS"]
         assert changed == "unknown" and not _skips(changed)
+
+
+def test_every_result_field_is_declared_in_the_nautobot_bootstrap():
+    # A write to an undeclared custom field is discarded with HTTP 200 (CLAUDE.md, Definition of Done 2).
+    import sys
+    sys.path.insert(0, str(ROOT / "platform" / "workflows" / "scripts"))
+    import bootstrap_nautobot
+    declared = {f["key"] for f in bootstrap_nautobot.CUSTOM_FIELDS if "tenancy.tenant" in f["content_types"]}
+    assert RESULT_FIELDS <= declared, RESULT_FIELDS - declared

@@ -104,7 +104,8 @@ def test_content_type_comparison_ignores_ordering():
 
 def test_every_field_is_declared_completely():
     for spec in CUSTOM_FIELDS:
-        assert spec["key"].startswith("aci_"), f"{spec['key']} is not namespaced"
+        assert spec["key"].startswith("aci_") or spec["key"] in bootstrap_nautobot.RESULT_FIELD_KEYS, (
+            f"{spec['key']} is not namespaced")
         assert spec["type"] in ("json", "text", "integer", "boolean"), spec["key"]
         assert spec["content_types"], f"{spec['key']} declares no object type"
         assert spec["label"] and spec["description"], f"{spec['key']} is undocumented"
@@ -157,7 +158,9 @@ def test_the_schema_has_no_fields_nothing_uses():
     for path in sources:
         referenced |= set(re.findall(r'["\'](aci_[a-z0-9_]+)["\']', path.read_text(encoding="utf-8")))
 
-    unused = sorted({s["key"] for s in CUSTOM_FIELDS} - referenced)
+    # The run-result fields are written by write_results.py, not by these sources;
+    # tests/unit/test_results_webhook_loop.py checks that side.
+    unused = sorted({s["key"] for s in CUSTOM_FIELDS} - referenced - bootstrap_nautobot.RESULT_FIELD_KEYS)
 
     assert not unused, f"declared but never read or written: {unused}"
 

@@ -61,7 +61,27 @@ import urllib.request
 # `content_types` matters as much as the name: the same field on the wrong
 # object type is silently useless in exactly the same way as a missing one.
 # ---------------------------------------------------------------------------
+# The run-result fields write_results.py stores on a Tenant. Not intent, so not `aci_`-namespaced.
+RESULT_FIELD_KEYS = frozenset({"last_pipeline_id", "last_pipeline_url", "last_validated_at", "validation_status"})
+
 CUSTOM_FIELDS: list[dict] = [
+    # --- tenancy.tenant : the last run's result, written by write_results.py ---
+    # Undeclared until 2026-11-14: three existed in the lab by hand, last_validated_at did not, so
+    # every run "wrote" it and Nautobot discarded it (show_status always returned None for it).
+    # The root .gitlab-ci.yml workflow rule names exactly these four (a result-only update must not
+    # start a pipeline); tests/unit/test_results_webhook_loop.py keeps the three lists equal.
+    {"key": "last_pipeline_id", "type": "integer", "content_types": ["tenancy.tenant"],
+     "label": "Last Pipeline ID",
+     "description": "GitLab pipeline that last reported a result for this tenant."},
+    {"key": "last_pipeline_url", "type": "text", "content_types": ["tenancy.tenant"],
+     "label": "Last Pipeline URL",
+     "description": "Link to that pipeline."},
+    {"key": "last_validated_at", "type": "text", "content_types": ["tenancy.tenant"],
+     "label": "Last Validated At",
+     "description": "When that pipeline wrote its result (UTC, ISO 8601)."},
+    {"key": "validation_status", "type": "text", "content_types": ["tenancy.tenant"],
+     "label": "Validation Status",
+     "description": "Result of that pipeline's verification: stable, failed or unknown."},
     # --- tenancy.tenant : everything tenant-scoped -------------------------
     {"key": "aci_contracts", "type": "json", "content_types": ["tenancy.tenant"],
      "label": "ACI Contracts",
