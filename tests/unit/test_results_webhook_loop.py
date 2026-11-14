@@ -124,3 +124,21 @@ def test_every_result_field_is_declared_in_the_nautobot_bootstrap():
     import bootstrap_nautobot
     declared = {f["key"] for f in bootstrap_nautobot.CUSTOM_FIELDS if "tenancy.tenant" in f["content_types"]}
     assert RESULT_FIELDS <= declared, RESULT_FIELDS - declared
+
+
+def test_computed_counters_and_other_serializer_noise_are_not_changes():
+    # Found live 2026-11-14 (pipeline 160): the two snapshots are serialized on different paths, so
+    # vrf_count, device_count and similar differed although nobody changed them, and a pure result
+    # write was no longer "result fields only".
+    pre = {"last_pipeline_id": 1, "validation_status": "unknown", "aci_contracts": {"a": 1}}
+    post = {"last_pipeline_id": 2, "validation_status": "stable", "aci_contracts": {"a": 1}}
+    snap = _snap(pre, post, pre={"url": "http://a/1"},
+                 post={"vrf_count": 3, "device_count": 0, "prefix_count": 7, "url": "http://b/1", "display": "sales"})
+    changed = _render(snap)["variables"]["CHANGED_FIELDS"]
+    assert set(changed.split()) == {"last_pipeline_id", "validation_status"} and _skips(changed)
+
+
+def test_the_tenants_own_plain_fields_still_count_as_changes():
+    for field in ("name", "description", "comments"):
+        changed = _render(_snap({}, {}, pre={field: "a"}, post={field: "b"}))["variables"]["CHANGED_FIELDS"]
+        assert changed.split() == [field] and not _skips(changed)
