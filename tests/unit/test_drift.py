@@ -587,3 +587,15 @@ def test_every_step_of_a_contract_adoption_fits_its_tools_schema():
     for step in [p, *p["then"]]:
         assert step["tool"] in ADOPTION_TOOLS
         schema[step["tool"]](**step["arguments"])
+
+
+def test_the_text_report_shows_every_step_of_a_multi_step_adoption(capsys):
+    # Found live 2026-11-14 (pipeline 139): the job log showed only create_contract, the JSON all four steps.
+    foreign = [{"class": "vzBrCP", "dn": HCT, "annotation": ""}, {"class": "vzSubj", "dn": HCT + "/subj-Web", "annotation": ""}]
+    kids = {HCT: [("vzSubj", {"name": "Web"})], HCT + "/subj-Web": [("vzRsSubjFiltAtt", {"tnVzFilterName": "F1"})]}
+    drift.print_report(_report(declared=[EPG, SUBNET, *DECLARED_FILTERS], on_apic={EPG, SUBNET, *DECLARED_FILTERS},
+                               foreign=foreign, apic_attrs=lambda d: {"scope": "context"} if d == HCT else {"name": "Web"},
+                               apic_children=lambda d: kids.get(d, [])))
+    out = capsys.readouterr().out
+    assert "adopt: create_contract" in out
+    assert "then (step 2): create_contract_subject" in out and "then (step 3): delete_contract_subject" in out

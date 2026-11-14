@@ -261,9 +261,16 @@ The executor **refuses** a YAML that contains any of these, rather than skipping
   (`proposal.then`); `adopt_gui_change` checks every step (tool in the fixed list, arguments against
   the tool's schema) before it writes the first, runs them in order, and returns each step's
   result. If a later step fails, the error names what is already in Nautobot and what is not, so
-  a person can finish or undo it before any pipeline is approved. Unit-tested only (6 + 7 tests);
-  no hand-made contract has been adopted live yet. Each step is a write on the Tenant record, so
-  each fires the webhook: several pipelines start, and only the newest is the one to review.
+  a person can finish or undo it before any pipeline is approved. Each step is a write on the
+  Tenant record, so each fires the webhook: several pipelines start, and only the newest is the
+  one to review. Run live end to end on 2026-11-14 (lab VM, tenant `sales`): a throwaway contract with two subjects was made by hand on the APIC; pipeline 139 reported it with a four-step proposal and marked its subjects "adopted together with its contract"; one `adopt_gui_change` call under one approver ran all four steps and Nautobot held the contract exactly as the APIC did; pipeline 145 planned only the owner label on its five objects and applied it (faults 25 → 25); after `delete_tenant_object`, pipeline 147's prune deleted exactly that contract (faults 25 → 25).
+  **Live-verified (detect + adopt + apply + prune)** for a two-way contract whose filters are in
+  Nautobot; the refusals and a step failing midway are unit-tested only.
+- **Known side effect, not fixed (seen again 2026-11-14):** `write_results` stores the run's result
+  on the Tenant record, and any Tenant update fires the webhook. So every pipeline that reaches
+  `write_results` (after an apply, or after its gate is cancelled, because the job runs `always`)
+  starts one more pipeline, which then waits at its gate with an empty plan. It ends there, but
+  it leaves a stale gate behind each time (pipelines 146 and 149 are examples).
 - Customer isolation for more than one customer; for approved adoption: a whole hand-made L3Out
   (node and interface profiles, peers, routing: the reverse of the whole L3Out generator). The cases added on 2026-11-13 (an entry, subject or
   external subnet deleted by hand; an entry or subject edited by hand) are unit-tested as adoptions:

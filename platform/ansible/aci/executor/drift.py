@@ -34,7 +34,8 @@ CHECK_RAW.txt: `ansible-playbook -v apply.yml --check -e aci_output_level=info` 
 ANSIBLE_CALLBACK_RESULT_FORMAT=json and ANSIBLE_CALLBACK_FORMAT_PRETTY=false (one JSON per item).
 
 EVIDENCE: live-verified 2026-11-13 for an added BD subnet and a changed EPG description (pipelines
-102, 103, 105; Evidence-Matrix.md). The other classes, `deleted`, and the last-apply rule are
+102, 103, 105; Evidence-Matrix.md) and 2026-11-14 for a whole hand-made contract (pipelines 139,
+145, 147). The other classes, `deleted`, and the last-apply rule are
 unit-tested only.
 """
 from __future__ import annotations
@@ -620,6 +621,8 @@ def print_report(report: dict):
         print(f"  [{e['id']}] {e['kind'].upper():<8} {e['description']}{by}")
         if e["adoptable"]:
             print(f"      adopt: {e['proposal']['tool']} {json.dumps(e['proposal']['arguments'], sort_keys=True)}")
+            for n, step in enumerate(e["proposal"].get("then") or [], start=2):
+                print(f"        then (step {n}): {step['tool']} {json.dumps(step['arguments'], sort_keys=True)}")
             for name, what in (e["proposal"].get("needs_from_approver") or {}).items():
                 print(f"      the approver must supply {name}: {what}")
             if e.get("adopt_after"):
