@@ -19,6 +19,22 @@
 # names, silently overriding each other (the last include wins, not an
 # error) rather than running both domains independently.
 
+# A pipeline's own result write must not start another pipeline. write_results
+# stores the run's result on the Tenant record, and any Tenant update fires
+# Nautobot's webhook, so every finished pipeline used to start one more, each
+# leaving a stale approval gate (found live 2026-11-14). The webhook's body
+# template (platform/workflows/nautobot/pipeline-webhook-body.json.j2) passes
+# the names of the fields that changed; a webhook run in which ONLY result
+# fields changed is not created. Everything else runs exactly as before, and
+# an empty or "unknown" list runs too: never skip on a guess.
+# tests/unit/test_results_webhook_loop.py keeps this list equal to what
+# write_results.py writes.
+workflow:
+  rules:
+    - if: '$TRIGGER_SOURCE == "nautobot_webhook" && $CHANGED_FIELDS =~ /^((last_pipeline_id|last_pipeline_url|last_validated_at|validation_status) )+$/'
+      when: never
+    - when: always
+
 include:
   - local: "pipelines/aci.gitlab-ci.yml"
   - local: "pipelines/evpn.gitlab-ci.yml"
