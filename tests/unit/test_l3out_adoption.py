@@ -268,3 +268,21 @@ def test_the_report_job_passes_the_netascode_document():
     text = (ROOT / "pipelines" / "includes" / "common.gitlab-ci.yml").read_text(encoding="utf-8")
     assert 'gui-changes.json "${NETASCODE_YAML}"' in text
     assert yaml_delta.PEER_KEYS >= {"password_ref"}
+
+
+def test_a_static_route_as_the_apic_stores_it_is_adopted():
+    # Read live 2026-11-17 from a hand-made L3Out (pipeline 171): fromPfxLen / toPfxLen '0' and a next hop
+    # whose preference is 'unspecified' are APIC defaults, not settings.
+    node = BGP + "/lnodep-L101/rsnodeL3OutAtt-[topology/pod-1/node-101]"
+    route = node + "/rt-[10.59.0.0/16]"
+    sub = _subtree(BGP) + [
+        ("ipRouteP", {"dn": route, "aggregate": "no", "descr": "", "fromPfxLen": "0", "ip": "10.59.0.0/16", "name": "",
+                      "pref": "1", "rtCtrl": "", "toPfxLen": "0", "annotation": ""}),
+        ("ipNexthopP", {"dn": route + "/nh-[172.16.59.2]", "descr": "", "name": "", "nhAddr": "172.16.59.2",
+                        "pref": "unspecified", "type": "prefix", "annotation": ""})]
+    entry, why = drift._l3out_rebuild(BGP, sub)
+    assert why == ""
+    assert entry["node_profiles"][0]["nodes"][0]["static_routes"] == [
+        {"prefix": "10.59.0.0/16", "preference": 1, "next_hops": [{"ip": "172.16.59.2"}]}]
+    sub[-2][1]["fromPfxLen"] = "8"
+    assert "fromPfxLen is '8'" in drift._l3out_rebuild(BGP, sub)[1]

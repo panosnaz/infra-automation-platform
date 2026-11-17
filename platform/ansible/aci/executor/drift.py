@@ -508,8 +508,9 @@ _L3_MODEL = {
     "bgpRsPeerPfxPol": set(),
 }
 # APIC defaults of the attributes Nautobot does not hold: any other value refuses the L3Out. Read live
-# 2026-11-17 from the lab's two L3Outs (tests/unit/fixtures/l3out-apic-2026-11-17.json); ipRouteP and
-# ipNexthopP from the APIC object model (not in those L3Outs). An empty value always counts as default.
+# 2026-11-17 from the lab's two L3Outs (tests/unit/fixtures/l3out-apic-2026-11-17.json) and, for ipRouteP
+# and ipNexthopP, from a hand-made L3Out the same day (pipeline 171 refused it on fromPfxLen '0', which
+# the object model had not shown). An empty value always counts as default.
 _L3_DEFAULTS = {
     "l3extOut": {"enforceRtctrl": "export", "mplsEnabled": "no", "targetDscp": "unspecified"},
     "l3extInstP": {"floodOnEncap": "disabled", "matchT": "AtleastOne", "pcEnfPref": "unenforced",
@@ -526,7 +527,7 @@ _L3_DEFAULTS = {
     "ospfExtP": {"areaCost": "1", "areaCtrl": "redistribute,summary", "multipodInternal": "no"},
     "ospfIfP": {"authKeyId": "1", "authType": "none"},
     "rtctrlProfile": {"autoContinue": "no"},
-    "ipRouteP": {"aggregate": "no"},
+    "ipRouteP": {"aggregate": "no", "fromPfxLen": "0", "toPfxLen": "0"},
     "ipNexthopP": {"type": "prefix"},
 }
 
@@ -610,7 +611,10 @@ def _l3out_rebuild(l3dn: str, subtree: list) -> tuple[dict | None, str]:
                 return None, f"border leaf '{n.get('tDn')}' is not a single node"
             routes = []
             for r in under(n["dn"], "ipRouteP"):
-                hops = [{"ip": h["nhAddr"], "preference": int(h.get("pref") or 0)} for h in under(r["dn"], "ipNexthopP")]
+                # A next hop's preference is often "unspecified": then Nautobot holds none and the executor
+                # sends none, leaving the APIC's value as it is.
+                hops = [{"ip": h["nhAddr"], **({"preference": int(h["pref"])} if str(h.get("pref", "")).isdigit() else {})}
+                        for h in under(r["dn"], "ipNexthopP")]
                 routes.append({"prefix": r["ip"], "preference": int(r.get("pref") or 1),
                                **({"bfd": True} if "bfd" in _flags(r.get("rtCtrl")) else {}),
                                **({"description": r["descr"]} if r.get("descr") else {}),
