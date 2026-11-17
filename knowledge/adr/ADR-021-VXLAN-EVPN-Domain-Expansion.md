@@ -23,7 +23,7 @@ last_updated: 2026-08-26
 - A real bug found: `nxos_feature`'s `terraform destroy` doesn't actually revert device state. Genuinely fixed (§15) with a destroy-time provisioner that issues the real NX-API revert commands directly, since the provider itself has no attribute-level fix available.
 
 **What's still open, and why (the short version):**
-- **The EVPN pipeline runs as its own child pipeline since 2026-11-17** (§24), separate from ACI's. On the lab VM it stops at `evpn_policy_check` because that Nautobot holds no EVPN intent, and `evpn_generate_nac` has never run the EVPN generator (§24, "Found, not fixed").
+- **The EVPN pipeline runs as its own child pipeline since 2026-11-17** (§24), separate from ACI's. On the lab VM it stops at `evpn_policy_check` because that Nautobot holds no EVPN intent, and `evpn_generate_nac` has never run the EVPN generator. Decided 2026-11-17: EVPN stays dormant, both are left as they are, and the committed `fabric.yaml` stays EVPN's source until it is revived (§24).
 
 **If you're picking this up next**, read §22 (Terraform state persistence) and §23 (BGP neighbor/peer configuration, the last deliberately-out-of-scope piece, now closed) for the most actionable recent history, and check [`Platform-Status-and-Pending-Items.md`](../architecture/Platform-Status-and-Pending-Items.md) for the always-current summary of what's pending across the whole platform, not just this ADR.
 
@@ -508,6 +508,17 @@ not share a run.
     over the current one.
   - Load the EVPN intent into that Nautobot first, or decide that the committed file stays the source
     until then.
+
+**Decided 2026-11-17 (the user): the EVPN project stays dormant for now.**
+
+- **The EVPN policy is kept as it is.** A fabric without tenants is refused, so EVPN runs stop at
+  `evpn_policy_check` and show red. Since the split this affects only EVPN's own pipeline. A push that
+  touches shared files still starts it, and that push's parent pipeline then shows red too.
+- **The committed `platform/netascode/evpn/fabric.yaml` stays EVPN's source.** A change to EVPN intent
+  in Nautobot does not reach the EVPN pipeline, because `evpn_generate_nac` still runs the ACI generator.
+- **When EVPN is revived:** first load the EVPN switches and tenants into that environment's Nautobot,
+  then give `.generate_nac` a per-domain generator script (`generate_evpn.py` for EVPN), and only then
+  let the pipeline commit its own `fabric.yaml`.
 
 ---
 
