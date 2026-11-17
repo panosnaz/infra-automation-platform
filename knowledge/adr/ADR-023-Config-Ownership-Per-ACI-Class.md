@@ -281,7 +281,8 @@ The executor **refuses** a YAML that contains any of these, rather than skipping
   cancelled, nothing applied) ran `write_results`, tenant `sales` was updated, Nautobot fired the
   webhook, GitLab answered "Pipeline filtered out by workflow rules", and no pipeline followed.
 - Customer isolation for more than one customer; for approved adoption: a whole hand-made L3Out
-  (node and interface profiles, peers, routing: the reverse of the whole L3Out generator). The cases added on 2026-11-13 (an entry, subject or
+  (node and interface profiles, peers, routing: the reverse of the whole L3Out generator; scope
+  proposed 2026-11-17 in [ACI-L3Out-Adoption-Scope.md](../architecture/ACI-L3Out-Adoption-Scope.md), not built). The cases added on 2026-11-13 (an entry, subject or
   external subnet deleted by hand; an entry or subject edited by hand) are unit-tested as adoptions:
   the three new removal tools were run over the real MCP protocol against Nautobot (add, remove,
   intent byte-identical; refusals wrote nothing), but no such hand-made change has been reported
