@@ -32,7 +32,10 @@ this webhook: every finished pipeline started one more, which waited at its appr
 plan. Found live on 2026-11-14 (pipelines 146 and 149).
 
 The body template now passes `CHANGED_FIELDS`: the names of the fields whose value differs between the
-record before and after the change, separated by spaces. The root `.gitlab-ci.yml` has a `workflow` rule
+record before and after the change, separated by spaces. Only custom fields and the tenant's `name`,
+`description` and `comments` are compared. Nautobot builds the two snapshots on different paths, so
+computed counters such as `vrf_count` and `device_count` can differ although nobody changed anything;
+the first version of the template compared them, and a pure result write still started pipeline 160. The root `.gitlab-ci.yml` has a `workflow` rule
 that does not create a webhook pipeline when **only** those four result fields changed.
 
 - Any other field in the list: the pipeline runs.
@@ -70,5 +73,8 @@ Installed in the lab VM's Nautobot on 2026-11-14 (the previous template is kept 
 - A tenant save that changes no field value sends an empty list, and the pipeline runs (seen twice:
   a `PATCH` of an undeclared field, and Nautobot adding a new custom field to the tenant).
 
-Not yet seen live: a full pipeline finishing its own `write_results` job after this fix. The rule is the
-same one the two manual result-only updates exercised.
+The narrowed template (custom fields and plain fields only) was installed the same day, after pipeline
+160 showed the counter noise. A full run was checked on 2026-11-17: pipeline 166 was started through the
+trigger, its `terraform_apply` gate was cancelled (nothing applied), `write_results` updated tenant
+`sales` at 09:05:14 UTC, the Nautobot worker logged the webhook's answer "Pipeline filtered out by
+workflow rules", and no pipeline was created after 166.

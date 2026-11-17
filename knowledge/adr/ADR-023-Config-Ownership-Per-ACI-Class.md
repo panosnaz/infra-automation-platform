@@ -274,7 +274,12 @@ The executor **refuses** a YAML that contains any of these, rather than skipping
   body template now passes the names of the fields that changed, and a `workflow` rule in the root
   `.gitlab-ci.yml` does not create a webhook pipeline when only the four result fields changed.
   The template is kept in `platform/workflows/nautobot/pipeline-webhook-body.json.j2`; the webhook
-  itself lives in Nautobot ([runbook](../runbooks/Nautobot-Pipeline-Webhook.md)).
+  itself lives in Nautobot ([runbook](../runbooks/Nautobot-Pipeline-Webhook.md)). It compares only
+  custom fields and the tenant's name, description and comments: the first version also compared
+  computed counters (`vrf_count`, `device_count`), which differ between Nautobot's two snapshots,
+  and pipeline 160 still followed a result write. **Live-verified 2026-11-17:** pipeline 166 (gate
+  cancelled, nothing applied) ran `write_results`, tenant `sales` was updated, Nautobot fired the
+  webhook, GitLab answered "Pipeline filtered out by workflow rules", and no pipeline followed.
 - Customer isolation for more than one customer; for approved adoption: a whole hand-made L3Out
   (node and interface profiles, peers, routing: the reverse of the whole L3Out generator). The cases added on 2026-11-13 (an entry, subject or
   external subnet deleted by hand; an entry or subject edited by hand) are unit-tested as adoptions:
