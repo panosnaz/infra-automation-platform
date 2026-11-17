@@ -27,6 +27,9 @@ variables:
   MINIO_KNOWLEDGE_BUCKET: "knowledge-capture"
   MINIO_KNOWLEDGE_KEY: "aci/deployments.jsonl"
 
+# Since 2026-11-17 this file runs as its own child pipeline (root
+# .gitlab-ci.yml), never merged with EVPN's. Before that, when both files were
+# included into one pipeline:
 # GitLab CI merges every included file's top-level `variables:` block into
 # one flat map -- since evpn.gitlab-ci.yml defines the exact same keys
 # (NETASCODE_YAML, POLICY_DOMAIN, TERRAFORM_DIR, ANSIBLE_DIR, PYATS_DIR,
@@ -105,7 +108,7 @@ ansible_owner_plan:
 scheduled_drift_check:
   extends: ".scheduled_drift_check"
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+    - if: '$CI_PIPELINE_SOURCE == "schedule" || $UPSTREAM_PIPELINE_SOURCE == "schedule"'
   needs: ["terraform_plan", "ansible_owner_plan", "generate_nac"]
   variables:
     <<: *aci_job_vars

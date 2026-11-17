@@ -155,11 +155,11 @@ _GENERATE_JOB = "generate_nac"
 )
 def get_generated_intent(request: GetGeneratedIntentRequest, *, gitlab: GitLabClient) -> dict:
     if request.pipeline_id is None:
-        pipeline = gitlab.latest_run_pipeline()
+        pipeline = gitlab.latest_run_pipeline(domain="aci")
     else:
-        pipeline = gitlab.pipeline(request.pipeline_id)
+        pipeline = gitlab.pipeline(request.pipeline_id, domain="aci")
     if pipeline is None:
-        return {"found": False, "reason": f"pipeline {request.pipeline_id} not found"}
+        return {"found": False, "reason": f"pipeline {request.pipeline_id} not found, or it did not run the ACI pipeline"}
 
     generate = next((j for j in gitlab.pipeline_jobs(pipeline["id"]) if j["name"] == _GENERATE_JOB), None)
     text, source, warning = None, None, None
@@ -267,7 +267,7 @@ def _superseded_by(gitlab: GitLabClient, pipeline: dict) -> int | None:
     (found live 2026-10-18: pipelines 64 and 65 stayed approvable after a
     cancel), so an older pipeline can still be approved after a newer one
     planned -- and approving it would apply an outdated plan."""
-    newer = sorted((p for p in gitlab.recent_run_pipelines()
+    newer = sorted((p for p in gitlab.recent_run_pipelines(domain="aci")
                     if p["id"] > pipeline["id"] and p.get("ref") == pipeline.get("ref")), key=lambda p: p["id"])
     for candidate in newer:
         if any(j["name"] == _PLAN_JOB and j["status"] == "success" for j in gitlab.pipeline_jobs(candidate["id"])):
@@ -307,12 +307,13 @@ def _superseded_by(gitlab: GitLabClient, pipeline: dict) -> int | None:
 def get_plan_changes(request: GetPlanChangesRequest, *, gitlab: GitLabClient) -> dict:
     pipeline, jobs = None, []
     if request.pipeline_id is not None:
-        pipeline = gitlab.pipeline(request.pipeline_id)
+        pipeline = gitlab.pipeline(request.pipeline_id, domain="aci")
         if pipeline is None:
-            return {"found": False, "reason": f"pipeline {request.pipeline_id} not found"}
+            return {"found": False,
+                    "reason": f"pipeline {request.pipeline_id} not found, or it did not run the ACI pipeline"}
         jobs = gitlab.pipeline_jobs(pipeline["id"])
     else:
-        candidates = gitlab.recent_run_pipelines()
+        candidates = gitlab.recent_run_pipelines(domain="aci")
         for candidate in candidates:
             candidate_jobs = gitlab.pipeline_jobs(candidate["id"])
             if any(j["name"] == _APPLY_JOB and j["status"] == "manual" for j in candidate_jobs):

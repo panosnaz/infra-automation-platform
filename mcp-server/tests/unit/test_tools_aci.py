@@ -1873,10 +1873,12 @@ class _GeneratedGitLab:
         self._jobs, self._artifact, self._repo_file = jobs, artifact, repo_file
         self.calls: list[tuple] = []
 
-    def pipeline(self, pipeline_id):
+    def pipeline(self, pipeline_id, domain=None):
+        assert domain == "aci", "an ACI tool must read the ACI run, not an EVPN one"
         return {"id": pipeline_id, "ref": "main", "status": "failed"}
 
-    def latest_run_pipeline(self):
+    def latest_run_pipeline(self, domain=None):
+        assert domain == "aci", "an ACI tool must read the ACI run, not an EVPN one"
         return {"id": 60, "ref": "main", "status": "failed"}
 
     def pipeline_jobs(self, pipeline_id):
@@ -2374,10 +2376,12 @@ class _PlanGitLab:
             70: [{"id": 700, "name": "terraform_plan", "status": "success"}],
         }
 
-    def recent_run_pipelines(self):
+    def recent_run_pipelines(self, limit=20, domain=None):
+        assert domain == "aci", "an ACI tool must read the ACI run, not an EVPN one"
         return [{"id": p, "status": "manual", "ref": "main", "sha": f"sha{p}", "web_url": f"u/{p}"} for p in (72, 71, 70)]
 
-    def pipeline(self, pipeline_id):
+    def pipeline(self, pipeline_id, domain=None):
+        assert domain == "aci", "an ACI tool must read the ACI run, not an EVPN one"
         return {"id": pipeline_id, "status": "manual", "ref": "main", "sha": f"sha{pipeline_id}", "web_url": "u"}
 
     def pipeline_jobs(self, pipeline_id):
@@ -2529,15 +2533,16 @@ class _AdoptGitLab:
         self._changes, self._apply, self._report = list(changes), apply_status, report
         self._ids = [99, 98] if newer else [98]
 
-    def latest_run_pipeline(self):
-        return self.pipeline(self._ids[0])
+    def latest_run_pipeline(self, domain=None):
+        return self.pipeline(self._ids[0], domain)
 
-    def pipeline(self, pipeline_id):
+    def pipeline(self, pipeline_id, domain=None):
+        assert domain == "aci", "an ACI tool must read the ACI run, not an EVPN one"
         return {"id": pipeline_id, "status": "manual", "ref": "work", "sha": "s", "web_url": "u"} \
             if pipeline_id in self._ids else None
 
-    def recent_run_pipelines(self, limit=20):
-        return [self.pipeline(i) for i in self._ids]
+    def recent_run_pipelines(self, limit=20, domain=None):
+        return [self.pipeline(i, domain) for i in self._ids]
 
     def pipeline_jobs(self, pipeline_id):
         return [{"id": pipeline_id * 10, "name": "ansible_owner_plan", "stage": "plan", "status": "success", "web_url": "u"},
@@ -2653,7 +2658,8 @@ class _StartGitLab:
     def __init__(self, statuses=("manual", "success")):
         self._statuses, self.triggered = statuses, []
 
-    def recent_run_pipelines(self, limit=20):
+    def recent_run_pipelines(self, limit=20, domain=None):
+        assert domain == "aci", "an EVPN pipeline must not hold up the ACI one"
         return [{"id": 99 - i, "status": s, "ref": "work", "sha": "s", "web_url": "u"}
                 for i, s in enumerate(self._statuses)]
 

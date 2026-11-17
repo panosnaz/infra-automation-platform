@@ -70,9 +70,10 @@ def _with_password_refs(arguments: dict, refs: dict[str, str]) -> dict:
 
 def _load(gitlab: GitLabClient, pipeline_id: int | None) -> dict:
     """{"found": True, pipeline, report, apply_status, newer} or {"found": False, reason}."""
-    pipeline = gitlab.latest_run_pipeline() if pipeline_id is None else gitlab.pipeline(pipeline_id)
+    pipeline = (gitlab.latest_run_pipeline(domain="aci") if pipeline_id is None
+                else gitlab.pipeline(pipeline_id, domain="aci"))
     if pipeline is None:
-        return {"found": False, "reason": f"pipeline {pipeline_id} not found"}
+        return {"found": False, "reason": f"pipeline {pipeline_id} not found, or it did not run the ACI pipeline"}
     jobs = gitlab.pipeline_jobs(pipeline["id"])
     plan = next((j for j in jobs if j["name"] == _PLAN_JOB), None)
     text = gitlab.job_artifact_file(plan["id"], _REPORT) if plan and plan["status"] == "success" else None
@@ -81,7 +82,7 @@ def _load(gitlab: GitLabClient, pipeline_id: int | None) -> dict:
                 "reason": f"pipeline {pipeline['id']} has no {_REPORT} (its {_PLAN_JOB} job did not succeed, "
                           "the artifact expired, or the pipeline predates this report)"}
     apply = next((j["status"] for j in jobs if j["name"] == _APPLY_JOB), None)
-    newer = next((p["id"] for p in sorted(gitlab.recent_run_pipelines(), key=lambda p: p["id"])
+    newer = next((p["id"] for p in sorted(gitlab.recent_run_pipelines(domain="aci"), key=lambda p: p["id"])
                   if p["id"] > pipeline["id"] and p.get("ref") == pipeline.get("ref")), None)
     return {"found": True, "pipeline": pipeline, "report": json.loads(text), "apply_status": apply, "newer": newer}
 
@@ -138,7 +139,8 @@ _ACTIVE = frozenset({"created", "pending", "preparing", "running", "waiting_for_
 )
 def start_pipeline(request: StartPipelineRequest, *, nautobot: NautobotClient, gitlab: GitLabClient) -> dict:
     trigger = nautobot.pipeline_trigger()
-    busy = next((p for p in gitlab.recent_run_pipelines()
+    # Only ACI runs: an EVPN pipeline is a separate pipeline and does not hold this one up.
+    busy = next((p for p in gitlab.recent_run_pipelines(domain="aci")
                  if p.get("ref") == trigger["ref"] and p.get("status") in _ACTIVE), None)
     if busy:
         raise ValidationError(f"pipeline {busy['id']} is still {busy['status']} on {trigger['ref']}: wait for it "
@@ -152,7 +154,8 @@ def start_pipeline(request: StartPipelineRequest, *, nautobot: NautobotClient, g
         "web_url": started.get("web_url"),
         "confirmed_by": request.confirmed_by,
         "next": "The pipeline runs its checks and plans, then stops at the manual approval gate. Nothing reaches "
-                "the APIC until a person approves terraform_apply in GitLab. When the plans are done, "
+                "the APIC until a person approves terraform_apply in GitLab, in this run's ACI child pipeline (the "
+                "parent only starts it). When the plans are done, "
                 "list_gui_changes and get_plan_changes show what this run would do.",
     }
 

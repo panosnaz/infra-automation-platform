@@ -30,9 +30,13 @@ stages:
 # or that only makes sense after an apply, carries this rule and so does not
 # exist in a scheduled pipeline -- there is no gate to approve by mistake. The
 # rule has no `when`: outside a schedule the job keeps its own (manual, always).
+# Each domain runs as a child pipeline (root .gitlab-ci.yml), whose own
+# CI_PIPELINE_SOURCE is "parent_pipeline": the router passes the real source
+# as UPSTREAM_PIPELINE_SOURCE. Both are checked, so the file also works as a
+# pipeline's root.
 .skip_on_schedule:
   rules:
-    - if: '$CI_PIPELINE_SOURCE != "schedule"'
+    - if: '$CI_PIPELINE_SOURCE != "schedule" && $UPSTREAM_PIPELINE_SOURCE != "schedule"'
 
 # Only in a scheduled pipeline: read both plans and go red when the APIC and
 # Nautobot differ (hand-made change, or intent nobody applied). Changes nothing.
@@ -74,7 +78,7 @@ stages:
   before_script:
     - pip install --quiet --no-cache-dir PyYAML
   script:
-    - python3 platform/workflows/scripts/validate_nac.py "${NETASCODE_YAML}"
+    - python3 platform/workflows/scripts/validate_nac.py "${NETASCODE_YAML}" "${POLICY_DOMAIN}"
   artifacts:
     paths:
       - "${NETASCODE_YAML}"
@@ -276,7 +280,7 @@ stages:
   before_script:
     - pip install --quiet --no-cache-dir PyYAML
   script:
-    - python3 platform/workflows/scripts/write_results.py "${NETASCODE_YAML}"
+    - python3 platform/workflows/scripts/write_results.py "${NETASCODE_YAML}" "${POLICY_DOMAIN}"
 
 .knowledge_capture:
   stage: capture

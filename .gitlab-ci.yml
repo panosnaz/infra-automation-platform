@@ -1,23 +1,21 @@
 ---
-# Root pipeline entrypoint. Includes each active domain's pipeline. Per
-# Execution-Framework.md, this pipeline implements exactly Stage 5
-# (Execution) end-to-end, hosts Stage 4's native Approval gate, and runs
-# Stage 3 (Policy) and Stage 6/7 (Verification/Knowledge Capture) as jobs --
-# see knowledge/architecture/Execution-Framework.md for the full stage design.
+# Root pipeline: a router. It runs no job of its own; it starts one child
+# pipeline per domain that this event concerns. ACI and EVPN are separate
+# projects on one platform: each child has its own jobs, status, approval gate
+# and result write, so one domain's failure never turns the other's run red
+# (pipeline 152: an EVPN validation failure marked an ACI-only push failed).
+# The stage logic stays shared in pipelines/includes/common.gitlab-ci.yml.
 #
-# Milestone 1 scope (knowledge/architecture/Execution-Framework.md §6): ACI's
-# input is the existing, already-committed
-# platform/netascode/aci/tenants.yaml -- no generator, no MCP Server, no AI
-# involved yet.
+# Which domain runs (tests/unit/test_domain_pipelines.py checks this table):
+#   DOMAIN=aci | evpn | all       set by hand on "Run pipeline" or a trigger: exactly that
+#   Nautobot webhook              EVPN for an "EVPN:" tenant, ACI for every other tenant
+#   push                          by the paths the push changed (a docs-only push runs nothing)
+#   schedule, start_pipeline, run by hand without DOMAIN    ACI
 #
-# EVPN (ADR-021 §17/§18/§19): every job is real and live-verified against
-# actual Nexus 9000v hardware via a CML jump-host relay mechanism, since the
-# runner has no network path to the lab devices at all. EVPN's job names are
-# all prefixed `evpn_` (see pipelines/evpn.gitlab-ci.yml) -- GitLab CI merges
-# every `include:`d file's jobs into one flat namespace, and ACI's/EVPN's
-# generator/Terraform/Ansible/pyATS jobs would otherwise share identical
-# names, silently overriding each other (the last include wins, not an
-# error) rather than running both domains independently.
+# A child pipeline's CI_PIPELINE_SOURCE is "parent_pipeline", so each child
+# also gets UPSTREAM_PIPELINE_SOURCE (the scheduled dry run checks it), and
+# the trigger's own variables (TRIGGER_SOURCE, ENTITY_NAME, CHANGED_FIELDS,
+# ACI_BGP_PASSWORD_ROTATE, ...) are forwarded.
 
 # A pipeline's own result write must not start another pipeline. write_results
 # stores the run's result on the Tenant record, and any Tenant update fires
@@ -35,6 +33,76 @@ workflow:
       when: never
     - when: always
 
-include:
-  - local: "pipelines/aci.gitlab-ci.yml"
-  - local: "pipelines/evpn.gitlab-ci.yml"
+stages:
+  - domains
+
+# Files only this domain's pipeline uses, plus the shared ones (pipeline
+# templates, CI scripts, the generator package): a change there runs both.
+.aci_paths: &aci_paths
+  - ".gitlab-ci.yml"
+  - "pipelines/includes/**/*"
+  - "platform/workflows/**/*"
+  - "platform/python/requirements.txt"
+  - "platform/python/generator/**/*"
+  - "pipelines/aci.gitlab-ci.yml"
+  - "platform/python/generate_aci.py"
+  - "platform/netascode/aci/**/*"
+  - "platform/terraform/aci/**/*"
+  - "platform/ansible/aci/**/*"
+  - "tests/pyats/aci/**/*"
+  - "docker/platform-api/policy/cisco_aci/**/*"
+
+.evpn_paths: &evpn_paths
+  - ".gitlab-ci.yml"
+  - "pipelines/includes/**/*"
+  - "platform/workflows/**/*"
+  - "platform/python/requirements.txt"
+  - "platform/python/generator/**/*"
+  - "pipelines/evpn.gitlab-ci.yml"
+  - "pipelines/scripts/**/*"
+  - "platform/python/generate_evpn.py"
+  - "platform/netascode/evpn/**/*"
+  - "platform/terraform/evpn/**/*"
+  - "platform/ansible/evpn/**/*"
+  - "tests/pyats/evpn/**/*"
+  - "docker/platform-api/policy/vxlan_evpn/**/*"
+
+aci:
+  stage: domains
+  variables:
+    UPSTREAM_PIPELINE_SOURCE: "$CI_PIPELINE_SOURCE"
+  trigger:
+    include: "pipelines/aci.gitlab-ci.yml"
+    strategy: depend
+    forward:
+      pipeline_variables: true
+  rules:
+    - if: '$DOMAIN == "aci" || $DOMAIN == "all"'
+    - if: '$DOMAIN'
+      when: never
+    - if: '$TRIGGER_SOURCE == "nautobot_webhook" && $ENTITY_NAME =~ /^EVPN:/'
+      when: never
+    # rules:changes is always true outside push pipelines, so it is asked of a push only.
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+      changes: *aci_paths
+    - if: '$CI_PIPELINE_SOURCE != "push"'
+
+evpn:
+  stage: domains
+  variables:
+    UPSTREAM_PIPELINE_SOURCE: "$CI_PIPELINE_SOURCE"
+  trigger:
+    include: "pipelines/evpn.gitlab-ci.yml"
+    strategy: depend
+    forward:
+      pipeline_variables: true
+  rules:
+    # EVPN has no scheduled dry run: every EVPN job skips a schedule, and a child with no jobs fails.
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$DOMAIN == "evpn" || $DOMAIN == "all"'
+    - if: '$DOMAIN'
+      when: never
+    - if: '$TRIGGER_SOURCE == "nautobot_webhook" && $ENTITY_NAME =~ /^EVPN:/'
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+      changes: *evpn_paths

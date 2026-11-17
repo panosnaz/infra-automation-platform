@@ -115,7 +115,9 @@ def _jobs(doc):
 
 
 def test_the_skip_rule_keeps_a_job_out_of_scheduled_pipelines_only():
-    assert COMMON[".skip_on_schedule"]["rules"] == [{"if": '$CI_PIPELINE_SOURCE != "schedule"'}], (
+    # Both sources: a domain runs as a child pipeline, whose own source is "parent_pipeline".
+    assert COMMON[".skip_on_schedule"]["rules"] == [
+        {"if": '$CI_PIPELINE_SOURCE != "schedule" && $UPSTREAM_PIPELINE_SOURCE != "schedule"'}], (
         "no `when` in the rule: the job keeps its own (manual, always, on_success)")
 
 
@@ -125,7 +127,8 @@ def test_no_job_that_changes_anything_exists_in_a_scheduled_pipeline():
         if name in PLANNING:
             assert "rules" not in job, f"{name} must run on a schedule"
         elif name == "scheduled_drift_check":
-            assert job["rules"] == [{"if": '$CI_PIPELINE_SOURCE == "schedule"'}]
+            assert job["rules"] == [
+                {"if": '$CI_PIPELINE_SOURCE == "schedule" || $UPSTREAM_PIPELINE_SOURCE == "schedule"'}]
         else:
             assert job.get("rules") == SKIP, f"{name} would run (or wait at a gate) in a scheduled pipeline"
     assert {"terraform_apply", "ansible_owner_apply", "ansible_configure", "write_results"} <= set(jobs)

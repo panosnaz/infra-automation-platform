@@ -8,8 +8,11 @@
 #
 # Every job below is now real and live-verified against actual hardware
 # (ADR-021 §17/§18/§19/§21) -- generate_nac through knowledge_capture, with
-# no remaining shared-template mismatches. Included from the root
-# .gitlab-ci.yml (ADR-021 §20).
+# no remaining shared-template mismatches. Since 2026-11-17 it runs as its own
+# child pipeline, started by the root .gitlab-ci.yml only for EVPN events
+# (an "EVPN:" tenant, a push touching EVPN files, DOMAIN=evpn): an EVPN
+# failure no longer turns an ACI run red. Before, it was included into one
+# pipeline with ACI (ADR-021 §20).
 #
 # Known limitation, not yet fixed (ADR-021 §21): cml-terraform-run.sh wipes
 # the jump host's working directory on every single invocation, so

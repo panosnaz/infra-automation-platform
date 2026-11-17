@@ -81,7 +81,7 @@ CUSTOM_FIELDS: list[dict] = [
      "description": "When that pipeline wrote its result (UTC, ISO 8601)."},
     {"key": "validation_status", "type": "text", "content_types": ["tenancy.tenant"],
      "label": "Validation Status",
-     "description": "Result of that pipeline's verification: stable, failed or unknown."},
+     "description": "Result of that pipeline: stable, failed, not_applied (approval gate never approved) or unknown."},
     # --- tenancy.tenant : everything tenant-scoped -------------------------
     {"key": "aci_contracts", "type": "json", "content_types": ["tenancy.tenant"],
      "label": "ACI Contracts",

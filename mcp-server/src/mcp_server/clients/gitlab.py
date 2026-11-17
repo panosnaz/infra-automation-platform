@@ -225,7 +225,34 @@ class GitLabClient:
             "source": getattr(p, "source", None),
         }
 
-    def pipeline(self, pipeline_id: int) -> dict | None:
+    # Since 2026-11-17 every run is a parent pipeline (root .gitlab-ci.yml) that
+    # holds no job of its own: it starts one child pipeline per domain, through
+    # trigger jobs named after the domain ("aci", "evpn"). The child holds the
+    # jobs, the approval gate and the real status; the parent stays "running"
+    # while its child waits at the gate, and GitLab's pipeline list leaves
+    # children out. So a "run" below is the child, found through the parent's
+    # trigger jobs, and each run says its `domain`. A pipeline from before the
+    # split has no children: it is its own run, with domain None (it held both
+    # domains' jobs).
+
+    def _children(self, project, pipeline_id: int) -> list[dict]:
+        """The child pipelines a parent started, newest first; [] for any other pipeline."""
+        try:
+            bridges = project.pipelines.get(pipeline_id, lazy=True).bridges.list(get_all=True)
+        except Exception as exc:  # noqa: BLE001
+            raise GitLabError(f"could not list the child pipelines of pipeline {pipeline_id}: {exc}") from exc
+        children = []
+        for bridge in bridges:
+            down = getattr(bridge, "downstream_pipeline", None)
+            if down:
+                children.append({"id": down["id"], "status": down["status"], "web_url": down.get("web_url"),
+                                 "ref": down.get("ref"), "sha": down.get("sha"), "domain": bridge.name,
+                                 "parent_id": pipeline_id})
+        return sorted(children, key=lambda c: c["id"], reverse=True)
+
+    def pipeline(self, pipeline_id: int, domain: str | None = None) -> dict | None:
+        """One pipeline. With `domain`, a parent's id resolves to that domain's child pipeline
+        (None when the parent started no such child); any other pipeline is returned as it is."""
         try:
             project = self._client.projects.get(self._project_id)
             p = project.pipelines.get(pipeline_id)
@@ -233,6 +260,10 @@ class GitLabClient:
             return None
         except Exception as exc:  # noqa: BLE001
             raise GitLabError(f"GitLab unreachable or auth failed: {exc}") from exc
+        if domain is not None:
+            children = self._children(project, p.id)
+            if children:
+                return next((c for c in children if c["domain"] == domain), None)
         return {
             "id": p.id,
             "status": p.status,
@@ -241,42 +272,53 @@ class GitLabClient:
             "sha": p.sha,
         }
 
-    def latest_run_pipeline(self) -> dict | None:
-        """Most recent pipeline that actually ran jobs.
+    def _runs(self, limit: int):
+        """Pipelines that ran jobs, newest first: each parent's children, or a pre-split pipeline itself.
 
-        `latest_pipeline()` is usually the generator's own `[skip ci]` commit,
-        which GitLab records as a pipeline with status `skipped` and no jobs.
+        Skipped pipelines are left out: the generator's own `[skip ci]` commit is
+        recorded as a pipeline with status `skipped` and no jobs.
         """
-        project = self._project()
-        try:
-            pipelines = project.pipelines.list(per_page=20, order_by="id", sort="desc", get_all=False)
-        except Exception as exc:  # noqa: BLE001
-            raise GitLabError(f"GitLab pipeline listing failed: {exc}") from exc
-        for p in pipelines:
-            if p.status != "skipped":
-                return {"id": p.id, "status": p.status, "web_url": p.web_url, "ref": p.ref, "sha": p.sha}
-        return None
-
-    def recent_run_pipelines(self, limit: int = 20) -> list[dict]:
-        """Newest pipelines that ran jobs (not the generator's [skip ci] ones), newest first."""
         project = self._project()
         try:
             pipelines = project.pipelines.list(per_page=limit, order_by="id", sort="desc", get_all=False)
         except Exception as exc:  # noqa: BLE001
             raise GitLabError(f"GitLab pipeline listing failed: {exc}") from exc
-        return [{"id": p.id, "status": p.status, "web_url": p.web_url, "ref": p.ref, "sha": p.sha}
-                for p in pipelines if p.status != "skipped"]
+        for p in pipelines:
+            if p.status == "skipped":
+                continue
+            children = self._children(project, p.id)
+            if children:
+                yield from (c for c in children if c["status"] != "skipped")
+            else:
+                yield {"id": p.id, "status": p.status, "web_url": p.web_url, "ref": p.ref, "sha": p.sha,
+                       "domain": None}
+
+    @staticmethod
+    def _of(domain: str | None, run: dict) -> bool:
+        """A pre-split pipeline (domain None) held every domain's jobs, so it counts for each."""
+        return domain is None or run.get("domain") in (domain, None)
+
+    def latest_run_pipeline(self, domain: str | None = None) -> dict | None:
+        """Most recent run (of `domain`, when given). See _runs."""
+        return next((r for r in self._runs(20) if self._of(domain, r)), None)
+
+    def recent_run_pipelines(self, limit: int = 20, domain: str | None = None) -> list[dict]:
+        """Runs among the newest `limit` pipelines (of `domain`, when given), newest first."""
+        return [r for r in self._runs(limit) if self._of(domain, r)]
 
     def pipeline_jobs(self, pipeline_id: int) -> list[dict]:
+        """A pipeline's jobs; for a parent, its children's jobs (job names differ per domain)."""
         project = self._project()
-        try:
-            jobs = project.pipelines.get(pipeline_id, lazy=True).jobs.list(get_all=True)
-        except Exception as exc:  # noqa: BLE001
-            raise GitLabError(f"could not list jobs of pipeline {pipeline_id}: {exc}") from exc
-        return sorted(
-            ({"id": j.id, "name": j.name, "stage": j.stage, "status": j.status, "web_url": j.web_url} for j in jobs),
-            key=lambda j: j["id"],
-        )
+        ids = [pipeline_id] + [c["id"] for c in self._children(project, pipeline_id)]
+        out = []
+        for pid in ids:
+            try:
+                jobs = project.pipelines.get(pid, lazy=True).jobs.list(get_all=True)
+            except Exception as exc:  # noqa: BLE001
+                raise GitLabError(f"could not list jobs of pipeline {pid}: {exc}") from exc
+            out += [{"id": j.id, "name": j.name, "stage": j.stage, "status": j.status, "web_url": j.web_url}
+                    for j in jobs]
+        return sorted(out, key=lambda j: j["id"])
 
     def job_trace(self, job_id: int) -> str:
         project = self._project()
