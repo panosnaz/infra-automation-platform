@@ -243,14 +243,19 @@ def test_live_verified_tools_match_the_documented_count():
 
     149 -> 150 and unit-tested 29 -> 30 on 2026-11-17: create_whole_l3out, one
     whole L3Out in one Nautobot write (adoption of a hand-made L3Out uses it).
+
+    Live 120 -> 121 and unit-tested 30 -> 29 the same day: called over the real
+    MCP protocol by adopt_gui_change for a throwaway hand-made L3Out (pipelines
+    174, 175, 178: one write, labels only applied, then pruned; faults 25 at
+    the end).
     """
     import mcp_server.tools.aci  # noqa: F401
     import mcp_server.tools.evpn  # noqa: F401
     import mcp_server.tools.generic  # noqa: F401
     from mcp_server.tools.registry import registry
 
-    assert len(registry.by_evidence("live-verified")) == 120
-    assert len(registry.by_evidence("unit-tested")) == 30
+    assert len(registry.by_evidence("live-verified")) == 121
+    assert len(registry.by_evidence("unit-tested")) == 29
     assert len(registry.catalogue()) == 150
 
 

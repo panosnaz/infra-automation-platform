@@ -4,12 +4,12 @@ description: "Proposed scope for adopting an L3Out someone built by hand on the 
 ms.date: "2026-11-17"
 type: architecture
 domain: cisco_aci
-status: proposed
+status: built
 tags: [adoption, l3out, ansible, nautobot]
 ---
 # Adopting a whole hand-made L3Out: scope
 
-**Status: proposed, not built.** This page sets the scope before any code is written. It extends
+**Status: built and live-verified on 2026-11-17** (see "Built" at the end). It extends
 the approved adoption of [ADR-023](../adr/ADR-023-Config-Ownership-Per-ACI-Class.md) (step 3, "what can
 be adopted") from single objects and whole contracts to a whole L3Out.
 
@@ -150,11 +150,11 @@ Each of these is refused with its reason in the report. Each could be a later st
 
 ## Secrets
 
-The APIC never returns a BGP peer password or an OSPF key, so the report can't see them. A peer
-that has a password keeps it on the APIC, outside Nautobot, after adoption. Nautobot has no place
-for a peer password today. The proposal will therefore say "if this peer uses a password, it stays
-on the APIC only", and the approver accepts that when approving. OSPF authentication on the
-interface is visible (`authType`) and is refused unless it is `none`.
+The APIC never returns a BGP peer password or an OSPF key, so the report can't see them. Decided
+2026-11-17: Nautobot stores a **reference** to each peer's password (`password_ref`), never the
+password, which is in Vault; the approver may name the reference when adopting
+(`bgp_password_refs`). See [the runbook](../runbooks/ACI-BGP-Peer-Passwords.md). OSPF authentication
+on the interface is visible (`authType`) and is refused unless it is `none`.
 
 ## How it will be tested
 
@@ -169,8 +169,19 @@ interface is visible (`authType`) and is refused unless it is `none`.
   plans the owner label only and is applied; the L3Out is then removed from Nautobot and the
   following pipeline's prune deletes exactly it. Fault counts must not change at any step.
 
-## Decisions for the reviewer
+## Decided (2026-11-17)
 
-1. **One new tool (`create_whole_l3out`, recommended) or the existing tools as ordered steps.**
-2. **BGP peer passwords:** accept "stays on the APIC only, said in the proposal", or refuse any
-   L3Out with a BGP peer until Nautobot can hold a password reference.
+1. One new tool, `create_whole_l3out`.
+2. Nautobot stores a reference to each BGP peer's password; the password stays in Vault.
+
+## Built
+
+- `drift.py`: the rebuild, the checks of step 3, and the grouping; `create_whole_l3out` (MCP), added
+  to the adoption tools; `adopt_gui_change` takes `bgp_password_refs`.
+- BGP peer passwords end to end: `password_ref` on `create_bgp_peer` and in `create_whole_l3out`, the
+  executor (`yaml_delta.py`, `apply.yml`), Vault loading (`load-vault-creds.sh`). `create_bgp_peer`
+  now replaces a peer of the same address instead of adding a second one.
+- Live-verified on a throwaway BGP L3Out (pipelines 171, 174, 175, 177, 178); the evidence is in
+  [ADR-023](../adr/ADR-023-Config-Ownership-Per-ACI-Class.md). The first live run (pipeline 171) refused
+  the L3Out on a static route's `fromPfxLen` `0`, an APIC default the object model had not shown;
+  fixed the same day. OSPF L3Outs, route control and the refusals are unit-tested only.

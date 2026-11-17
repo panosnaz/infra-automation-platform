@@ -23,7 +23,7 @@ Three evidence levels, defined in [`mcp-server/src/mcp_server/tools/registry.py`
 | `plan-verified` | The Terraform it drives produces a clean plan against the real APIC. | That the resource is actually produced or valid — a clean plan validates against the provider schema only, never live APIC state (see the OSPF fixture note below). |
 | `live-verified` | Exercised for real — over the MCP protocol against live Nautobot, and/or a genuine Terraform apply + destroy with the APIC fault delta checked. | That it is fault-free forever, or that the current session's containers are up right now — this records a session that *happened*, not a live health check. |
 
-**Live counts** (`registry.by_evidence()`, re-confirmed 2026-11-17): 150 tools total — **120 live-verified, 0 plan-verified, 30 unit-tested**. If these numbers drift from what's below, `mcp-server/tests/unit/test_registry.py::test_live_verified_tools_match_the_documented_count` will fail — that test is the drift guard.
+**Live counts** (`registry.by_evidence()`, re-confirmed 2026-11-17): 150 tools total — **121 live-verified, 0 plan-verified, 29 unit-tested**. If these numbers drift from what's below, `mcp-server/tests/unit/test_registry.py::test_live_verified_tools_match_the_documented_count` will fail — that test is the drift guard.
 
 **What cannot be set at all** — as opposed to how far it is proven — is §6, with one ID per gap.
 
@@ -31,9 +31,9 @@ Three evidence levels, defined in [`mcp-server/src/mcp_server/tools/registry.py`
 
 ---
 
-## 1. MCP Tools — all 149
+## 1. MCP Tools — all 150
 
-### Live-verified (120)
+### Live-verified (121)
 
 | # | Tool | Domain | Evidence note |
 |---|---|---|---|
@@ -154,7 +154,7 @@ Three evidence levels, defined in [`mcp-server/src/mcp_server/tools/registry.py`
 
 ### Unit-tested only (29) — reason stated per tool, not as a group
 
-Rows 144 to 149 (`list_gui_changes`, `adopt_gui_change`, `start_pipeline`, `delete_filter_entry`, `delete_contract_subject`, `remove_external_epg_subnet`) stay in this table by number but are **live-verified** since 2026-11-13.
+Rows 144 to 150 (`list_gui_changes`, `adopt_gui_change`, `start_pipeline`, `delete_filter_entry`, `delete_contract_subject`, `remove_external_epg_subnet`, `create_whole_l3out`) stay in this table by number but are **live-verified** (since 2026-11-13; row 150 since 2026-11-17).
 
 | # | Tool | Domain | Reason |
 |---|---|---|---|
@@ -193,6 +193,7 @@ Rows 144 to 149 (`list_gui_changes`, `adopt_gui_change`, `start_pipeline`, `dele
 | 147 | `delete_filter_entry` | cisco_aci | **Live-verified 2026-11-13** over the real MCP protocol against the lab Nautobot (tenant `sales`): a throwaway object was added with the existing create tool and removed with this one, the tenant's intent byte-identical afterwards; refusals wrote nothing. Nautobot only: not applied to the APIC, and no hand-made deletion has been adopted end to end with it |
 | 148 | `delete_contract_subject` | cisco_aci | **Live-verified 2026-11-13** over the real MCP protocol against the lab Nautobot (tenant `sales`): a throwaway object was added with the existing create tool and removed with this one, the tenant's intent byte-identical afterwards; refusals wrote nothing. Nautobot only: not applied to the APIC, and no hand-made deletion has been adopted end to end with it |
 | 149 | `remove_external_epg_subnet` | cisco_aci | **Live-verified 2026-11-13** over the real MCP protocol against the lab Nautobot (tenant `sales`): a throwaway object was added with the existing create tool and removed with this one, the tenant's intent byte-identical afterwards; refusals wrote nothing. Nautobot only: not applied to the APIC, and no hand-made deletion has been adopted end to end with it |
+| 150 | `create_whole_l3out` | cisco_aci | **Live-verified 2026-11-17** over the real MCP protocol on the lab VM, as the one write of `adopt_gui_change`: a throwaway L3Out built by hand on the APIC (tenant `sales`: BGP, one border leaf with a static route, an SVI, one peer with a password, one external EPG providing a contract) was reported by pipeline 174 as one proposal and written in one Nautobot write with the peer's password reference; pipeline 175 planned only the owner label on its 11 objects and applied it (faults 26 → 26, no password sent); pipeline 177 sent the password once on request (`ACI_BGP_PASSWORD_ROTATE`); removed with `delete_tenant_object`, pipeline 178 pruned exactly it (faults back to 25). Not called live on its own (outside an adoption); the schema's refusals are unit-tested only |
 
 **On row 35** (`create_fabric_device`) — the one genuinely ambiguous case. Its Nautobot write path is proven correct by direct evidence, but not through the real MCP transport, so it stays at the weaker level by design.
 

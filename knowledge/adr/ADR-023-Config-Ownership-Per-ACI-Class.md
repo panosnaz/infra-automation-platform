@@ -106,6 +106,7 @@ retyping the change in Nautobot.
    | Filter or contract deleted | `delete_tenant_object` |
    | **Whole contract added** (two-way subjects, filters already in Nautobot) | several ordered steps under one approval: `create_contract`, then `create_contract_subject` for every subject the APIC holds, then `delete_contract_subject` for the `<name>-subj` subject `create_contract` always makes (unless the APIC has a subject of that name) |
    | External-EPG subnet added / scope changed / deleted | `add_external_epg_subnet` / `set_external_epg_subnet_scope` / `remove_external_epg_subnet` |
+   | **Whole L3Out added** (BGP, OSPF or no protocol; single-port interfaces; see [the scope](../architecture/ACI-L3Out-Adoption-Scope.md)) | one `create_whole_l3out` call: one Nautobot write, one pipeline. The approver may name each BGP peer's password reference (`bgp_password_refs`); the APIC never shows a password |
    | One filter entry deleted | `delete_filter_entry` (not the filter's last entry) |
    | One filter entry edited | `create_filter_entry` with the entry as the APIC holds it (replaces in place) |
    | One subject deleted | `delete_contract_subject` (not the contract's last subject) |
@@ -113,8 +114,10 @@ retyping the change in Nautobot.
 
    Reported with the reason, not offered: anything the Ansible executor could not then run
    (port-channel, vPC and FEX static paths; entries with several TCP flags or DSCP; a subject with a
-   target DSCP), because adopting it would stop every later pipeline; and
-   a whole hand-made L3Out, which is not built. A hand-made contract is adopted whole or not at
+   target DSCP), because adopting it would stop every later pipeline. A hand-made L3Out is
+   adopted whole or not at all, like a contract: any object, setting (other than its APIC default)
+   or reference Nautobot cannot hold, or anything the executor would refuse, refuses all of it
+   with the first reason. A hand-made contract is adopted whole or not at
    all: one subject that cannot be adopted (one-way, service graph, target DSCP, a filter that is
    not in Nautobot, a subject the report does not list as hand-made) refuses the whole contract and
    says why; its subjects are never offered one by one. A hand-made object inside a hand-made EPG
@@ -122,7 +125,7 @@ retyping the change in Nautobot.
 4. **Approve and write.** `list_gui_changes` shows the report; `adopt_gui_change` takes one
    difference id, the pipeline it came from and **the approver's name**, and calls exactly the
    proposed tool. It refuses a report-only difference, a newer pipeline, an already applied
-   pipeline, a tool outside its fixed list of twenty, a VLAN ID where none is needed (or none
+   pipeline, a tool outside its fixed list of twenty-one, a VLAN ID where none is needed (or none
    where one is), and arguments that do not pass that tool's schema:
    the report is a pipeline artifact and is treated as input, not as an instruction.
 5. **The normal run follows** the Nautobot write: same policy check, same approval gate.
@@ -280,10 +283,36 @@ The executor **refuses** a YAML that contains any of these, rather than skipping
   and pipeline 160 still followed a result write. **Live-verified 2026-11-17:** pipeline 166 (gate
   cancelled, nothing applied) ran `write_results`, tenant `sales` was updated, Nautobot fired the
   webhook, GitLab answered "Pipeline filtered out by workflow rules", and no pipeline followed.
-- Customer isolation for more than one customer; for approved adoption: a whole hand-made L3Out
-  (node and interface profiles, peers, routing: the reverse of the whole L3Out generator; scope
-  proposed 2026-11-17 in [ACI-L3Out-Adoption-Scope.md](../architecture/ACI-L3Out-Adoption-Scope.md), not built). The cases added on 2026-11-13 (an entry, subject or
+- Customer isolation for more than one customer; for approved adoption: hand-made parts inside an
+  L3Out Nautobot already declares, and an L3Out changed or deleted by hand (a whole hand-made
+  L3Out is adoptable since 2026-11-17, see the last section). The cases added on 2026-11-13 (an entry, subject or
   external subnet deleted by hand; an entry or subject edited by hand) are unit-tested as adoptions:
   the three new removal tools were run over the real MCP protocol against Nautobot (add, remove,
   intent byte-identical; refusals wrote nothing), but no such hand-made change has been reported
   and adopted end to end.
+
+## A whole hand-made L3Out, and BGP peer passwords (2026-11-17)
+
+Scope and design: [ACI-L3Out-Adoption-Scope.md](../architecture/ACI-L3Out-Adoption-Scope.md). The
+report reads the L3Out's whole subtree once and rebuilds it in the shape Nautobot stores
+(`drift._l3out_rebuild`). It refuses all of it when any object or non-default setting has no place in
+Nautobot, when a VRF, L3 domain, contract, match rule or OSPF policy it names is not in Nautobot, when
+something inside already carries the platform's label, or when the executor's own checks
+(`desired.build`) would refuse it. Otherwise it proposes one `create_whole_l3out` call, and every object
+inside is listed as "adopted together with its L3Out". The APIC defaults are taken from live reads
+(the lab's two L3Outs; a static route's `fromPfxLen` / `toPfxLen` `0` and a next hop's `unspecified`
+preference were found by the first live run, pipeline 171, which refused the L3Out on them).
+
+BGP peer passwords: Nautobot holds `password_ref` on a peer, Vault holds the password
+(`bgp_peer_passwords`), and `apply.yml` sends it in a hidden task only to a peer that does not exist
+yet or whose reference is in `ACI_BGP_PASSWORD_ROTATE` ([runbook](../runbooks/ACI-BGP-Peer-Passwords.md)).
+`cisco.aci` reports a change whenever a password is sent, so it is never sent on every run.
+
+| Date | What | Result | Level |
+|---|---|---|---|
+| 2026-11-17 | Rebuild of the lab's two L3Outs from a read-only APIC capture (`tests/unit/fixtures/l3out-apic-2026-11-17.json`) | Both equal to Nautobot's entries (an empty description and the free `interface_key` label aside) | unit-tested on live data |
+| 2026-11-17 | **Whole hand-made L3Out, end to end** (tenant `sales`, shared VM): a throwaway BGP L3Out built by hand on the APIC (one border leaf with a static route, an SVI on eth1/9, a peer with a password from Vault, an external EPG providing `FileServices_Ct`); faults 25 → 26 from building it (F1298, the simulator's "node cannot deploy" kind) | Pipeline 174: one proposal, 10 inner objects "adopted together with its L3Out". `adopt_gui_change` over the real MCP protocol, approver named, the peer mapped to its reference: one Nautobot write. Pipeline 175 (from the webhook): Terraform "No changes", prune 0, report 0 differences, the password task skipped; applied: 11 owner labels, faults 26 → 26, `pyats_verify` passed. Pipeline 177 with `ACI_BGP_PASSWORD_ROTATE`: the only change in the whole run was the hidden password task; applied, faults 26 → 26; the password value found 0 times in the job logs. `delete_tenant_object`, pipeline 178: the prune deleted exactly the L3Out, faults back to 25 | **live-verified (detect + adopt + apply + rotate + prune)** for this L3Out |
+| 2026-11-17 | Every refusal, a peer created with a password (sent at create), a reference missing from Vault | Unit tests (`test_l3out_adoption.py`); the playbook's expressions also run against fake data in the CI image | unit-tested |
+
+Not checkable here: whether a BGP session comes up with the password (no switches; the APIC never
+returns a password, and resending the same one leaves no audit record).

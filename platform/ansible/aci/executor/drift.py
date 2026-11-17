@@ -39,8 +39,8 @@ ANSIBLE_CALLBACK_RESULT_FORMAT=json and ANSIBLE_CALLBACK_FORMAT_PRETTY=false (on
 
 EVIDENCE: live-verified 2026-11-13 for an added BD subnet and a changed EPG description (pipelines
 102, 103, 105; Evidence-Matrix.md) and 2026-11-14 for a whole hand-made contract (pipelines 139,
-145, 147). The other classes, `deleted`, and the last-apply rule are
-unit-tested only.
+145, 147) and 2026-11-17 for a whole hand-made BGP L3Out (pipelines 174, 175, 178). The other
+classes, `deleted`, the L3Out refusals and the last-apply rule are unit-tested only.
 """
 from __future__ import annotations
 
