@@ -45,6 +45,34 @@ that does not create a webhook pipeline when **only** those four result fields c
 - `tests/unit/test_results_webhook_loop.py` fails if `write_results.py` writes a field the rule does not
   name, or the other way round.
 
+## Which domain a tenant change starts (since 2026-11-17)
+
+The root `.gitlab-ci.yml` starts one child pipeline per domain; the webhook decides by the tenant's name
+in `ENTITY_NAME`:
+
+- a tenant named `EVPN:...` starts only the EVPN pipeline;
+- every other tenant (`ACI:...`, or a bare name such as `sales`) starts only the ACI pipeline.
+
+In GitLab the webhook's pipeline is a parent with one trigger job; the jobs and the approval gate are in
+its child pipeline. The parent shows `running` while the child waits at the gate. The full routing table
+is in ADR-021 §24.
+
+## What the result fields say
+
+`write_results.py` sets `validation_status` on each tenant of the run:
+
+| Value | Meaning |
+|---|---|
+| `stable` | the verification job passed |
+| `failed` | it failed, or a job before it failed |
+| `not_applied` | the approval gate was cancelled: nothing was applied (until 2026-11-17 this was recorded as `failed`) |
+| `unknown` | the job statuses could not be read |
+
+**To decline a change, cancel the `terraform_apply` job, not the pipeline.** Cancelling the pipeline
+leaves the manual gate approvable (GitLab does not cancel a waiting manual job) and cancels
+`write_results`, so nothing is recorded. Cancelling the gate job lets `write_results` run and record
+`not_applied`.
+
 ## Installing or changing the template
 
 1. Read the current template and keep a copy (Nautobot UI: Extensibility > Webhooks, or

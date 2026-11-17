@@ -23,7 +23,7 @@ last_updated: 2026-08-26
 - A real bug found: `nxos_feature`'s `terraform destroy` doesn't actually revert device state. Genuinely fixed (§15) with a destroy-time provisioner that issues the real NX-API revert commands directly, since the provider itself has no attribute-level fix available.
 
 **What's still open, and why (the short version):**
-- **The EVPN pipeline is now included from the root `.gitlab-ci.yml`** (§20) — every job works and is live-verified; not yet confirmed via an actual live GitLab pipeline run triggered by a real push (a separate, worthwhile follow-up check, not a known problem).
+- **The EVPN pipeline runs as its own child pipeline since 2026-11-17** (§24), separate from ACI's. On the lab VM it stops at `evpn_policy_check` because that Nautobot holds no EVPN intent, and `evpn_generate_nac` has never run the EVPN generator (§24, "Found, not fixed").
 
 **If you're picking this up next**, read §22 (Terraform state persistence) and §23 (BGP neighbor/peer configuration, the last deliberately-out-of-scope piece, now closed) for the most actionable recent history, and check [`Platform-Status-and-Pending-Items.md`](../architecture/Platform-Status-and-Pending-Items.md) for the always-current summary of what's pending across the whole platform, not just this ADR.
 
@@ -412,6 +412,102 @@ Closed the "deliberately NOT included" scope limit `nxos_bgp` had documented sin
 - `cml-terraform-run.sh`/`load-vault-evpn-tf-creds.sh` updated to pass `device_name` through to Terraform (derived from `EVPN_TARGET_DEVICE`), and `TF_VAR_bgp_asn` is no longer forced to a placeholder. `STATE_SLUG` (the persisted-state directory key from §22) is now also keyed by device name, not just the Terraform subdirectory, since this module manages one device per apply and two devices sharing a subdirectory must not collide on the same persisted state.
 
 **Live-verified end-to-end against all 4 real devices**: applied via the full production relay path (`cml-terraform-run.sh`, not a shortcut), confirmed via `show bgp l2vpn evpn summary` that **all 5 real BGP/EVPN sessions across the fabric are `Up` and exchanging routes** (non-zero `PfxRcd`/Type-2/Type-3 route counts on the site-local sessions; the multi-site session already had traffic from its prior established state). `DC1-Leaf`'s earlier wrong `remote_asn` (from before the day-0-design discovery) was corrected via a real Terraform in-place `update` (`0 added, 1 changed, 0 destroyed`) using the exact same persisted-state mechanism proven in §22 — a genuine, useful confirmation that §22's fix works for iterative real-world corrections, not just first-time applies.
+
+## 24. EVPN gets its own pipeline; its validation and result write fixed (2026-11-17)
+
+**Why.** Since §20 both domains' jobs ran in one pipeline on every event. An EVPN failure therefore turned
+an ACI-only change red. Lab pipeline 152 (a push) had every ACI job green and `evpn_validate_nac` red, so
+GitLab showed the pipeline as failed. ACI and EVPN are separate projects on one platform, and they must
+not share a run.
+
+**What changed.**
+
+- **The root `.gitlab-ci.yml` is a router.** It runs no job of its own and starts one child pipeline per
+  domain (`trigger: include`, `strategy: depend`, pipeline variables forwarded). Each child has its own
+  jobs, status, approval gate and result write. The stage templates stay shared
+  (`pipelines/includes/common.gitlab-ci.yml`), so the point of this ADR, one mechanism for every domain,
+  still holds.
+- **Which domain runs:**
+
+  | Event | Domain |
+  |---|---|
+  | `DOMAIN=aci`, `evpn` or `all` (set by hand on "Run pipeline" or a trigger) | exactly that; any other value runs nothing |
+  | Nautobot webhook | EVPN for an `EVPN:` tenant, ACI for every other tenant |
+  | Push | by the paths changed: shared files (pipeline templates, CI scripts, generator package) run both; documentation, MCP server and reasoning changes run nothing |
+  | Schedule, the MCP tool `start_pipeline`, "Run pipeline" without `DOMAIN` | ACI |
+
+  `tests/unit/test_domain_pipelines.py` evaluates these rules the way GitLab does, for every row.
+- **A child pipeline's own `CI_PIPELINE_SOURCE` is `parent_pipeline`.** So the router passes the real
+  source as `UPSTREAM_PIPELINE_SOURCE`, and the scheduled dry run's rules check both variables.
+- **`validate_nac.py` has an EVPN check**, chosen by the domain argument. It checks the
+  `fabric` shape: at least one device, unique names, AS numbers, roles (`leaf`, `spine`,
+  `border-leaf`), BGP peer addresses and remote AS numbers, VLAN ids, and VNIs that are in range and
+  unique across L2 and L3. Before this, the ACI check ran on the EVPN file and failed every time
+  ("missing the top-level 'apic' key"). Seen in every pipeline since at least 2026-09-12.
+- **`write_results.py` works per domain.**
+  - EVPN reads `fabric.tenants` and the `EVPN:` prefix, with no bare-name fallback (a bare name could be an
+    ACI tenant). It takes its status from `evpn_pyats_verify`.
+  - Before, `evpn_write_results` read `apic.tenants` from the EVPN file, so it never wrote anything. Had it
+    found a tenant, it would have taken ACI's `pyats_verify` status.
+  - Both domains now record `not_applied` instead of `failed` when the approval gate was cancelled or
+    never approved.
+- **The MCP server's GitLab client knows about child pipelines.**
+  - GitLab 17.2 leaves child pipelines out of the normal pipeline list, and a parent stays `running`
+    while its child waits at the gate. So a "run" is now the child, found through the parent's trigger
+    jobs. A pipeline from before the split is its own run.
+  - The ACI tools (`list_gui_changes`, `adopt_gui_change`, `get_plan_changes`, `get_generated_intent`,
+    `start_pipeline`) read only ACI runs. A parent's id resolves to its ACI child.
+
+**Live on the lab VM (2026-11-17).**
+
+- **A push of this change (pipeline 182)** started both children, because it changed shared files.
+  - The ACI child (184) planned and stopped at its gate.
+  - The EVPN child (185) passed the new validation ("4 device(s) … 0 tenant(s)") and then failed on its
+    own at `evpn_policy_check`.
+  - The parent showed `running` while 184 waited, as expected.
+- **The same push to the VM's `main` used `git push -o ci.skip`** (pipeline 183, skipped).
+- **Over the real MCP protocol, before anything was cancelled:**
+  - `get_plan_changes` and `list_gui_changes` picked the ACI child 184 by default.
+  - `get_pipeline_report` on the parent 182 reported its child's gate waiting.
+  - `get_generated_intent` with the parent's id read 184's artifact.
+- **Three triggers with the webhook's own variables:**
+  - tenant `sales` started only an ACI child (parent 186, child 188);
+  - tenant `EVPN:check` started only an EVPN child (parent 187, child 189);
+  - a result-only change was filtered out by the workflow rule.
+- **Declining a change.** Cancelling the whole pipeline 184 cancelled every job after the gate, including
+  `write_results` (a retry of it was then skipped), and left the gate itself approvable: GitLab does not
+  cancel a waiting manual job. The gate job was then cancelled too, so no stale gate is left. To decline
+  a change, cancel the `terraform_apply` job, not the pipeline. Done that way on child 188: the later jobs were skipped,
+  `write_results` ran, and Nautobot's tenant `sales` showed `validation_status: not_applied`, `last_pipeline_id: 188`
+  (it was `stable` from pipeline 178). No pipeline followed that result write.
+- **Parent status.** With `strategy: depend` a parent takes the worse of its children's results. A push that touches
+  shared files runs both domains, so its parent row is red when either child fails (182: EVPN failed, ACI
+  cancelled). Each child keeps its own status, and every other event starts only one domain.
+- **A child cancelled at the pipeline level can leave its parent stuck.** After the pipeline-level cancel of 184, parent
+  182's `aci` trigger job stayed `pending` and the parent `running` until the parent was cancelled too. Cancelling
+  only the gate job (188) kept parent 186 in step.
+- No apply ran, so no APIC fault check was needed.
+
+**Found, not fixed (needs a decision).**
+
+- **The Nautobot worker that sends the webhook is being killed for memory.** On the lab VM,
+  `…-isolated-celery-worker-1` had restarted 185 times; in two hours the kernel killed it 6 times
+  ("Memory cgroup out of memory", 2 GB container limit) and it started cleanly once. Webhook
+  pipelines start late or wait for the next good start: the most likely cause of the nine-minute
+  delay of pipeline 175 on 2026-11-17. Not changed: a Compose change on the shared VM.
+
+- **`evpn_policy_check` refuses a fabric with no tenants** ("no tenants found in domain_intent"). The lab
+  VM's Nautobot holds no EVPN tenants and no EVPN devices. So the EVPN pipeline on the VM stops there,
+  truthfully, in its own pipeline.
+- **`evpn_generate_nac` has never run the EVPN generator.** The shared `.generate_nac` template calls
+  `generate_aci.py`, which writes `tenants.yaml` into `platform/netascode/evpn/` and leaves the committed
+  `fabric.yaml` as it is. So EVPN's pipeline has validated and planned that committed file, not
+  Nautobot.
+  - Switching the template to `generate_evpn.py` is a one-line variable.
+  - But on the VM, where Nautobot holds no EVPN intent, its first run would commit an empty `fabric.yaml`
+    over the current one.
+  - Load the EVPN intent into that Nautobot first, or decide that the committed file stays the source
+    until then.
 
 ---
 
