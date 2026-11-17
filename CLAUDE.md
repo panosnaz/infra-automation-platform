@@ -103,7 +103,7 @@ To rebuild a fabric from Nautobot (wipe the APIC, regenerate, re-apply), follow 
 | `tests/pyats/aci/` | pyATS validation tests |
 | `tests/unit/` | Generator unit tests |
 | `tests/integration/` | Live-lab integration smoke tests |
-| `pipelines/` | GitLab CI — `pipelines/includes/common.gitlab-ci.yml` (shared hidden job templates), `pipelines/aci.gitlab-ci.yml` and `pipelines/evpn.gitlab-ci.yml` (one per domain). The root `.gitlab-ci.yml` is a router that starts each domain as its own child pipeline (webhook by tenant prefix, push by changed paths, `DOMAIN=aci\|evpn\|all` by hand); see ADR-021 §24. Approve or decline in the child: to decline, cancel the `terraform_apply` job, not the pipeline |
+| `pipelines/` | GitLab CI — `pipelines/includes/common.gitlab-ci.yml` (shared hidden job templates), `pipelines/aci.gitlab-ci.yml` and `pipelines/evpn.gitlab-ci.yml` (one per domain). The root `.gitlab-ci.yml` is a router that starts each domain as its own child pipeline (webhook by tenant prefix; push by changed paths, ACI only while EVPN is dormant; `DOMAIN=aci\|evpn\|all` by hand); see ADR-021 §24. Approve or decline in the child: to decline, cancel the `terraform_apply` job, not the pipeline |
 | `docker/` | All lab infrastructure (Nautobot, Vault, GitLab, GitLab Runner, OPA, Prometheus/Grafana/Loki, MinIO, Traefik) as Compose stacks |
 | `knowledge/adr/` | Architecture Decision Records |
 

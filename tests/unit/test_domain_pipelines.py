@@ -126,19 +126,21 @@ WEBHOOK = {"CI_PIPELINE_SOURCE": "trigger", "TRIGGER_SOURCE": "nautobot_webhook"
     ({"CI_PIPELINE_SOURCE": "web", "DOMAIN": "acii"}, [], set()),  # a typo runs nothing rather than guess
     ({"CI_PIPELINE_SOURCE": "trigger", "TRIGGER_SOURCE": "nautobot_webhook", "ENTITY_NAME": "ACI:sales",
       "DOMAIN": "evpn"}, [], {"evpn"}),
-    # a push: by the paths it changed
+    # a push: ACI by the paths it changed; never EVPN while EVPN is dormant (ADR-021 section 24)
     ({"CI_PIPELINE_SOURCE": "push"}, ["platform/terraform/aci/main.tf"], {"aci"}),
     ({"CI_PIPELINE_SOURCE": "push"}, ["platform/ansible/aci/executor/drift.py"], {"aci"}),
-    ({"CI_PIPELINE_SOURCE": "push"}, ["platform/terraform/evpn/main.tf"], {"evpn"}),
-    ({"CI_PIPELINE_SOURCE": "push"}, ["pipelines/scripts/cml-jump-relay.sh"], {"evpn"}),
-    ({"CI_PIPELINE_SOURCE": "push"}, ["platform/python/generate_evpn.py"], {"evpn"}),
-    ({"CI_PIPELINE_SOURCE": "push"}, ["platform/workflows/scripts/validate_nac.py"], {"aci", "evpn"}),
-    ({"CI_PIPELINE_SOURCE": "push"}, ["pipelines/includes/common.gitlab-ci.yml"], {"aci", "evpn"}),
-    ({"CI_PIPELINE_SOURCE": "push"}, [".gitlab-ci.yml"], {"aci", "evpn"}),
-    ({"CI_PIPELINE_SOURCE": "push"}, ["platform/terraform/aci/main.tf", "pipelines/evpn.gitlab-ci.yml"], {"aci", "evpn"}),
+    ({"CI_PIPELINE_SOURCE": "push"}, ["platform/terraform/evpn/main.tf"], set()),
+    ({"CI_PIPELINE_SOURCE": "push"}, ["pipelines/scripts/cml-jump-relay.sh"], set()),
+    ({"CI_PIPELINE_SOURCE": "push"}, ["platform/python/generate_evpn.py"], set()),
+    ({"CI_PIPELINE_SOURCE": "push"}, ["platform/workflows/scripts/validate_nac.py"], {"aci"}),
+    ({"CI_PIPELINE_SOURCE": "push"}, ["pipelines/includes/common.gitlab-ci.yml"], {"aci"}),
+    ({"CI_PIPELINE_SOURCE": "push"}, [".gitlab-ci.yml"], {"aci"}),
+    ({"CI_PIPELINE_SOURCE": "push"}, ["platform/terraform/aci/main.tf", "pipelines/evpn.gitlab-ci.yml"], {"aci"}),
     ({"CI_PIPELINE_SOURCE": "push"}, ["knowledge/adr/ADR-021-VXLAN-EVPN-Domain-Expansion.md"], set()),
     ({"CI_PIPELINE_SOURCE": "push"}, ["mcp-server/src/mcp_server/clients/gitlab.py", "CLAUDE.md"], set()),
+    # asked for: EVPN runs
     ({"CI_PIPELINE_SOURCE": "push", "DOMAIN": "evpn"}, ["platform/terraform/aci/main.tf"], {"evpn"}),
+    ({"CI_PIPELINE_SOURCE": "push", "DOMAIN": "all"}, ["platform/terraform/evpn/main.tf"], {"aci", "evpn"}),
 ])
 def test_each_event_starts_the_domains_it_concerns(env, changed, expected):
     assert _routed(env, changed) == expected
@@ -149,26 +151,43 @@ def _tracked(directory: str) -> list[str]:
             if p.is_file() and "__pycache__" not in p.parts]
 
 
-@pytest.mark.parametrize("domain, directories", [
-    ("aci", ["platform/terraform/aci", "platform/ansible/aci", "platform/netascode/aci", "tests/pyats/aci",
-             "docker/platform-api/policy/cisco_aci"]),
-    ("evpn", ["platform/terraform/evpn", "platform/ansible/evpn", "platform/netascode/evpn", "tests/pyats/evpn",
-              "docker/platform-api/policy/vxlan_evpn", "pipelines/scripts"]),
-])
-def test_a_push_to_one_domains_files_starts_only_that_domain(domain, directories):
-    files = [f for d in directories for f in _tracked(d)]
-    assert files, directories
+_DOMAIN_DIRS = {
+    "aci": ["platform/terraform/aci", "platform/ansible/aci", "platform/netascode/aci", "tests/pyats/aci",
+            "docker/platform-api/policy/cisco_aci"],
+    "evpn": ["platform/terraform/evpn", "platform/ansible/evpn", "platform/netascode/evpn", "tests/pyats/evpn",
+             "docker/platform-api/policy/vxlan_evpn", "pipelines/scripts"],
+}
+
+
+def _matches(patterns: list[str], f: str) -> bool:
+    return any(_glob(p).match(f) for p in patterns)
+
+
+def test_a_push_to_acis_files_starts_only_aci():
+    files = [f for d in _DOMAIN_DIRS["aci"] for f in _tracked(d)]
+    assert files
     for f in files:
-        assert _routed({"CI_PIPELINE_SOURCE": "push"}, [f]) == {domain}, f
+        assert _routed({"CI_PIPELINE_SOURCE": "push"}, [f]) == {"aci"}, f
 
 
-def test_every_file_a_domain_pipeline_names_is_routed_to_it():
-    """A file the domain's pipeline file itself names must start that domain when pushed."""
-    for domain, path in DOMAINS.items():
-        assert _routed({"CI_PIPELINE_SOURCE": "push"}, [path]) == {domain}
-        text = (ROOT / path).read_text(encoding="utf-8")
-        for script in sorted(set(re.findall(r"((?:pipelines/scripts|platform/workflows/scripts)/[\w.-]+)", text))):
-            assert domain in _routed({"CI_PIPELINE_SOURCE": "push"}, [script]), (domain, script)
+def test_no_push_starts_evpn_while_it_is_dormant():
+    """Decided 2026-11-17: EVPN runs only when asked for (an EVPN: tenant, or DOMAIN=evpn|all)."""
+    assert not any("changes" in rule for rule in ROUTER["evpn"]["rules"])
+    files = [f for d in _DOMAIN_DIRS["evpn"] for f in _tracked(d)] + [DOMAINS["evpn"], ".gitlab-ci.yml"]
+    for f in files:
+        assert "evpn" not in _routed({"CI_PIPELINE_SOURCE": "push"}, [f]), f
+
+
+@pytest.mark.parametrize("domain", list(DOMAINS))
+def test_each_domains_path_list_covers_its_own_files_and_not_the_others(domain):
+    """The lists that decide push runs. EVPN's is unused while it is dormant and kept accurate for its revival."""
+    own, other = ROUTER[f".{domain}_paths"], ROUTER[f".{'evpn' if domain == 'aci' else 'aci'}_paths"]
+    for f in [f for d in _DOMAIN_DIRS[domain] for f in _tracked(d)] + [DOMAINS[domain]]:
+        assert _matches(own, f), (domain, f)
+        assert not _matches(other, f), (domain, f)
+    text = (ROOT / DOMAINS[domain]).read_text(encoding="utf-8")
+    for script in set(re.findall(r"((?:pipelines/scripts|platform/workflows/scripts)/[\w.-]+)", text)):
+        assert _matches(own, script), (domain, script)
 
 
 @pytest.mark.parametrize("name", list(DOMAINS))

@@ -433,7 +433,7 @@ not share a run.
   |---|---|
   | `DOMAIN=aci`, `evpn` or `all` (set by hand on "Run pipeline" or a trigger) | exactly that; any other value runs nothing |
   | Nautobot webhook | EVPN for an `EVPN:` tenant, ACI for every other tenant |
-  | Push | by the paths changed: shared files (pipeline templates, CI scripts, generator package) run both; documentation, MCP server and reasoning changes run nothing |
+  | Push | ACI when it changed ACI or shared files (pipeline templates, CI scripts, generator package); documentation, MCP server and reasoning changes run nothing. **Never EVPN while EVPN is dormant** (decided 2026-11-17, below); until then a shared-file push ran both |
   | Schedule, the MCP tool `start_pipeline`, "Run pipeline" without `DOMAIN` | ACI |
 
   `tests/unit/test_domain_pipelines.py` evaluates these rules the way GitLab does, for every row.
@@ -482,7 +482,8 @@ not share a run.
   (it was `stable` from pipeline 178). No pipeline followed that result write.
 - **Parent status.** With `strategy: depend` a parent takes the worse of its children's results. A push that touches
   shared files runs both domains, so its parent row is red when either child fails (182: EVPN failed, ACI
-  cancelled). Each child keeps its own status, and every other event starts only one domain.
+  cancelled). Each child keeps its own status, and every other event starts only one domain. Since a push no
+  longer starts EVPN (decided the same day, below), only `DOMAIN=all` starts both.
 - **A child cancelled at the pipeline level can leave its parent stuck.** After the pipeline-level cancel of 184, parent
   182's `aci` trigger job stayed `pending` and the parent `running` until the parent was cancelled too. Cancelling
   only the gate job (188) kept parent 186 in step.
@@ -513,7 +514,10 @@ not share a run.
 
 - **The EVPN policy is kept as it is.** A fabric without tenants is refused, so EVPN runs stop at
   `evpn_policy_check` and show red. Since the split this affects only EVPN's own pipeline. A push that
-  touches shared files still starts it, and that push's parent pipeline then shows red too.
+  touches shared files no longer starts it (next point).
+- **EVPN runs only when asked for:** a change to an `EVPN:` tenant, or `DOMAIN=evpn` / `all`. A push no longer
+  starts it, so a change to shared files no longer shows a red EVPN run. EVPN's path list stays in the root
+  file, unused; reviving push runs is one rule (see the comment in the `evpn` job).
 - **The committed `platform/netascode/evpn/fabric.yaml` stays EVPN's source.** A change to EVPN intent
   in Nautobot does not reach the EVPN pipeline, because `evpn_generate_nac` still runs the ACI generator.
 - **When EVPN is revived:** first load the EVPN switches and tenants into that environment's Nautobot,

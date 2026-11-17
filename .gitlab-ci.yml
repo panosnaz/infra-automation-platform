@@ -9,8 +9,10 @@
 # Which domain runs (tests/unit/test_domain_pipelines.py checks this table):
 #   DOMAIN=aci | evpn | all       set by hand on "Run pipeline" or a trigger: exactly that
 #   Nautobot webhook              EVPN for an "EVPN:" tenant, ACI for every other tenant
-#   push                          by the paths the push changed (a docs-only push runs nothing)
+#   push                          ACI when the push changed ACI or shared files, else nothing;
+#                                 never EVPN while it is dormant (ADR-021 §24)
 #   schedule, start_pipeline, run by hand without DOMAIN    ACI
+# So EVPN runs only when asked for: an "EVPN:" tenant change, or DOMAIN=evpn|all.
 #
 # A child pipeline's CI_PIPELINE_SOURCE is "parent_pipeline", so each child
 # also gets UPSTREAM_PIPELINE_SOURCE (the scheduled dry run checks it), and
@@ -37,7 +39,7 @@ stages:
   - domains
 
 # Files only this domain's pipeline uses, plus the shared ones (pipeline
-# templates, CI scripts, the generator package): a change there runs both.
+# templates, CI scripts, the generator package): a change there runs the domain.
 .aci_paths: &aci_paths
   - ".gitlab-ci.yml"
   - "pipelines/includes/**/*"
@@ -52,6 +54,8 @@ stages:
   - "tests/pyats/aci/**/*"
   - "docker/platform-api/policy/cisco_aci/**/*"
 
+# Not used while EVPN is dormant: kept so that reviving its push runs is one rule
+# (see the evpn job), and tests/unit/test_domain_pipelines.py keeps it accurate.
 .evpn_paths: &evpn_paths
   - ".gitlab-ci.yml"
   - "pipelines/includes/**/*"
@@ -104,5 +108,7 @@ evpn:
     - if: '$DOMAIN'
       when: never
     - if: '$TRIGGER_SOURCE == "nautobot_webhook" && $ENTITY_NAME =~ /^EVPN:/'
-    - if: '$CI_PIPELINE_SOURCE == "push"'
-      changes: *evpn_paths
+    # EVPN is dormant (decided 2026-11-17, ADR-021 §24): a push never starts it, so a
+    # change to shared files does not show a red EVPN run. To revive push runs, add:
+    #   - if: '$CI_PIPELINE_SOURCE == "push"'
+    #     changes: *evpn_paths
