@@ -323,6 +323,54 @@ apic:
           match_rule: deny-prefix-out
           description: ''
         description: Export control for OSPF_L3Out; implicit deny drops 172.16.199.199/32
+    - vrf: Presales_VRF
+      name: ByHand_L3Out
+      domain: ExtL3Dom
+      protocol: bgp
+      description: 'throwaway: whole-L3Out adoption test 2026-11-17'
+      external_epgs:
+      - name: ByHand_Ext
+        subnets:
+        - ip: 172.16.59.0/24
+          scope:
+          - import-security
+        provided_contracts:
+        - FileServices_Ct
+      node_profiles:
+      - name: ByHand_NP
+        nodes:
+        - pod_id: 1
+          node_id: 101
+          router_id: 10.3.3.3
+          static_routes:
+          - prefix: 10.59.0.0/16
+            next_hops:
+            - ip: 172.16.59.2
+            preference: 1
+          router_id_as_loopback: false
+        interface_profiles:
+        - name: ByHand_IFP
+          interfaces:
+          - ip: 172.16.59.1/30
+            mtu: inherit
+            svi: true
+            mode: regular
+            port: 9
+            vlan: 59
+            module: 1
+            pod_id: 1
+            node_id: 101
+            bgp_peers:
+            - ip: 172.16.59.2
+              ttl: 1
+              weight: 0
+              local_as: 65003
+              remote_as: 65059
+              admin_state: true
+              password_ref: lab-test-bgp
+              interface_key: 101/1/9
+              allowed_self_as_count: 3
+            interface_key: 101/1/9
     match_rules:
     - name: match-permit-prefix-out
       prefixes:
