@@ -175,3 +175,26 @@ def test_bfd_binding_on_an_interface_profile_and_its_removal(lab):
     assert _out(lab)["node_profiles"][0]["interface_profiles"][0]["bfd_interface_policy"] == "bfd1"
     lab.client.bind_l3out_interface_profile_policies(T, "bgp-out", "np", "ifp", bfd_interface_policy="")
     assert "bfd_interface_policy" not in _out(lab)["node_profiles"][0]["interface_profiles"][0]
+
+
+# --- whole L3Out and BGP peer password references (2026-11-17) ------------------------
+
+def test_create_whole_l3out_appends_it_once_and_refuses_a_name_already_there(lab):
+    lab.client.create_whole_l3out(T, {"name": "new-out", "vrf": "prod", "protocol": "bgp"})
+    assert [o["name"] for o in lab.tenant.custom_fields["aci_l3outs"]["l3outs"]] == ["bgp-out", "ospf-out", "new-out"]
+    with pytest.raises(NautobotError, match="already exists"):
+        lab.client.create_whole_l3out(T, {"name": "bgp-out", "vrf": "prod"})
+    assert len(lab.tenant.custom_fields["aci_l3outs"]["l3outs"]) == 3
+
+
+def test_create_bgp_peer_replaces_a_peer_of_the_same_address_and_stores_only_a_reference(lab):
+    lab.client.create_l3out_interface_profile(T, "bgp-out", "np", "ifp",
+                                              [{"node_id": 101, "module": 1, "port": 4, "interface_key": "101/1/4"}])
+    peer = {"ip": "172.16.1.6", "remote_as": 65002, "local_as": 65003}
+    lab.client.create_bgp_peer(T, "bgp-out", "np", "ifp", "101/1/4", **peer, password_ref=None)
+    lab.client.create_bgp_peer(T, "bgp-out", "np", "ifp", "101/1/4", **peer, password_ref="isp-a-bgp")
+    (stored,) = _out(lab)["node_profiles"][0]["interface_profiles"][0]["interfaces"][0]["bgp_peers"]
+    assert stored == {**peer, "interface_key": "101/1/4", "password_ref": "isp-a-bgp"}
+    lab.client.create_bgp_peer(T, "bgp-out", "np", "ifp", "101/1/4", **peer, password_ref=None)
+    (stored,) = _out(lab)["node_profiles"][0]["interface_profiles"][0]["interfaces"][0]["bgp_peers"]
+    assert "password_ref" not in stored

@@ -20,6 +20,14 @@ _TENANT_NAME_RE = re.compile(r"^[a-z0-9-]+$")
 _ACI_NAME_RE = re.compile(r"^[a-zA-Z0-9_.:-]+$")
 
 
+_BGP_PASSWORD_REF_HELP = (
+    "Optional. A REFERENCE name for the peer's BGP password, e.g. 'isp-a-bgp' -- NOT the password. The "
+    "password is a credential: it is stored in Vault (secret/lab/platform, key bgp_peer_passwords, keyed by "
+    "this reference) and sent to the APIC only when the peer is created or the reference is rotated. It "
+    "never goes into Nautobot or Git."
+)
+
+
 def _validate_aci_name(v: str) -> str:
     if not _ACI_NAME_RE.match(v):
         raise ValueError(
@@ -1245,6 +1253,12 @@ class CreateBgpPeerRequest(BaseModel):
     ttl: int = Field(default=1, ge=1)
     weight: int = Field(default=0, ge=0)
     allowed_self_as_count: int = Field(default=0, ge=0)
+    password_ref: str | None = Field(default=None, description=_BGP_PASSWORD_REF_HELP)
+
+    @field_validator("password_ref")
+    @classmethod
+    def _password_ref(cls, v: str | None) -> str | None:
+        return None if v is None else _validate_aci_name(v)
 
 
 class CreateOspfInterfaceRequest(BaseModel):

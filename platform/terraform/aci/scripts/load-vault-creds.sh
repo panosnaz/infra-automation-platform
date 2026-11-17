@@ -76,6 +76,15 @@ _apic_export_passphrase="$(_vault_value apic_export_passphrase)"
 if [[ -n "${_apic_export_passphrase}" ]]; then
   export APIC_EXPORT_PASSPHRASE="${_apic_export_passphrase}"
 fi
-unset _secret_json _vmm_vcenter_username _vmm_vcenter_password _snmp_community_strings _apic_export_passphrase
+# BGP peer passwords (2026-11-17): optional JSON object under the key
+# bgp_peer_passwords, {"<reference>": "<password>"}. Nautobot holds only the
+# references (password_ref on a peer); the Ansible executor (apply.yml) reads
+# this and stops before applying anything if a reference is missing. Not a
+# TF_VAR_ -- BGP peers are Ansible-owned (ADR-023).
+_bgp_peer_passwords="$(_vault_value bgp_peer_passwords)"
+if [[ -n "${_bgp_peer_passwords}" ]]; then
+  export ACI_BGP_PEER_PASSWORDS="${_bgp_peer_passwords}"
+fi
+unset _secret_json _vmm_vcenter_username _vmm_vcenter_password _snmp_community_strings _apic_export_passphrase _bgp_peer_passwords
 
 echo "[vault] Exported password-based ACI Terraform variables from Vault (${VAULT_ADDR})"

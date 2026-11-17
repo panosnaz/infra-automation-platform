@@ -2899,3 +2899,105 @@ def test_a_step_that_fails_midway_says_exactly_what_is_already_in_nautobot():
 
 def test_create_contract_may_be_called_by_an_adoption():
     assert "create_contract" in ADOPTION_TOOLS
+
+
+# ---- create_whole_l3out, BGP password references, whole-L3Out adoption (2026-11-17) ----
+
+import copy as _copy  # noqa: E402
+
+from mcp_server.schemas.aci_l3out_whole import CreateWholeL3OutRequest  # noqa: E402
+from mcp_server.tools.aci_l3out_whole import create_whole_l3out  # noqa: E402
+
+_WHOLE_L3OUT = {"tenant": "sales", "l3out": {
+    "name": "ByHand_L3Out", "vrf": "Presales_VRF", "domain": "ExtL3Dom", "protocol": "bgp",
+    "external_epgs": [{"name": "ext", "subnets": [{"ip": "0.0.0.0/0", "scope": ["import-security"]}],
+                       "provided_contracts": ["FileServices_Ct"]}],
+    "node_profiles": [{"name": "np", "nodes": [{"node_id": 101, "pod_id": 1, "router_id": "10.9.9.9",
+                                                "router_id_as_loopback": False}],
+                       "interface_profiles": [{"name": "ifp", "interfaces": [{
+                           "node_id": 101, "module": 1, "port": 9, "pod_id": 1, "ip": "172.16.9.1/30", "svi": True,
+                           "vlan": 99, "mode": "regular", "mtu": "inherit", "interface_key": "101/1/9",
+                           "bgp_peers": [{"ip": "172.16.9.2", "remote_as": 65010, "local_as": 65001,
+                                          "interface_key": "101/1/9"}]}]}]}]}}
+
+
+def _walk(value):
+    yield value
+    if isinstance(value, dict):
+        for v in value.values():
+            yield from _walk(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _walk(v)
+
+
+def test_create_whole_l3out_writes_it_once_in_the_stored_shape():
+    fake = _Recorder(returns={"create_whole_l3out": {"tenant": "sales", "l3out": "ByHand_L3Out"}})
+    result = create_whole_l3out(CreateWholeL3OutRequest(**_copy.deepcopy(_WHOLE_L3OUT)), nautobot=fake)
+    ((name, kwargs),) = fake.calls
+    assert name == "create_whole_l3out" and kwargs["tenant"] == "sales"
+    stored = kwargs["l3out"]
+    assert not [v for v in _walk(stored) if v is None or v == []], "no None and no empty list is stored"
+    intf = stored["node_profiles"][0]["interface_profiles"][0]["interfaces"][0]
+    assert stored["node_profiles"][0]["nodes"][0]["router_id_as_loopback"] is False, "False is a setting and stays"
+    assert intf["svi"] is True and intf["bgp_peers"][0]["admin_state"] is True and "password_ref" not in intf["bgp_peers"][0]
+    assert "tenant webhook starts a pipeline" in result["deploy"]
+
+
+def test_create_bgp_peer_passes_a_password_reference_through():
+    fake = _Recorder()
+    create_bgp_peer(CreateBgpPeerRequest(tenant="sales", l3out="o", node_profile="np", interface_profile="ifp",
+                                         interface_key="101/1/4", ip="172.16.1.6", remote_as=65002, local_as=65003,
+                                         password_ref="isp-a-bgp"), nautobot=fake)
+    ((_, kwargs),) = fake.calls
+    assert kwargs["password_ref"] == "isp-a-bgp" and "password" not in kwargs
+
+
+_L3OUT_CHANGE = {
+    "id": "ffffffffff", "kind": "added", "class": "l3extOut", "dn": "uni/tn-sales/out-ByHand_L3Out",
+    "changed_side": "apic", "description": "l3extOut uni/tn-sales/out-ByHand_L3Out: on the APIC, not in Nautobot",
+    "attributes": {}, "adoptable": True, "not_adoptable_reason": "",
+    "proposal": {"tool": "create_whole_l3out", "arguments": _WHOLE_L3OUT,
+                 "may_take_from_approver": {"bgp_password_refs": "for peers 172.16.9.2: ..."}},
+}
+
+
+def _adopt_l3out(**kw):
+    fake = _Recorder(returns={"create_whole_l3out": {"tenant": "sales", "l3out": "ByHand_L3Out",
+                                                     "deploy": "Stored on the Tenant, so Nautobot's tenant webhook starts a pipeline; ..."}})
+    gitlab = _AdoptGitLab(changes=(_copy.deepcopy(_L3OUT_CHANGE), _SUBNET_CHANGE))
+    result = adopt_gui_change(AdoptGuiChangeRequest(pipeline_id=99, approved_by="G. K.", **kw), nautobot=fake, gitlab=gitlab)
+    return fake, result
+
+
+def test_a_whole_hand_made_l3out_is_adopted_with_one_write():
+    assert "create_whole_l3out" in ADOPTION_TOOLS
+    fake, result = _adopt_l3out(change_id="ffffffffff")
+    ((name, kwargs),) = fake.calls
+    assert name == "create_whole_l3out" and kwargs["l3out"]["name"] == "ByHand_L3Out"
+    assert "password_ref" not in _peer_l3out(kwargs["l3out"])
+    assert "tenant webhook starts a pipeline" in result["next"] and "start_pipeline" not in result["next"]
+
+
+def _peer_l3out(l3out):
+    return l3out["node_profiles"][0]["interface_profiles"][0]["interfaces"][0]["bgp_peers"][0]
+
+
+def test_the_approver_may_name_each_peers_password_reference():
+    fake, _ = _adopt_l3out(change_id="ffffffffff", bgp_password_refs={"172.16.9.2": "isp-a-bgp"})
+    ((_, kwargs),) = fake.calls
+    assert _peer_l3out(kwargs["l3out"])["password_ref"] == "isp-a-bgp"
+    assert "password_ref" not in _peer_l3out(_L3OUT_CHANGE["proposal"]["arguments"]["l3out"]), "the report is not changed"
+
+
+@pytest.mark.parametrize("kw, expected", [
+    ({"change_id": "ffffffffff", "bgp_password_refs": {"10.9.9.9": "isp-a-bgp"}}, "not BGP peers of this L3Out"),
+    ({"change_id": "ffffffffff", "bgp_password_refs": {"172.16.9.2": "my password"}}, "do not fit"),
+    ({"change_id": "aaaaaaaaaa", "bgp_password_refs": {"172.16.9.2": "isp-a-bgp"}}, "takes no bgp_password_refs"),
+])
+def test_password_references_are_refused_where_they_do_not_belong(kw, expected):
+    fake = _Recorder()
+    with pytest.raises(_AdoptRefused, match=expected):
+        adopt_gui_change(AdoptGuiChangeRequest(pipeline_id=99, approved_by="G. K.", **kw), nautobot=fake,
+                         gitlab=_AdoptGitLab(changes=(_copy.deepcopy(_L3OUT_CHANGE), _SUBNET_CHANGE)))
+    assert fake.calls == []

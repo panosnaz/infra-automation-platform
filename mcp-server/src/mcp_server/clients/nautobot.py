@@ -692,6 +692,18 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
         tenant_obj.update({"custom_fields": fields})
         return {"tenant": tenant, "l3out": name, "protocol": protocol}
 
+    def create_whole_l3out(self, tenant: str, l3out: dict) -> dict:
+        """One whole L3Out in one write (one webhook, one pipeline). Refuses a name already there."""
+        tenant_obj = self._get_tenant_or_raise(tenant)
+        fields = dict(tenant_obj.custom_fields or {})
+        entries = copy.deepcopy(list((fields.get("aci_l3outs") or {}).get("l3outs") or []))  # deepcopy: see create_l3out_node_profile
+        if any(item.get("name") == l3out["name"] for item in entries):
+            raise NautobotError(f"L3Out '{l3out['name']}' already exists in tenant '{tenant}'")
+        entries.append(copy.deepcopy(l3out))
+        fields["aci_l3outs"] = {"l3outs": entries}
+        tenant_obj.update({"custom_fields": fields})
+        return {"tenant": tenant, "l3out": l3out["name"]}
+
     def create_l3out_node_profile(self, tenant: str, l3out: str, name: str, nodes: list[dict]) -> dict:
         tenant_obj = self._get_tenant_or_raise(tenant)
         fields = dict(tenant_obj.custom_fields or {})
@@ -778,7 +790,11 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
         profile = next(item for item in target.get("node_profiles", []) if item.get("name") == node_profile)
         interface_profile_obj = next(item for item in profile.get("interface_profiles", []) if item.get("name") == interface_profile)
         interface_obj = next(item for item in interface_profile_obj.get("interfaces", []) if item.get("interface_key") == interface_key)
-        peers = list(interface_obj.get("bgp_peers") or [])
+        if peer.get("password_ref") is None:
+            peer.pop("password_ref", None)
+        # A peer is its address on this interface: the same address again replaces it in place
+        # (it used to be appended, leaving two peers with one address).
+        peers = [p for p in interface_obj.get("bgp_peers") or [] if p.get("ip") != peer.get("ip")]
         peers.append(peer)
         interface_obj["bgp_peers"] = peers
         fields["aci_l3outs"] = {"l3outs": entries}

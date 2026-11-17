@@ -1,0 +1,1000 @@
+{
+ "_about": "Read-only capture 2026-11-17 from the lab APIC (tenant sales): the subtrees of the two L3Outs (config-only; the APIC returns no BGP password and none is stored here), Nautobot's entries for them as generated that day, and the minimal intent they name (VRF, L3 domain, contract with its filters, match rules, OSPF policy).",
+ "apic": {
+  "uni/tn-sales/out-BGP_L3Out": [
+   {
+    "l3extOut": {
+     "attributes": {
+      "annotation": "orchestrator:ansible",
+      "descr": "Workbook BGP L3Out via leaf-a eth1/4",
+      "dn": "uni/tn-sales/out-BGP_L3Out",
+      "enforceRtctrl": "export",
+      "mplsEnabled": "no",
+      "name": "BGP_L3Out",
+      "nameAlias": "",
+      "ownerKey": "",
+      "ownerTag": "",
+      "targetDscp": "unspecified",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "bgpExtP": {
+     "attributes": {
+      "annotation": "orchestrator:terraform",
+      "descr": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/bgpExtP",
+      "nameAlias": "",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extInstP": {
+     "attributes": {
+      "annotation": "orchestrator:ansible",
+      "descr": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/instP-Nexus_ExtNet",
+      "exceptionTag": "",
+      "floodOnEncap": "disabled",
+      "matchT": "AtleastOne",
+      "name": "Nexus_ExtNet",
+      "nameAlias": "",
+      "pcEnfPref": "unenforced",
+      "prefGrMemb": "exclude",
+      "prio": "unspecified",
+      "targetDscp": "unspecified",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extLNodeP": {
+     "attributes": {
+      "annotation": "orchestrator:ansible",
+      "configIssues": "",
+      "descr": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/lnodep-L101",
+      "name": "L101",
+      "nameAlias": "",
+      "ownerKey": "",
+      "ownerTag": "",
+      "tag": "yellow-green",
+      "targetDscp": "unspecified",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsEctx": {
+     "attributes": {
+      "annotation": "orchestrator:terraform",
+      "dn": "uni/tn-sales/out-BGP_L3Out/rsectx",
+      "tnFvCtxName": "Presales_VRF",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsL3DomAtt": {
+     "attributes": {
+      "annotation": "orchestrator:terraform",
+      "dn": "uni/tn-sales/out-BGP_L3Out/rsl3DomAtt",
+      "tDn": "uni/l3dom-ExtL3Dom",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "fvRsCustQosPol": {
+     "attributes": {
+      "annotation": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/instP-Nexus_ExtNet/rscustQosPol",
+      "tnQosCustomPolName": "",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "fvRsProv": {
+     "attributes": {
+      "annotation": "orchestrator:ansible",
+      "dn": "uni/tn-sales/out-BGP_L3Out/instP-Nexus_ExtNet/rsprov-FileServices_Ct",
+      "intent": "install",
+      "matchT": "AtleastOne",
+      "prio": "unspecified",
+      "tnVzBrCPName": "FileServices_Ct",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extSubnet": {
+     "attributes": {
+      "aggregate": "",
+      "annotation": "orchestrator:ansible",
+      "descr": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/instP-Nexus_ExtNet/extsubnet-[172.16.100.100/32]",
+      "ip": "172.16.100.100/32",
+      "name": "",
+      "nameAlias": "",
+      "scope": "export-rtctrl",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extSubnet": {
+     "attributes": {
+      "aggregate": "",
+      "annotation": "orchestrator:ansible",
+      "descr": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/instP-Nexus_ExtNet/extsubnet-[172.16.200.200/32]",
+      "ip": "172.16.200.200/32",
+      "name": "",
+      "nameAlias": "",
+      "scope": "import-security",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extSubnet": {
+     "attributes": {
+      "aggregate": "",
+      "annotation": "orchestrator:ansible",
+      "descr": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/instP-Nexus_ExtNet/extsubnet-[172.16.1.0/30]",
+      "ip": "172.16.1.0/30",
+      "name": "",
+      "nameAlias": "",
+      "scope": "export-rtctrl",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extSubnet": {
+     "attributes": {
+      "aggregate": "",
+      "annotation": "orchestrator:ansible",
+      "descr": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/instP-Nexus_ExtNet/extsubnet-[172.16.199.199/32]",
+      "ip": "172.16.199.199/32",
+      "name": "",
+      "nameAlias": "",
+      "scope": "import-security",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extLIfP": {
+     "attributes": {
+      "annotation": "orchestrator:ansible",
+      "descr": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/lnodep-L101/lifp-BGP_L3Out_interfaceProfile",
+      "name": "BGP_L3Out_interfaceProfile",
+      "nameAlias": "",
+      "ownerKey": "",
+      "ownerTag": "",
+      "prio": "unspecified",
+      "tag": "yellow-green",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsNodeL3OutAtt": {
+     "attributes": {
+      "annotation": "orchestrator:ansible",
+      "configIssues": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/lnodep-L101/rsnodeL3OutAtt-[topology/pod-1/node-101]",
+      "rtrId": "10.3.3.3",
+      "rtrIdLoopBack": "no",
+      "tDn": "topology/pod-1/node-101",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsArpIfPol": {
+     "attributes": {
+      "annotation": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/lnodep-L101/lifp-BGP_L3Out_interfaceProfile/rsArpIfPol",
+      "tnArpIfPolName": "",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsEgressQosDppPol": {
+     "attributes": {
+      "annotation": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/lnodep-L101/lifp-BGP_L3Out_interfaceProfile/rsegressQosDppPol",
+      "tnQosDppPolName": "",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsIngressQosDppPol": {
+     "attributes": {
+      "annotation": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/lnodep-L101/lifp-BGP_L3Out_interfaceProfile/rsingressQosDppPol",
+      "tnQosDppPolName": "",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsLIfPCustQosPol": {
+     "attributes": {
+      "annotation": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/lnodep-L101/lifp-BGP_L3Out_interfaceProfile/rslIfPCustQosPol",
+      "tnQosCustomPolName": "",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsNdIfPol": {
+     "attributes": {
+      "annotation": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/lnodep-L101/lifp-BGP_L3Out_interfaceProfile/rsNdIfPol",
+      "tnNdIfPolName": "",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsPathL3OutAtt": {
+     "attributes": {
+      "addr": "172.16.1.5/30",
+      "annotation": "orchestrator:ansible",
+      "autostate": "disabled",
+      "descr": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/lnodep-L101/lifp-BGP_L3Out_interfaceProfile/rspathL3OutAtt-[topology/pod-1/paths-101/pathep-[eth1/4]]",
+      "encap": "vlan-51",
+      "encapScope": "local",
+      "ifInstT": "ext-svi",
+      "ipv6Dad": "enabled",
+      "isMultiPodDirect": "no",
+      "llAddr": "::",
+      "mac": "00:22:BD:F8:19:FF",
+      "mode": "regular",
+      "mtu": "inherit",
+      "tDn": "topology/pod-1/paths-101/pathep-[eth1/4]",
+      "targetDscp": "unspecified",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "bgpPeerP": {
+     "attributes": {
+      "addr": "172.16.1.6",
+      "addrTCtrl": "af-ucast",
+      "adminSt": "enabled",
+      "allowedSelfAsCnt": "3",
+      "annotation": "orchestrator:ansible",
+      "capability": "",
+      "connectivityType": "tenant",
+      "ctrl": "",
+      "ctrlExt": "",
+      "descr": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/lnodep-L101/lifp-BGP_L3Out_interfaceProfile/rspathL3OutAtt-[topology/pod-1/paths-101/pathep-[eth1/4]]/peerP-[172.16.1.6]",
+      "name": "",
+      "nameAlias": "",
+      "peerCtrl": "",
+      "privateASctrl": "",
+      "ttl": "1",
+      "userdom": ":all:",
+      "weight": "0"
+     }
+    }
+   },
+   {
+    "bgpAsP": {
+     "attributes": {
+      "annotation": "",
+      "asn": "65002",
+      "descr": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/lnodep-L101/lifp-BGP_L3Out_interfaceProfile/rspathL3OutAtt-[topology/pod-1/paths-101/pathep-[eth1/4]]/peerP-[172.16.1.6]/as",
+      "name": "",
+      "nameAlias": "",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "bgpLocalAsnP": {
+     "attributes": {
+      "annotation": "",
+      "asnPropagate": "none",
+      "descr": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/lnodep-L101/lifp-BGP_L3Out_interfaceProfile/rspathL3OutAtt-[topology/pod-1/paths-101/pathep-[eth1/4]]/peerP-[172.16.1.6]/localasn",
+      "localAsn": "65003",
+      "name": "",
+      "nameAlias": "",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "bgpRsPeerPfxPol": {
+     "attributes": {
+      "annotation": "",
+      "dn": "uni/tn-sales/out-BGP_L3Out/lnodep-L101/lifp-BGP_L3Out_interfaceProfile/rspathL3OutAtt-[topology/pod-1/paths-101/pathep-[eth1/4]]/peerP-[172.16.1.6]/rspeerPfxPol",
+      "tnBgpPeerPfxPolName": "",
+      "userdom": ":all:"
+     }
+    }
+   }
+  ],
+  "uni/tn-sales/out-OSPF_L3Out": [
+   {
+    "l3extOut": {
+     "attributes": {
+      "annotation": "orchestrator:ansible",
+      "descr": "Workbook OSPF L3Out via leaf-b eth1/1",
+      "dn": "uni/tn-sales/out-OSPF_L3Out",
+      "enforceRtctrl": "export",
+      "mplsEnabled": "no",
+      "name": "OSPF_L3Out",
+      "nameAlias": "",
+      "ownerKey": "",
+      "ownerTag": "",
+      "targetDscp": "unspecified",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extInstP": {
+     "attributes": {
+      "annotation": "orchestrator:ansible",
+      "descr": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/instP-Cat_ExtNet",
+      "exceptionTag": "",
+      "floodOnEncap": "disabled",
+      "matchT": "AtleastOne",
+      "name": "Cat_ExtNet",
+      "nameAlias": "",
+      "pcEnfPref": "unenforced",
+      "prefGrMemb": "exclude",
+      "prio": "unspecified",
+      "targetDscp": "unspecified",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extLNodeP": {
+     "attributes": {
+      "annotation": "orchestrator:ansible",
+      "configIssues": "",
+      "descr": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/lnodep-OSPF_NP",
+      "name": "OSPF_NP",
+      "nameAlias": "",
+      "ownerKey": "",
+      "ownerTag": "",
+      "tag": "yellow-green",
+      "targetDscp": "unspecified",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsEctx": {
+     "attributes": {
+      "annotation": "orchestrator:terraform",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/rsectx",
+      "tnFvCtxName": "Presales_VRF",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsL3DomAtt": {
+     "attributes": {
+      "annotation": "orchestrator:terraform",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/rsl3DomAtt",
+      "tDn": "uni/l3dom-ExtL3Dom",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "ospfExtP": {
+     "attributes": {
+      "annotation": "orchestrator:terraform",
+      "areaCost": "1",
+      "areaCtrl": "redistribute,summary",
+      "areaId": "backbone",
+      "areaType": "regular",
+      "descr": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/ospfExtP",
+      "multipodInternal": "no",
+      "nameAlias": "",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "rtctrlProfile": {
+     "attributes": {
+      "annotation": "orchestrator:ansible",
+      "autoContinue": "no",
+      "descr": "Export control for OSPF_L3Out; implicit deny drops 172.16.199.199/32",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/prof-Uni-Route-Profile-OUT",
+      "name": "Uni-Route-Profile-OUT",
+      "nameAlias": "",
+      "ownerKey": "",
+      "ownerTag": "",
+      "type": "global",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "fvRsCons": {
+     "attributes": {
+      "annotation": "orchestrator:ansible",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/instP-Cat_ExtNet/rscons-FileServices_Ct",
+      "intent": "install",
+      "prio": "unspecified",
+      "tnVzBrCPName": "FileServices_Ct",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "fvRsCustQosPol": {
+     "attributes": {
+      "annotation": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/instP-Cat_ExtNet/rscustQosPol",
+      "tnQosCustomPolName": "",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsInstPToProfile": {
+     "attributes": {
+      "annotation": "orchestrator:terraform",
+      "direction": "export",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/instP-Cat_ExtNet/rsinstPToProfile-[Uni-Route-Profile-OUT]-export",
+      "tnRtctrlProfileName": "Uni-Route-Profile-OUT",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extSubnet": {
+     "attributes": {
+      "aggregate": "",
+      "annotation": "orchestrator:ansible",
+      "descr": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/instP-Cat_ExtNet/extsubnet-[172.16.100.100/32]",
+      "ip": "172.16.100.100/32",
+      "name": "",
+      "nameAlias": "",
+      "scope": "import-security",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extSubnet": {
+     "attributes": {
+      "aggregate": "",
+      "annotation": "orchestrator:ansible",
+      "descr": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/instP-Cat_ExtNet/extsubnet-[172.16.200.200/32]",
+      "ip": "172.16.200.200/32",
+      "name": "",
+      "nameAlias": "",
+      "scope": "export-rtctrl",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extSubnet": {
+     "attributes": {
+      "aggregate": "",
+      "annotation": "orchestrator:ansible",
+      "descr": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/instP-Cat_ExtNet/extsubnet-[172.16.1.0/30]",
+      "ip": "172.16.1.0/30",
+      "name": "",
+      "nameAlias": "",
+      "scope": "import-security",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extLIfP": {
+     "attributes": {
+      "annotation": "orchestrator:ansible",
+      "descr": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/lnodep-OSPF_NP/lifp-OSPF_IP",
+      "name": "OSPF_IP",
+      "nameAlias": "",
+      "ownerKey": "",
+      "ownerTag": "",
+      "prio": "unspecified",
+      "tag": "yellow-green",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsNodeL3OutAtt": {
+     "attributes": {
+      "annotation": "orchestrator:ansible",
+      "configIssues": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/lnodep-OSPF_NP/rsnodeL3OutAtt-[topology/pod-1/node-102]",
+      "rtrId": "10.1.1.1",
+      "rtrIdLoopBack": "no",
+      "tDn": "topology/pod-1/node-102",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "rtctrlCtxP": {
+     "attributes": {
+      "action": "deny",
+      "annotation": "orchestrator:ansible",
+      "descr": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/prof-Uni-Route-Profile-OUT/ctx-explicit-deny-out",
+      "name": "explicit-deny-out",
+      "nameAlias": "",
+      "order": "1",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "rtctrlCtxP": {
+     "attributes": {
+      "action": "permit",
+      "annotation": "orchestrator:ansible",
+      "descr": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/prof-Uni-Route-Profile-OUT/ctx-permit-explicit",
+      "name": "permit-explicit",
+      "nameAlias": "",
+      "order": "0",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsArpIfPol": {
+     "attributes": {
+      "annotation": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/lnodep-OSPF_NP/lifp-OSPF_IP/rsArpIfPol",
+      "tnArpIfPolName": "",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsEgressQosDppPol": {
+     "attributes": {
+      "annotation": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/lnodep-OSPF_NP/lifp-OSPF_IP/rsegressQosDppPol",
+      "tnQosDppPolName": "",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsIngressQosDppPol": {
+     "attributes": {
+      "annotation": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/lnodep-OSPF_NP/lifp-OSPF_IP/rsingressQosDppPol",
+      "tnQosDppPolName": "",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsLIfPCustQosPol": {
+     "attributes": {
+      "annotation": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/lnodep-OSPF_NP/lifp-OSPF_IP/rslIfPCustQosPol",
+      "tnQosCustomPolName": "",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsNdIfPol": {
+     "attributes": {
+      "annotation": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/lnodep-OSPF_NP/lifp-OSPF_IP/rsNdIfPol",
+      "tnNdIfPolName": "",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "l3extRsPathL3OutAtt": {
+     "attributes": {
+      "addr": "172.16.1.1/30",
+      "annotation": "orchestrator:ansible",
+      "autostate": "disabled",
+      "descr": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/lnodep-OSPF_NP/lifp-OSPF_IP/rspathL3OutAtt-[topology/pod-1/paths-102/pathep-[eth1/1]]",
+      "encap": "vlan-20",
+      "encapScope": "local",
+      "ifInstT": "ext-svi",
+      "ipv6Dad": "enabled",
+      "isMultiPodDirect": "no",
+      "llAddr": "::",
+      "mac": "00:22:BD:F8:19:FF",
+      "mode": "regular",
+      "mtu": "inherit",
+      "tDn": "topology/pod-1/paths-102/pathep-[eth1/1]",
+      "targetDscp": "unspecified",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "ospfIfP": {
+     "attributes": {
+      "annotation": "orchestrator:ansible",
+      "authKeyId": "1",
+      "authType": "none",
+      "descr": "",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/lnodep-OSPF_NP/lifp-OSPF_IP/ospfIfP",
+      "name": "",
+      "nameAlias": "",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "rtctrlRsCtxPToSubjP": {
+     "attributes": {
+      "annotation": "orchestrator:terraform",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/prof-Uni-Route-Profile-OUT/ctx-explicit-deny-out/rsctxPToSubjP-deny-prefix-out",
+      "tnRtctrlSubjPName": "deny-prefix-out",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "rtctrlRsCtxPToSubjP": {
+     "attributes": {
+      "annotation": "orchestrator:terraform",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/prof-Uni-Route-Profile-OUT/ctx-permit-explicit/rsctxPToSubjP-match-permit-prefix-out",
+      "tnRtctrlSubjPName": "match-permit-prefix-out",
+      "userdom": ":all:"
+     }
+    }
+   },
+   {
+    "ospfRsIfPol": {
+     "attributes": {
+      "annotation": "orchestrator:terraform",
+      "dn": "uni/tn-sales/out-OSPF_L3Out/lnodep-OSPF_NP/lifp-OSPF_IP/ospfIfP/rsIfPol",
+      "tnOspfIfPolName": "OSPF_bcast_pol",
+      "userdom": ":all:"
+     }
+    }
+   }
+  ]
+ },
+ "context": {
+  "apic": {
+   "access_policies": {
+    "l3_domains": [
+     {
+      "name": "ExtL3Dom",
+      "vlan_pool": "ExtL3_Pool"
+     }
+    ]
+   },
+   "tenants": [
+    {
+     "contracts": [
+      {
+       "description": "Transit routing between the Catalyst and Nexus external EPGs",
+       "name": "FileServices_Ct",
+       "scope": "context",
+       "subjects": [
+        {
+         "filters": [
+          "FileServices_Fltr"
+         ],
+         "name": "FileServices_Ct-subj"
+        }
+       ]
+      }
+     ],
+     "filters": [
+      {
+       "description": "ICMP, SSH and FTP per the lab document",
+       "entries": [
+        {
+         "apply_to_fragments": false,
+         "description": "",
+         "ether_type": "ip",
+         "ip_protocol": "icmp",
+         "name": "icmp",
+         "stateful": false
+        },
+        {
+         "apply_to_fragments": false,
+         "description": "",
+         "dest_from_port": "22",
+         "dest_to_port": "22",
+         "ether_type": "ip",
+         "ip_protocol": "tcp",
+         "name": "ssh",
+         "stateful": false
+        },
+        {
+         "apply_to_fragments": false,
+         "description": "",
+         "dest_from_port": "20",
+         "dest_to_port": "21",
+         "ether_type": "ip",
+         "ip_protocol": "tcp",
+         "name": "ftp",
+         "stateful": false
+        }
+       ],
+       "name": "FileServices_Fltr"
+      }
+     ],
+     "match_rules": [
+      {
+       "description": "Nexus loopback advertised to the Catalyst over OSPF",
+       "name": "match-permit-prefix-out",
+       "prefixes": [
+        {
+         "aggregate": false,
+         "description": "",
+         "greater_than_mask": 0,
+         "ip": "172.16.200.200/32",
+         "less_than_mask": 0
+        }
+       ]
+      },
+      {
+       "description": "BD pervasive gateway subnet, must not reach OSPF",
+       "name": "deny-prefix-out",
+       "prefixes": [
+        {
+         "aggregate": false,
+         "description": "",
+         "greater_than_mask": 0,
+         "ip": "10.0.3.0/24",
+         "less_than_mask": 0
+        },
+        {
+         "aggregate": false,
+         "description": "Nexus loopback that must NOT reach the Catalyst",
+         "greater_than_mask": 0,
+         "ip": "172.16.199.199/32",
+         "less_than_mask": 0
+        }
+       ]
+      }
+     ],
+     "name": "sales",
+     "ospf_interface_policies": [],
+     "vrfs": [
+      {
+       "description": "Presales consumer VRF",
+       "name": "Presales_VRF"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "nautobot": {
+  "BGP_L3Out": {
+   "description": "Workbook BGP L3Out via leaf-a eth1/4",
+   "domain": "ExtL3Dom",
+   "external_epgs": [
+    {
+     "name": "Nexus_ExtNet",
+     "provided_contracts": [
+      "FileServices_Ct"
+     ],
+     "subnets": [
+      {
+       "ip": "172.16.200.200/32",
+       "scope": [
+        "import-security"
+       ]
+      },
+      {
+       "ip": "172.16.100.100/32",
+       "scope": [
+        "export-rtctrl"
+       ]
+      },
+      {
+       "ip": "172.16.1.0/30",
+       "scope": [
+        "export-rtctrl"
+       ]
+      },
+      {
+       "ip": "172.16.199.199/32",
+       "scope": [
+        "import-security"
+       ]
+      }
+     ]
+    }
+   ],
+   "name": "BGP_L3Out",
+   "node_profiles": [
+    {
+     "interface_profiles": [
+      {
+       "interfaces": [
+        {
+         "bgp_peers": [
+          {
+           "admin_state": true,
+           "allowed_self_as_count": 3,
+           "interface_key": "101/1/4",
+           "ip": "172.16.1.6",
+           "local_as": 65003,
+           "remote_as": 65002,
+           "ttl": 1,
+           "weight": 0
+          }
+         ],
+         "interface_key": "101/1/4",
+         "ip": "172.16.1.5/30",
+         "mode": "regular",
+         "module": 1,
+         "mtu": "inherit",
+         "node_id": 101,
+         "pod_id": 1,
+         "port": 4,
+         "svi": true,
+         "vlan": 51
+        }
+       ],
+       "name": "BGP_L3Out_interfaceProfile"
+      }
+     ],
+     "name": "L101",
+     "nodes": [
+      {
+       "node_id": 101,
+       "pod_id": 1,
+       "router_id": "10.3.3.3",
+       "router_id_as_loopback": false
+      }
+     ]
+    }
+   ],
+   "protocol": "bgp",
+   "vrf": "Presales_VRF"
+  },
+  "OSPF_L3Out": {
+   "description": "Workbook OSPF L3Out via leaf-b eth1/1",
+   "domain": "ExtL3Dom",
+   "external_epgs": [
+    {
+     "consumed_contracts": [
+      "FileServices_Ct"
+     ],
+     "name": "Cat_ExtNet",
+     "route_control_profiles": [
+      {
+       "direction": "export",
+       "name": "Uni-Route-Profile-OUT"
+      }
+     ],
+     "subnets": [
+      {
+       "ip": "172.16.200.200/32",
+       "scope": [
+        "export-rtctrl"
+       ]
+      },
+      {
+       "ip": "172.16.100.100/32",
+       "scope": [
+        "import-security"
+       ]
+      },
+      {
+       "ip": "172.16.1.0/30",
+       "scope": [
+        "import-security"
+       ]
+      }
+     ]
+    }
+   ],
+   "name": "OSPF_L3Out",
+   "node_profiles": [
+    {
+     "interface_profiles": [
+      {
+       "interfaces": [
+        {
+         "interface_key": "OSPF_NP/OSPF_IP",
+         "ip": "172.16.1.1/30",
+         "mode": "regular",
+         "module": 1,
+         "mtu": "inherit",
+         "node_id": 102,
+         "pod_id": 1,
+         "port": 1,
+         "svi": true,
+         "vlan": 20
+        }
+       ],
+       "name": "OSPF_IP"
+      }
+     ],
+     "name": "OSPF_NP",
+     "nodes": [
+      {
+       "node_id": 102,
+       "pod_id": 1,
+       "router_id": "10.1.1.1",
+       "router_id_as_loopback": false
+      }
+     ]
+    }
+   ],
+   "ospf_interfaces": [
+    {
+     "area": "0.0.0.0",
+     "area_type": "regular",
+     "interface_key": "OSPF_NP/OSPF_IP",
+     "name": "ospf",
+     "policy": "OSPF_bcast_pol"
+    }
+   ],
+   "protocol": "ospf",
+   "route_control_profiles": [
+    {
+     "contexts": [
+      {
+       "action": "permit",
+       "description": "",
+       "match_rule": "match-permit-prefix-out",
+       "name": "permit-explicit",
+       "order": 0,
+       "set_rule": null
+      },
+      {
+       "action": "deny",
+       "description": "",
+       "match_rule": "deny-prefix-out",
+       "name": "explicit-deny-out",
+       "order": 1,
+       "set_rule": null
+      }
+     ],
+     "description": "Export control for OSPF_L3Out; implicit deny drops 172.16.199.199/32",
+     "name": "Uni-Route-Profile-OUT",
+     "type": "global"
+    }
+   ],
+   "vrf": "Presales_VRF"
+  }
+ }
+}

@@ -1370,4 +1370,6 @@ def create_l3_domain(request: CreateL3DomainRequest, *, nautobot: NautobotClient
 
 # Read / update / delete tools live in their own module; importing this one
 # registers them too, so every caller that loads the ACI tools gets all of them.
-from mcp_server.tools import aci_access, aci_adoption, aci_fabric, aci_l3out_depth, aci_lifecycle, aci_security  # noqa: E402,F401
+from mcp_server.tools import (  # noqa: E402,F401
+    aci_access, aci_adoption, aci_fabric, aci_l3out_depth, aci_l3out_whole, aci_lifecycle, aci_security,
+)

@@ -2401,3 +2401,95 @@ def test_the_three_single_object_removal_requests_need_every_identifier():
         for blank in good:
             with pytest.raises(ValidationError):
                 model(**{**good, blank: "  "})
+
+
+# ---------------------------------------------------------------------------
+# create_whole_l3out and BGP peer password references (2026-11-17)
+# ---------------------------------------------------------------------------
+
+import copy as _copy  # noqa: E402
+import sys as _sys  # noqa: E402
+from pathlib import Path as _Path  # noqa: E402
+
+from mcp_server.schemas.aci import CreateBgpPeerRequest as _Peer  # noqa: E402
+from mcp_server.schemas.aci_adoption import AdoptGuiChangeRequest as _Adopt  # noqa: E402
+from mcp_server.schemas.aci_l3out_whole import CreateWholeL3OutRequest  # noqa: E402
+from mcp_server.schemas import aci_l3out_whole as _whole  # noqa: E402
+
+_WHOLE = {"tenant": "sales", "l3out": {
+    "name": "ByHand_L3Out", "vrf": "Presales_VRF", "domain": "ExtL3Dom", "protocol": "bgp",
+    "external_epgs": [{"name": "ext", "subnets": [{"ip": "0.0.0.0/0", "scope": ["import-security"]}],
+                       "provided_contracts": ["FileServices_Ct"]}],
+    "node_profiles": [{"name": "np", "nodes": [{"node_id": 101, "router_id": "10.9.9.9", "static_routes": [
+        {"prefix": "10.50.0.0/16", "preference": 1, "next_hops": [{"ip": "172.16.9.2", "preference": 0}]}]}],
+        "interface_profiles": [{"name": "ifp", "interfaces": [{
+            "node_id": 101, "module": 1, "port": 9, "ip": "172.16.9.1/30", "svi": True, "vlan": 99,
+            "interface_key": "101/1/9",
+            "bgp_peers": [{"ip": "172.16.9.2", "remote_as": 65010, "local_as": 65001, "password_ref": "isp-a-bgp"}]}]}]}]}}
+
+
+def _peer_of(l3out):
+    return l3out["node_profiles"][0]["interface_profiles"][0]["interfaces"][0]["bgp_peers"][0]
+
+
+def test_create_whole_l3out_request_accepts_a_whole_bgp_l3out_with_a_password_reference():
+    r = CreateWholeL3OutRequest(**_copy.deepcopy(_WHOLE))
+    peer = r.l3out.node_profiles[0].interface_profiles[0].interfaces[0].bgp_peers[0]
+    assert peer.password_ref == "isp-a-bgp" and peer.ttl == 1 and peer.admin_state is True
+
+
+@pytest.mark.parametrize("mutate, expected", [
+    (lambda l: l.update(eigrp={"as": 1}), "Extra inputs"),
+    (lambda l: l["external_epgs"][0].update(qos_class="level1"), "Extra inputs"),
+    # A password itself can never be passed: only a reference has a field.
+    (lambda l: _peer_of(l).update(password="s3cret"), "Extra inputs"),
+    (lambda l: _peer_of(l).update(password_ref="not a ref!"), "not a valid ACI object name"),
+    (lambda l: l.update(protocol="ospf"), "BGP peers need protocol 'bgp'"),
+    (lambda l: l.update(ospf_interfaces=[{"interface_key": "np/nope"}]), "names no"),
+    (lambda l: l["node_profiles"][0]["interface_profiles"][0]["interfaces"][0].update(vlan=None), "an SVI needs a VLAN"),
+    (lambda l: l["external_epgs"][0].update(route_control_profiles=[{"name": "rp", "direction": "export"}]),
+     "not one of this"),
+    (lambda l: l["external_epgs"][0]["subnets"][0].update(scope=["bogus"]), "Input should be"),
+    (lambda l: l["node_profiles"][0]["nodes"][0]["static_routes"][0].update(prefix="10.50.0.1/16"), "host bits"),
+])
+def test_create_whole_l3out_request_refuses_what_the_executor_could_not_run(mutate, expected):
+    data = _copy.deepcopy(_WHOLE)
+    mutate(data["l3out"])
+    with pytest.raises(ValidationError, match=expected):
+        CreateWholeL3OutRequest(**data)
+
+
+def test_create_whole_l3out_keys_are_exactly_the_keys_the_ansible_executor_runs():
+    """The tool is strict so that nothing it writes can stop a later pipeline: its keys must be the
+    executor's (yaml_delta.py). If either side gains a key, this fails until the other follows."""
+    root = _Path(__file__).resolve().parents[3]
+    _sys.path.insert(0, str(root / "platform" / "ansible" / "aci" / "executor"))
+    import yaml_delta as yd
+    pairs = [
+        (_whole.WholeL3Out, yd.L3OUT_KEYS), (_whole.ExternalEpg, yd.EXTEPG_KEYS),
+        (_whole.ExternalSubnet, yd.EXTSUBNET_KEYS), (_whole.ExternalRouteProfile, {"name", "direction"}),
+        (_whole.NodeProfile, {"name", "description", "nodes", "interface_profiles"}),
+        (_whole.BorderLeaf, yd.NODE_KEYS), (_whole.StaticRoute, yd.ROUTE_KEYS), (_whole.NextHop, yd.HOP_KEYS),
+        (_whole.InterfaceProfile, {"name", "description", "interfaces"}), (_whole.L3OutInterface, yd.INTF_KEYS),
+        (_whole.BgpPeer, yd.PEER_KEYS), (_whole.OspfInterface, yd.OSPFIF_KEYS),
+        (_whole.RouteControlProfile, {"name", "type", "description", "contexts"}),
+        # set_rule: the executor refuses any value but none, so the tool has no field for it.
+        (_whole.RouteControlContext, yd.RCTX_KEYS - {"set_rule"}),
+    ]
+    for model, keys in pairs:
+        assert set(model.model_fields) == set(keys), (model.__name__, set(model.model_fields) ^ set(keys))
+
+
+def test_a_bgp_peer_takes_an_optional_password_reference_and_never_a_password():
+    base = {"tenant": "t", "l3out": "o", "node_profile": "np", "interface_profile": "ifp", "interface_key": "101/1/4",
+            "ip": "172.16.1.6", "remote_as": 65002, "local_as": 65003}
+    assert _Peer(**base).password_ref is None
+    assert _Peer(**base, password_ref="isp-a-bgp").password_ref == "isp-a-bgp"
+    with pytest.raises(ValidationError, match="not a valid ACI object name"):
+        _Peer(**base, password_ref="my password")
+
+
+def test_adopt_gui_change_request_takes_optional_bgp_password_references():
+    base = {"pipeline_id": 99, "change_id": "ffffffffff", "approved_by": "G. K."}
+    assert _Adopt(**base).bgp_password_refs is None
+    assert _Adopt(**base, bgp_password_refs={"172.16.9.2": "isp-a-bgp"}).bgp_password_refs == {"172.16.9.2": "isp-a-bgp"}

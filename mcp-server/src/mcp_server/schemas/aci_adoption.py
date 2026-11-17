@@ -29,6 +29,15 @@ class AdoptGuiChangeRequest(BaseModel):
         description="Only for adopting an EPG that was created by hand: the VLAN ID for its record in Nautobot "
                     "(the APIC's EPG has none). list_gui_changes says when it is needed. Ask the approver for it.",
     )
+    bgp_password_refs: dict[str, str] | None = Field(
+        default=None,
+        description="Only for adopting a whole hand-made L3Out with BGP peers, and optional: peer address -> the "
+                    "Vault REFERENCE name of that peer's password (never the password). The APIC never returns a "
+                    "peer's password, so the platform cannot see whether a peer has one: ask the approver. The "
+                    "password itself must be in Vault (secret/lab/platform, key bgp_peer_passwords) under that "
+                    "reference before the pipeline runs, and must be the one the APIC already holds; it is sent "
+                    "only when the reference is listed for rotation.",
+    )
 
     @field_validator("approved_by")
     @classmethod

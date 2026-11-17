@@ -49,7 +49,23 @@ ADOPTION_TOOLS = frozenset({
     "create_epg",
     "delete_filter_entry", "delete_contract_subject", "remove_external_epg_subnet",
     "create_contract",   # only as the first step of a whole hand-made contract (proposal "then")
+    "create_whole_l3out",
 })
+
+
+def _with_password_refs(arguments: dict, refs: dict[str, str]) -> dict:
+    """The proposed whole L3Out with each named peer's password reference set. Every address must
+    be a peer of this L3Out; a reference is a name, checked by the tool's own schema afterwards."""
+    l3out = arguments.get("l3out") if isinstance(arguments.get("l3out"), dict) else {}
+    peers = [p for n in l3out.get("node_profiles") or [] for i in n.get("interface_profiles") or []
+             for x in i.get("interfaces") or [] for p in x.get("bgp_peers") or []]
+    unknown = sorted(set(refs) - {p.get("ip") for p in peers})
+    if unknown:
+        raise ValidationError(f"bgp_password_refs names {unknown}, which are not BGP peers of this L3Out")
+    for p in peers:
+        if p.get("ip") in refs:
+            p["password_ref"] = refs[p["ip"]]
+    return arguments
 
 
 def _load(gitlab: GitLabClient, pipeline_id: int | None) -> dict:
@@ -237,6 +253,10 @@ def adopt_gui_change(request: AdoptGuiChangeRequest, *, nautobot: NautobotClient
                 arguments["vid"] = request.vlan_id
             elif request.vlan_id is not None:
                 raise ValidationError(f"difference {request.change_id} takes no vlan_id; leave it out")
+            if request.bgp_password_refs:
+                if tool != "create_whole_l3out":
+                    raise ValidationError(f"difference {request.change_id} takes no bgp_password_refs; leave it out")
+                arguments = _with_password_refs(json.loads(json.dumps(arguments)), request.bgp_password_refs)
         try:
             inner = spec.schema.model_validate(arguments, strict=False, extra="forbid")
         except PydanticValidationError as exc:

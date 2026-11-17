@@ -188,8 +188,9 @@ def test_added_and_rescoped_external_subnet():
 def test_what_no_tool_covers_is_reported_with_the_reason_never_guessed():
     e = _added("fvAEPg", "uni/tn-acme/ap-AP1/epg-ByHand")
     assert not e["adoptable"] and "bridge domain" in e["not_adoptable_reason"]
+    # A hand-made L3Out is adopted whole (test_l3out_adoption.py); unread from the APIC, it is not offered.
     e = _added("l3extOut", "uni/tn-acme/out-ByHand")
-    assert not e["adoptable"] and "by hand" in e["not_adoptable_reason"]
+    assert not e["adoptable"] and "could not be read from the APIC" in e["not_adoptable_reason"]
     both = {**BY_HAND, "changeSet": "descr (Old: web tier, New: edited in the GUI), floodOnEncap (Old: enabled, New: disabled)"}
     (e,) = _report(check_lines=[_epg_changed(sent_attrs={"descr": "web tier", "floodOnEncap": "enabled"})],
                    history=_history({EPG: [both]}))["changes"]
@@ -220,7 +221,8 @@ def test_every_proposed_tool_and_argument_exists_in_the_mcp_schemas():
     schema.update(delete_filter_entry=aci_lifecycle.DeleteFilterEntryRequest,
                   delete_contract_subject=aci_lifecycle.DeleteContractSubjectRequest,
                   remove_external_epg_subnet=aci_lifecycle.RemoveExternalEpgSubnetRequest)
-    assert set(schema) == set(ADOPTION_TOOLS) - {"create_contract"}   # first step of a contract adoption, tested below
+    # create_contract: first step of a contract adoption, tested below; create_whole_l3out: test_l3out_adoption.py
+    assert set(schema) == set(ADOPTION_TOOLS) - {"create_contract", "create_whole_l3out"}
     path = EPG + "/rspathAtt-[topology/pod-1/paths-101/pathep-[eth1/7]]"
     flt, ct = "uni/tn-acme/flt-F1", "uni/tn-acme/brc-Ct1"
     group1 = [

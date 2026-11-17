@@ -16,6 +16,15 @@
   gather_facts: false
   vars_files:
     - "{{ desired_file }}"
+  vars:
+    # BGP peer passwords: Nautobot and the YAML hold only a reference (password_ref); the value is
+    # in Vault (secret/lab/platform, key bgp_peer_passwords, {"<reference>": "<password>"}), exported
+    # by load-vault-creds.sh. cisco.aci reports a change every time a password is sent (the APIC never
+    # returns it), so it is sent only to a peer that does not exist yet, or when its reference is
+    # listed in ACI_BGP_PASSWORD_ROTATE (comma-separated references; a pipeline variable).
+    bgp_peer_passwords: "{{ lookup('env', 'ACI_BGP_PEER_PASSWORDS') | default('{}', true) | from_json }}"
+    bgp_password_rotate: "{{ lookup('env', 'ACI_BGP_PASSWORD_ROTATE') | default('', true) | split(',') | map('trim') | select | list }}"
+    bgp_peers_with_password: "{{ bgp_peer_set | selectattr('password_ref', 'defined') | list }}"
 
   module_defaults:
     group/cisco.aci.all:
@@ -444,6 +453,34 @@
       loop: "{{ static_nh_set }}"
       loop_control: { label: "{{ item.prefix }} via {{ item.nexthop }}" }
 
+    - name: BGP peer password references are all in Vault
+      ansible.builtin.assert:
+        that: missing | length == 0
+        fail_msg: >-
+          BGP peer password reference(s) not in Vault (secret/lab/platform, key bgp_peer_passwords):
+          {{ missing | join(', ') }}. Add them before this run; nothing was applied.
+        quiet: true
+      vars:
+        missing: "{{ bgp_peers_with_password | map(attribute='password_ref') | unique | reject('in', bgp_peer_passwords.keys() | list) | list }}"
+      when: bgp_peers_with_password | length > 0
+
+    # A read, so it runs in the dry run too: which of these peers do not exist yet.
+    - name: BGP peers that carry a password reference, as they are on the APIC now
+      cisco.aci.aci_l3out_bgp_peer:
+        tenant: "{{ item.tenant }}"
+        l3out: "{{ item.l3out }}"
+        node_profile: "{{ item.node_profile }}"
+        interface_profile: "{{ item.interface_profile }}"
+        pod_id: "{{ item.pod }}"
+        node_id: "{{ item.node }}"
+        path_ep: "eth{{ item.module }}/{{ item.port }}"
+        peer_ip: "{{ item.peer_ip }}"
+        state: query
+      check_mode: false
+      loop: "{{ bgp_peers_with_password }}"
+      loop_control: { label: "{{ item.l3out }} peer {{ item.peer_ip }}" }
+      register: bgp_peer_before
+
     - name: L3Out BGP peers (add or change)
       cisco.aci.aci_l3out_bgp_peer:
         tenant: "{{ item.tenant }}"
@@ -463,3 +500,21 @@
         state: present
       loop: "{{ bgp_peer_set }}"
       loop_control: { label: "{{ item.l3out }} peer {{ item.peer_ip }}" }
+
+    # no_log: the module masks the password, but the whole result stays out of the job log anyway.
+    - name: BGP peer passwords (peers that did not exist yet, and references listed for rotation)
+      cisco.aci.aci_l3out_bgp_peer:
+        tenant: "{{ item.item.tenant }}"
+        l3out: "{{ item.item.l3out }}"
+        node_profile: "{{ item.item.node_profile }}"
+        interface_profile: "{{ item.item.interface_profile }}"
+        pod_id: "{{ item.item.pod }}"
+        node_id: "{{ item.item.node }}"
+        path_ep: "eth{{ item.item.module }}/{{ item.item.port }}"
+        peer_ip: "{{ item.item.peer_ip }}"
+        bgp_password: "{{ bgp_peer_passwords[item.item.password_ref] }}"
+        state: present
+      loop: "{{ bgp_peer_before.results | default([]) }}"
+      loop_control: { label: "{{ item.item.l3out }} peer {{ item.item.peer_ip }}" }
+      when: (item.current | default([]) | length == 0) or (item.item.password_ref in bgp_password_rotate)
+      no_log: true

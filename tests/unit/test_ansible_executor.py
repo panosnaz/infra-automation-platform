@@ -104,7 +104,8 @@ def test_lab_document_splits_cleanly_and_is_fully_supported():
 
 def test_playbook_loops_over_exactly_the_declared_kinds():
     looped = set(re.findall(r'loop: "\{\{ ([a-z0-9_]+)', PLAYBOOK))
-    assert looped == set(desired.KINDS)
+    # Two loops over peers derived from bgp_peer_set (the password-reference read and the password task).
+    assert looped - {"bgp_peers_with_password", "bgp_peer_before"} == set(desired.KINDS)
 
 
 def test_playbook_has_no_task_for_a_terraform_class_and_never_deletes():

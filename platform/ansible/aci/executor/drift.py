@@ -1,6 +1,10 @@
 """Report hand-made APIC changes to Ansible-owned objects, each with a proposed Nautobot change.
 
-Usage: drift.py report DESIRED.yaml PRUNE_PLAN.json CHECK_RAW.txt OUT.json
+Usage: drift.py report DESIRED.yaml PRUNE_PLAN.json CHECK_RAW.txt OUT.json [NETASCODE.yaml]
+
+NETASCODE.yaml (the generated document) lets the report check what a hand-made L3Out names (VRF,
+domain, contracts, match rules, OSPF policies) and run the executor's own checks on it; without it a
+hand-made L3Out is listed but not offered.
 
 Read-only. It changes nothing on the APIC and never writes to Nautobot. A person approves one
 proposal at a time through the MCP tool `adopt_gui_change`, which writes it into Nautobot through
@@ -40,6 +44,7 @@ unit-tested only.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -50,7 +55,7 @@ from datetime import datetime, timezone
 
 import yaml
 
-IGNORED_ATTRS = {"annotation", "status", "dn", "rn", "childAction"}
+IGNORED_ATTRS = {"annotation", "status", "dn", "rn", "childAction", "password"}
 RESULT_LINE = re.compile(r"(ok|changed|failed|fatal): \[[^\]]+\].*? => (\{.*\})\s*$")
 
 # ---- reading the dry run ----
@@ -389,6 +394,15 @@ def propose(change: dict) -> tuple[dict | None, str]:
             return _contract_proposal(tenant, contract, change, apic, children)
         return None, "a changed contract setting has no tool"
 
+    m = _L3OUT.match(dn)
+    if m and cls == "l3extOut":
+        if kind == "added":
+            return _l3out_proposal(m.group(1), change)
+        if kind == "deleted":
+            return None, ("an L3Out deleted by hand is not adopted yet (a bridge domain may still link to it); "
+                          "remove it in Nautobot with delete_tenant_object if that is intended")
+        return None, "a changed L3Out setting has no tool"
+
     return None, f"no MCP tool can express this {cls} change yet; enter it in Nautobot by hand"
 
 
@@ -468,6 +482,294 @@ def _contract_proposal(tenant, contract, change: dict, apic: dict, children: lis
     return {"tool": "create_contract", "arguments": args, "then": steps}, ""
 
 
+# ---- a whole hand-made L3Out (scope: knowledge/architecture/ACI-L3Out-Adoption-Scope.md) ----
+
+_L3OUT = re.compile(r"^uni/tn-([^/]+)/out-([^/]+)$")
+_NODE_PATH = re.compile(r"^topology/pod-(\d+)/node-(\d+)$")
+_L3_NOISE = {"dn", "annotation", "userdom", "nameAlias", "ownerKey", "ownerTag", "configIssues", "status",
+             "childAction", "uid", "lcOwn", "modTs", "extMngdBy", "monPolDn"}
+# Per class: the attributes Nautobot holds. A class not listed cannot be adopted.
+_L3_MODEL = {
+    "l3extOut": {"name", "descr"}, "l3extRsEctx": {"tnFvCtxName"}, "l3extRsL3DomAtt": {"tDn"},
+    "bgpExtP": set(), "ospfExtP": {"areaId", "areaType"},
+    "l3extInstP": {"name", "descr"}, "l3extSubnet": {"ip", "scope", "aggregate"},
+    "fvRsProv": {"tnVzBrCPName"}, "fvRsCons": {"tnVzBrCPName"},
+    "l3extRsInstPToProfile": {"direction", "tnRtctrlProfileName"},
+    "l3extLNodeP": {"name", "descr"}, "l3extRsNodeL3OutAtt": {"tDn", "rtrId", "rtrIdLoopBack"},
+    "ipRouteP": {"ip", "pref", "rtCtrl", "descr"}, "ipNexthopP": {"nhAddr", "pref"},
+    "l3extLIfP": {"name", "descr"}, "l3extRsPathL3OutAtt": {"tDn", "addr", "encap", "ifInstT", "mode", "mtu"},
+    "bgpPeerP": {"addr", "adminSt", "allowedSelfAsCnt", "ttl", "weight"}, "bgpAsP": {"asn"},
+    "bgpLocalAsnP": {"localAsn"}, "ospfIfP": set(), "ospfRsIfPol": {"tnOspfIfPolName"},
+    "rtctrlProfile": {"name", "type", "descr"}, "rtctrlCtxP": {"name", "order", "action", "descr"},
+    "rtctrlRsCtxPToSubjP": {"tnRtctrlSubjPName"},
+    # Relations the APIC creates by itself, with no target: defaults, not settings.
+    "l3extRsArpIfPol": set(), "l3extRsNdIfPol": set(), "l3extRsEgressQosDppPol": set(),
+    "l3extRsIngressQosDppPol": set(), "l3extRsLIfPCustQosPol": set(), "fvRsCustQosPol": set(),
+    "bgpRsPeerPfxPol": set(),
+}
+# APIC defaults of the attributes Nautobot does not hold: any other value refuses the L3Out. Read live
+# 2026-11-17 from the lab's two L3Outs (tests/unit/fixtures/l3out-apic-2026-11-17.json); ipRouteP and
+# ipNexthopP from the APIC object model (not in those L3Outs). An empty value always counts as default.
+_L3_DEFAULTS = {
+    "l3extOut": {"enforceRtctrl": "export", "mplsEnabled": "no", "targetDscp": "unspecified"},
+    "l3extInstP": {"floodOnEncap": "disabled", "matchT": "AtleastOne", "pcEnfPref": "unenforced",
+                   "prefGrMemb": "exclude", "prio": "unspecified", "targetDscp": "unspecified"},
+    "fvRsProv": {"intent": "install", "matchT": "AtleastOne", "prio": "unspecified"},
+    "fvRsCons": {"intent": "install", "prio": "unspecified"},
+    "l3extLNodeP": {"tag": "yellow-green", "targetDscp": "unspecified"},
+    "l3extLIfP": {"prio": "unspecified", "tag": "yellow-green"},
+    "l3extRsPathL3OutAtt": {"autostate": "disabled", "encapScope": "local", "ipv6Dad": "enabled",
+                            "isMultiPodDirect": "no", "llAddr": "::", "mac": "00:22:BD:F8:19:FF",
+                            "targetDscp": "unspecified"},
+    "bgpPeerP": {"addrTCtrl": "af-ucast", "connectivityType": "tenant"},
+    "bgpLocalAsnP": {"asnPropagate": "none"},
+    "ospfExtP": {"areaCost": "1", "areaCtrl": "redistribute,summary", "multipodInternal": "no"},
+    "ospfIfP": {"authKeyId": "1", "authType": "none"},
+    "rtctrlProfile": {"autoContinue": "no"},
+    "ipRouteP": {"aggregate": "no"},
+    "ipNexthopP": {"type": "prefix"},
+}
+
+
+def _parent(dn: str) -> str:
+    return dn[: -len(_last_rn(dn)) - 1]
+
+
+def _l3out_rebuild(l3dn: str, subtree: list) -> tuple[dict | None, str]:
+    """The L3Out as one aci_l3outs entry (the shape Nautobot stores), or None and why not.
+    `subtree`: [(class, attributes)] of the L3Out and everything under it, config-only."""
+    objs = [(c, a) for c, a in subtree if a.get("dn")]
+    rel = lambda dn: dn[len(l3dn):] or "/"   # noqa: E731
+    for cls, a in objs:
+        if cls not in _L3_MODEL:
+            return None, f"the L3Out holds {cls} at {rel(a['dn'])}, which Nautobot cannot hold"
+        for k, v in a.items():
+            default = _L3_DEFAULTS.get(cls, {}).get(k)
+            if k in _L3_NOISE or k in _L3_MODEL[cls] or v in ("", None) or v == default:
+                continue
+            return None, (f"{cls} at {rel(a['dn'])}: {k} is '{v}', a setting Nautobot cannot hold "
+                          f"(adoptable only at the APIC default '{default or ''}')")
+    used = set()
+
+    def under(parent, cls):
+        found = sorted((a for c, a in objs if c == cls and _parent(a["dn"]) == parent), key=lambda a: a["dn"])
+        used.update(a["dn"] for a in found)
+        return found
+
+    top = next((a for c, a in objs if c == "l3extOut" and a["dn"] == l3dn), None)
+    if top is None:
+        return None, "the L3Out could not be read from the APIC"
+    used.add(l3dn)
+    out = {"name": top["name"]}
+    ctx = under(l3dn, "l3extRsEctx")
+    if not ctx or not ctx[0].get("tnFvCtxName"):
+        return None, "the L3Out has no VRF on the APIC, and Nautobot needs one"
+    out["vrf"] = ctx[0]["tnFvCtxName"]
+    dom = under(l3dn, "l3extRsL3DomAtt")
+    if dom:
+        m = re.match(r"^uni/l3dom-([^/]+)$", dom[0].get("tDn", ""))
+        if not m:
+            return None, f"the L3Out's domain '{dom[0].get('tDn')}' is not an L3 domain"
+        out["domain"] = m.group(1)
+    bgp, ospf = under(l3dn, "bgpExtP"), under(l3dn, "ospfExtP")
+    if bgp and ospf:
+        return None, "the L3Out runs both BGP and OSPF, and Nautobot holds one routing protocol per L3Out"
+    if bgp or ospf:
+        out["protocol"] = "bgp" if bgp else "ospf"
+    if top.get("descr"):
+        out["description"] = top["descr"]
+
+    epgs = []
+    for e in under(l3dn, "l3extInstP"):
+        epg = {"name": e["name"], **({"description": e["descr"]} if e.get("descr") else {})}
+        subnets = []
+        for s in under(e["dn"], "l3extSubnet"):
+            scope = _flags(s.get("scope")) or ["import-security"]
+            if not set(scope) <= _EXT_SCOPES:
+                return None, f"external subnet {s['ip']}: scope {scope} has no Nautobot equivalent"
+            if "shared-security" in scope and "import-security" not in scope:
+                return None, (f"external subnet {s['ip']}: shared-security without import-security, which Nautobot "
+                              "would change (it always adds import-security)")
+            subnets.append({"ip": s["ip"], "scope": scope, **({"aggregate": _flags(s["aggregate"])}
+                                                              if _flags(s.get("aggregate")) else {})})
+        under(e["dn"], "fvRsCustQosPol")
+        for key, cls in (("provided_contracts", "fvRsProv"), ("consumed_contracts", "fvRsCons")):
+            names = [r["tnVzBrCPName"] for r in under(e["dn"], cls)]
+            if names:
+                epg[key] = names
+        rps = [{"name": r["tnRtctrlProfileName"], "direction": r["direction"]}
+               for r in under(e["dn"], "l3extRsInstPToProfile")]
+        epgs.append({**epg, **({"subnets": subnets} if subnets else {}), **({"route_control_profiles": rps} if rps else {})})
+
+    nps, ospf_ifs = [], []
+    for np_ in under(l3dn, "l3extLNodeP"):
+        nodes = []
+        for n in under(np_["dn"], "l3extRsNodeL3OutAtt"):
+            m = _NODE_PATH.match(n.get("tDn", ""))
+            if not m:
+                return None, f"border leaf '{n.get('tDn')}' is not a single node"
+            routes = []
+            for r in under(n["dn"], "ipRouteP"):
+                hops = [{"ip": h["nhAddr"], "preference": int(h.get("pref") or 0)} for h in under(r["dn"], "ipNexthopP")]
+                routes.append({"prefix": r["ip"], "preference": int(r.get("pref") or 1),
+                               **({"bfd": True} if "bfd" in _flags(r.get("rtCtrl")) else {}),
+                               **({"description": r["descr"]} if r.get("descr") else {}),
+                               **({"next_hops": hops} if hops else {})})
+            nodes.append({"pod_id": int(m.group(1)), "node_id": int(m.group(2)), "router_id": n.get("rtrId", ""),
+                          "router_id_as_loopback": n.get("rtrIdLoopBack") == "yes",
+                          **({"static_routes": routes} if routes else {})})
+        ifps = []
+        for ifp in under(np_["dn"], "l3extLIfP"):
+            for cls in ("l3extRsArpIfPol", "l3extRsNdIfPol", "l3extRsEgressQosDppPol", "l3extRsIngressQosDppPol",
+                        "l3extRsLIfPCustQosPol"):
+                under(ifp["dn"], cls)
+            interfaces = []
+            for p in under(ifp["dn"], "l3extRsPathL3OutAtt"):
+                port = _PORT_PATH.match(p.get("tDn", ""))
+                if not port:
+                    return None, (f"interface '{p.get('tDn')}' is not a single port; the Ansible executor does not run "
+                                  "port-channel or vPC L3Out interfaces yet")
+                pod, node, module, portno = (int(x) for x in port.groups())
+                kind = p.get("ifInstT") or "l3-port"
+                vlan = p.get("encap", "")[5:] if p.get("encap", "").startswith("vlan-") else None
+                if kind not in ("ext-svi", "sub-interface", "l3-port") or (kind != "l3-port") != (vlan is not None):
+                    return None, f"interface eth{module}/{portno} on node {node}: type '{kind}' with encapsulation '{p.get('encap')}'"
+                intf = {"node_id": node, "module": module, "port": portno, "pod_id": pod, "svi": kind == "ext-svi",
+                        "mode": p.get("mode") or "regular", "mtu": p.get("mtu") or "inherit",
+                        "interface_key": f"{node}/{module}/{portno}"}
+                if p.get("addr") and p["addr"] != "0.0.0.0":
+                    intf["ip"] = p["addr"]
+                if vlan is not None:
+                    intf["vlan"] = int(vlan)
+                peers = []
+                for b in under(p["dn"], "bgpPeerP"):
+                    remote, local = under(b["dn"], "bgpAsP"), under(b["dn"], "bgpLocalAsnP")
+                    under(b["dn"], "bgpRsPeerPfxPol")
+                    if not remote or not local:
+                        return None, f"BGP peer {b['addr']}: no {'remote' if not remote else 'local'} AS, and Nautobot needs both"
+                    peers.append({"ip": b["addr"], "remote_as": int(remote[0]["asn"]), "local_as": int(local[0]["localAsn"]),
+                                  "admin_state": b.get("adminSt", "enabled") == "enabled", "ttl": int(b.get("ttl") or 1),
+                                  "weight": int(b.get("weight") or 0),
+                                  "allowed_self_as_count": int(b.get("allowedSelfAsCnt") or 0),
+                                  "interface_key": intf["interface_key"]})
+                if peers:
+                    intf["bgp_peers"] = peers
+                interfaces.append(intf)
+            for o in under(ifp["dn"], "ospfIfP"):
+                pol = under(o["dn"], "ospfRsIfPol")
+                ospf_ifs.append({"name": "ospf", "interface_key": f"{np_['name']}/{ifp['name']}",
+                                 **({"policy": pol[0]["tnOspfIfPolName"]} if pol and pol[0].get("tnOspfIfPolName") else {})})
+            ifps.append({"name": ifp["name"], **({"description": ifp["descr"]} if ifp.get("descr") else {}),
+                         **({"interfaces": interfaces} if interfaces else {})})
+        nps.append({"name": np_["name"], **({"description": np_["descr"]} if np_.get("descr") else {}),
+                    **({"nodes": nodes} if nodes else {}), **({"interface_profiles": ifps} if ifps else {})})
+
+    if ospf_ifs and not ospf:
+        return None, "OSPF is configured on an interface profile, but the L3Out does not run OSPF"
+    if ospf:
+        area = ospf[0].get("areaId") or "backbone"
+        area = "0.0.0.0" if area in ("backbone", "0", "0.0.0.0") else area
+        area_type = ospf[0].get("areaType") or "regular"
+        if not ospf_ifs and (area != "0.0.0.0" or area_type != "regular"):
+            return None, "the OSPF area is set, but no interface profile runs OSPF, so Nautobot has nowhere to hold it"
+        for o in ospf_ifs:
+            o.update({"area": area, "area_type": area_type})
+
+    rcps = []
+    for p in under(l3dn, "rtctrlProfile"):
+        ctxs = []
+        for c in under(p["dn"], "rtctrlCtxP"):
+            rules = under(c["dn"], "rtctrlRsCtxPToSubjP")
+            if len(rules) > 1:
+                return None, f"route-control context {c['name']} matches several rules, and Nautobot holds one"
+            ctxs.append({"name": c["name"], "order": int(c.get("order") or 0), "action": c.get("action") or "permit",
+                         **({"match_rule": rules[0]["tnRtctrlSubjPName"]} if rules else {}),
+                         **({"description": c["descr"]} if c.get("descr") else {})})
+        rcps.append({"name": p["name"], "type": p.get("type") or "global",
+                     **({"description": p["descr"]} if p.get("descr") else {}), **({"contexts": ctxs} if ctxs else {})})
+
+    left = sorted({a["dn"] for _, a in objs} - used)
+    if left:
+        cls = next(c for c, a in objs if a["dn"] == left[0])
+        return None, f"the L3Out holds {cls} at {rel(left[0])}, where Nautobot has no place for it"
+    for key, value in (("external_epgs", epgs), ("node_profiles", nps), ("ospf_interfaces", ospf_ifs),
+                       ("route_control_profiles", rcps)):
+        if value:
+            out[key] = value
+    return out, ""
+
+
+def _l3out_reference_problem(tenant: str, entry: dict, nac: dict | None) -> str:
+    """Why Nautobot could not hold this L3Out as it is, or "". Names what to adopt or create first."""
+    if not nac:
+        return "the report was run without the NetAsCode document, so the L3Out's references cannot be checked"
+    apic = nac.get("apic") or {}
+    t = next((x for x in apic.get("tenants") or [] if x.get("name") == tenant), None)
+    if t is None:
+        return f"tenant {tenant} is not in Nautobot"
+    names = lambda key: {x.get("name") for x in t.get(key) or []}   # noqa: E731
+    if entry["vrf"] not in names("vrfs"):
+        return f"VRF '{entry['vrf']}' is not in Nautobot for this tenant: create or adopt it first"
+    domains = {d.get("name") for d in (apic.get("access_policies") or {}).get("l3_domains") or []}
+    domains |= {l3.get("domain") for x in apic.get("tenants") or [] for l3 in x.get("l3outs") or []}
+    if entry.get("domain") and entry["domain"] not in domains:
+        return f"L3 domain '{entry['domain']}' is not in Nautobot: declare it first (Terraform owns L3 domains)"
+    contracts = names("contracts")
+    for e in entry.get("external_epgs") or []:
+        for c in (e.get("provided_contracts") or []) + (e.get("consumed_contracts") or []):
+            if c not in contracts:
+                return (f"external EPG {e['name']}: contract '{c}' is not in Nautobot for this tenant (a contract of "
+                        "tenant common is not adopted yet): adopt or create it first, then read the next report")
+    rules = names("match_rules")
+    for p in entry.get("route_control_profiles") or []:
+        for c in p.get("contexts") or []:
+            if c.get("match_rule") and c["match_rule"] not in rules:
+                return f"route-control profile {p['name']}: match rule '{c['match_rule']}' is not in Nautobot: create it first"
+    # Declared, or named by an L3Out Nautobot already holds (desired.py declares those the same way).
+    # Any other policy would be declared as broadcast, overwriting a hand-made policy's own settings.
+    policies = names("ospf_interface_policies") | {o.get("policy") for l3 in t.get("l3outs") or []
+                                                  for o in l3.get("ospf_interfaces") or []}
+    for o in entry.get("ospf_interfaces") or []:
+        if o.get("policy") and o["policy"] not in policies:
+            return (f"OSPF interface policy '{o['policy']}' is not in Nautobot: create it first with "
+                    "create_ospf_interface_policy, with the settings the APIC holds")
+    import desired
+    before = set(desired.build(nac)[2])
+    trial = copy.deepcopy(nac)
+    tt = next(x for x in trial["apic"]["tenants"] if x.get("name") == tenant)
+    tt.setdefault("l3outs", []).append(copy.deepcopy(entry))
+    new = [u for u in desired.build(trial)[2] if u not in before]
+    return f"the Ansible executor would refuse it: {new[0]}" if new else ""
+
+
+def _l3out_proposal(tenant: str, change: dict) -> tuple[dict | None, str]:
+    """A whole hand-made L3Out as ONE create_whole_l3out call, or a refusal for all of it."""
+    import prune
+    subtree = [tuple(x) for x in change.get("subtree") or []]
+    if not subtree:
+        return None, "the L3Out's objects could not be read from the APIC"
+    foreign = set(change.get("foreign_dns") or [])
+    labelled = sorted(a["dn"] for c, a in subtree if c in prune.PRUNABLE and a.get("dn") not in foreign)
+    if labelled:
+        return None, (f"{labelled[0]} inside this L3Out carries the platform's label, so this is not a hand-made "
+                      "L3Out; it is not adopted")
+    entry, why = _l3out_rebuild(change["dn"], subtree)
+    if entry is None:
+        return None, why
+    why = _l3out_reference_problem(tenant, entry, change.get("nac"))
+    if why:
+        return None, why
+    proposal = {"tool": "create_whole_l3out", "arguments": {"tenant": tenant, "l3out": entry}}
+    peers = [p["ip"] for n in entry.get("node_profiles") or [] for i in n.get("interface_profiles") or []
+             for x in i.get("interfaces") or [] for p in x.get("bgp_peers") or []]
+    if peers:
+        proposal["may_take_from_approver"] = {"bgp_password_refs": (
+            f"for peers {', '.join(peers)}: the Vault reference of each peer's password, if it has one. The APIC "
+            "never returns a password, so this report cannot see it. Without a reference, a password the peer "
+            "has stays on the APIC only.")}
+    return proposal, ""
+
+
 def _entry_spec(a: dict) -> tuple[dict | None, str]:
     """One vzEntry's APIC attributes as the `entry` argument of create_filter / create_filter_entry.
     Refused when the Ansible executor could not run the result (it would stop every later pipeline)."""
@@ -518,10 +820,12 @@ def change_id(change: dict) -> str:
 
 
 def build_report(declared: list[str], on_apic: set[str], foreign: list[dict], check_lines,
-                 apic_attrs=None, history=None, apic_children=None, last_apply=None) -> dict:
-    """Pure assembly. `apic_attrs(dn) -> dict`, `apic_children(dn) -> [(class, attributes)]` and
-    `history(dn) -> [records newest first] | None` do the APIC reads. `last_apply`: start of the
-    last successful apply (ISO text) or None."""
+                 apic_attrs=None, history=None, apic_children=None, last_apply=None,
+                 apic_subtree=None, nac=None) -> dict:
+    """Pure assembly. `apic_attrs(dn) -> dict`, `apic_children(dn) -> [(class, attributes)]`,
+    `apic_subtree(dn) -> [(class, attributes)]` and `history(dn) -> [records newest first] | None` do
+    the APIC reads. `last_apply`: start of the last successful apply (ISO text) or None. `nac`: the
+    generated NetAsCode document, for a hand-made L3Out's references."""
     changes = [{"kind": "added", "class": o["class"], "dn": o["dn"],
                 "apic": (apic_attrs(o["dn"]) if apic_attrs else {}) or {},
                 "apic_children": [list(c) for c in (apic_children(o["dn"]) if apic_children else [])]}
@@ -539,6 +843,11 @@ def build_report(declared: list[str], on_apic: set[str], foreign: list[dict], ch
     changes += [{"kind": "deleted", "class": _class_of(dn), "dn": dn} for dn in gone
                 if not any(dn != g and dn.startswith(g + "/") for g in gone)]
     out = []
+    foreign_dns = sorted(o["dn"] for o in foreign)
+    hand_made_l3outs = {c["dn"]: c for c in changes if c["kind"] == "added" and c["class"] == "l3extOut"}
+    for c in hand_made_l3outs.values():
+        c["subtree"] = [list(x) for x in (apic_subtree(c["dn"]) if apic_subtree else [])]
+        c["foreign_dns"], c["nac"] = foreign_dns, nac
     for c in changes:
         m = _CONTRACT.match(c["dn"]) if c["kind"] == "added" and c["class"] == "vzBrCP" else None
         if m:
@@ -561,6 +870,10 @@ def build_report(declared: list[str], on_apic: set[str], foreign: list[dict], ch
         # A hand-made object inside another hand-made object.
         parent = added.get(c["dn"][: -len(_last_rn(c["dn"])) - 1]) if c["kind"] == "added" else None
         adopt_after = None
+        l3 = next((d for d in hand_made_l3outs if c["kind"] == "added" and c["dn"].startswith(d + "/")), None)
+        if l3 is not None:
+            parent = None
+            proposal, reason = None, f"adopted together with its L3Out [{change_id(hand_made_l3outs[l3])}]"
         if parent is not None:
             pid = change_id(parent)
             if parent["class"] in ("vzFilter", "vzSubj"):
@@ -625,6 +938,8 @@ def print_report(report: dict):
                 print(f"        then (step {n}): {step['tool']} {json.dumps(step['arguments'], sort_keys=True)}")
             for name, what in (e["proposal"].get("needs_from_approver") or {}).items():
                 print(f"      the approver must supply {name}: {what}")
+            for name, what in (e["proposal"].get("may_take_from_approver") or {}).items():
+                print(f"      the approver may supply {name}: {what}")
             if e.get("adopt_after"):
                 print(f"      adopt [{e['adopt_after']}] first")
         else:
@@ -652,6 +967,13 @@ def _apic_readers(call):
         except Exception:  # noqa: BLE001
             return []
 
+    def subtree(dn):
+        try:
+            data = call(f"/api/mo/{dn}.json?query-target=subtree&rsp-prop-include=config-only")["imdata"]
+            return [(cls, body["attributes"]) for o in data for cls, body in o.items()]
+        except Exception:  # noqa: BLE001
+            return []
+
     def history(dn):
         try:
             q = (f'/api/node/class/aaaModLR.json?query-target-filter=eq(aaaModLR.affected,"{dn}")'
@@ -660,11 +982,11 @@ def _apic_readers(call):
         except Exception:  # noqa: BLE001
             return None
 
-    return attrs, history, children
+    return attrs, history, children, subtree
 
 
 def main(argv):
-    if len(argv) != 6 or argv[1] != "report":
+    if len(argv) not in (6, 7) or argv[1] != "report":
         print(__doc__)
         return 1
     import prune
@@ -676,9 +998,10 @@ def main(argv):
     for root in doc["executor_scope"]:
         for o in call(f"/api/mo/{root.rstrip('/')}.json?query-target=subtree&rsp-prop-include=naming-only")["imdata"]:
             on_apic.add(next(iter(o.values()))["attributes"]["dn"])
-    attrs, history, children = _apic_readers(call)
+    attrs, history, children, subtree = _apic_readers(call)
+    nac = yaml.safe_load(open(argv[6], encoding="utf-8")) if len(argv) == 7 else None
     report = build_report(doc["executor_objects"], on_apic, plan.get("foreign") or [], lines, attrs, history,
-                          children, last_apply=last_owner_apply())
+                          children, last_apply=last_owner_apply(), apic_subtree=subtree, nac=nac)
     with open(argv[5], "w", encoding="utf-8", newline="\n") as fh:
         json.dump(report, fh, indent=1)
     print_report(report)

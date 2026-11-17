@@ -105,7 +105,7 @@ ROUTE_KEYS = {"prefix", "preference", "bfd", "description", "next_hops"}
 HOP_KEYS = {"ip", "preference"}
 EXTSUBNET_KEYS = {"ip", "scope", "aggregate"}
 PEER_KEYS = {"ip", "remote_as", "local_as", "admin_state", "ttl", "weight", "allowed_self_as_count",
-             "interface_key"}
+             "interface_key", "password_ref"}
 OSPF_NETWORK_TYPE = {"point-to-point": "p2p", "broadcast": "bcast"}
 
 
@@ -672,7 +672,9 @@ def l3outs(delta, unsupported, tn, o, n, declared_l3_domains=()):
                                           "local_as": pr.get("local_as"),
                                           "admin_state": "enabled" if pr.get("admin_state", True) else "disabled",
                                           "ttl": pr.get("ttl", 1), "weight": pr.get("weight", 0),
-                                          "allowed_self_as_count": pr.get("allowed_self_as_count", 0)})
+                                          "allowed_self_as_count": pr.get("allowed_self_as_count", 0),
+                                          # A Vault reference, never the password: apply.yml looks it up.
+                                          **({"password_ref": pr["password_ref"]} if pr.get("password_ref") else {})})
         for k in rem:
             delta["bgp_peer_remove"].append(peer(k))
 

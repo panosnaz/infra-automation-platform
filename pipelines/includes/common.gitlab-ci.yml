@@ -346,7 +346,7 @@ stages:
     # with the Nautobot change that would keep it. Read-only; a person adopts one
     # at a time through the MCP tool adopt_gui_change. Never fails the job.
     - cd "${CI_PROJECT_DIR}"
-    - python3 platform/ansible/aci/executor/drift.py report ansible-desired.yaml ansible-prune-plan.json /tmp/ansible-check-raw.txt gui-changes.json | tee gui-changes.txt || echo "[gui-changes] report failed; the dry run and prune plan above are unaffected"
+    - python3 platform/ansible/aci/executor/drift.py report ansible-desired.yaml ansible-prune-plan.json /tmp/ansible-check-raw.txt gui-changes.json "${NETASCODE_YAML}" | tee gui-changes.txt || echo "[gui-changes] report failed; the dry run and prune plan above are unaffected"
     - test ! -e /tmp/ansible-check-failed
   resource_group: "terraform-${POLICY_DOMAIN}-${CI_ENVIRONMENT_NAME}"
   artifacts:
