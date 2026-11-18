@@ -495,7 +495,8 @@ not share a run.
   `…-isolated-celery-worker-1` had restarted 185 times; in two hours the kernel killed it 6 times
   ("Memory cgroup out of memory", 2 GB container limit) and it started cleanly once. Webhook
   pipelines start late or wait for the next good start: the most likely cause of the nine-minute
-  delay of pipeline 175 on 2026-11-17. Not changed: a Compose change on the shared VM.
+  delay of pipeline 175 on 2026-11-17. **Fixed 2026-11-18:** the cause was the image's health check
+  piling up timed-out `nautobot-server` processes, not memory need; see `Platform-Status-and-Pending-Items.md`.
 
 - **`evpn_policy_check` refuses a fabric with no tenants** ("no tenants found in domain_intent"). The lab
   VM's Nautobot holds no EVPN tenants and no EVPN devices. So the EVPN pipeline on the VM stops there,

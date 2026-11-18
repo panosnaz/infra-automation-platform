@@ -135,6 +135,23 @@ services:
         condition: service_healthy
       isolated-redis:
         condition: service_healthy
+    # The init container has already run post_upgrade; running it again on each
+    # worker start only slows the restart (the web container still runs it).
+    environment:
+      NAUTOBOT_DOCKER_SKIP_INIT: "true"
+    # Replaces the image's own check (`nautobot-server health_check` every 10s,
+    # 10s timeout). Any nautobot-server command takes ~27s here (Django start-up
+    # on a CPU limit), so that check never passed, and Docker leaves a timed-out
+    # check's process running: they piled up at ~230 MB each until the memory
+    # limit killed the worker -- 217 kills on the lab VM by 2026-11-18, which
+    # delayed the pipeline webhook the worker sends. `timeout -s KILL` ends a
+    # slow ping itself, before Docker's own timeout, so nothing is left behind.
+    healthcheck:
+      test: ["CMD-SHELL", "timeout -s KILL 100 nautobot-server celery inspect ping --timeout 10 --destination celery@$$HOSTNAME > /dev/null"]
+      interval: 5m
+      timeout: 120s
+      start_period: 5m
+      retries: 3
     deploy:
       resources:
         limits:
@@ -151,14 +168,19 @@ services:
         condition: service_healthy
       isolated-redis:
         condition: service_healthy
+    environment:
+      NAUTOBOT_DOCKER_SKIP_INIT: "true"
+    # Beat answers no ping, and the web container already checks the database
+    # and Redis. The image's own check piled up timed-out processes here as in
+    # the worker (see there) and OOM-killed beat on the lab VM on 2026-11-02.
+    healthcheck:
+      disable: true
     deploy:
       resources:
         limits:
           cpus: "0.5"
-          # 384M, then 768M were both OOM-killed by the entrypoint's
-          # `nautobot-server post_upgrade` step (runs on every start before
-          # beat itself launches) -- confirmed via `docker stats` sitting at
-          # ~100% of the 768M limit. Bumped again to give real headroom.
+          # 384M and 768M were OOM-killed; the cause was most likely the
+          # piled-up health checks above, not post_upgrade (now skipped here).
           memory: 1024M
 
   # Optional: not started by the default lightweight profile.
