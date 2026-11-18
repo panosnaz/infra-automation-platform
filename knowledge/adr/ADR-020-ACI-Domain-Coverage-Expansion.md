@@ -1204,6 +1204,21 @@ Evidence levels record how far a capability is **proven**; nothing recorded what
 
 **One finding worth knowing on its own — NS-01.** `update_epg` sets an EPG's preferred-group membership, and it deploys, but **it has no effect**: APIC honours EPG membership only once the VRF's preferred group is enabled (vzAny `prefGrMemb`), and nothing in the platform can enable it — `main.tf` has no `aci_any` resource and `update_vrf` no field for it. Until closed, enable it on the APIC by hand.
 
+## Bridge domain IP data-plane learning (2026-11-18)
+
+Asked for by the change owner while writing the VRF route leaking NIP (`docs/Configure-VRF-Route-Leaking-NIP.md`): the lab guide shows the bridge domain's IP data-plane learning, and the platform had no field for it (it was part of NS-10).
+
+* **Tool:** `update_bridge_domain` takes `ip_data_plane_learning: "enabled" | "disabled"` (fvBD `ipLearning`). Unset leaves the APIC default, enabled.
+* **Nautobot:** Custom Field `aci_bd_ip_data_plane_learning` (text, `ipam.prefix`), declared in `bootstrap_nautobot.py` (46 fields). Like every BD attribute it is written to every Prefix of the bridge domain.
+* **Generator:** emits `ip_data_plane_learning` on the bridge domain only when the field is set.
+* **Terraform:** `aci_bridge_domain.ip_learning` = `"no"` for disabled, `"yes"` for enabled, null (unmanaged) when unset. The BD is Terraform's (ADR-023), so the change shows in the Terraform plan.
+* **NS-10** no longer lists BD IP learning (limit-learning-to-subnets stays in it).
+
+**Evidence:**
+* Unit tests: schema (both values accepted; `yes`, `no`, `True`, `Disabled` refused), dispatch, client (stored on every subnet), and the generator, positive and negative (absent when unset, null or empty). The positive tests were seen failing first, and removing the bootstrap declaration fails `test_the_schema_matches_what_the_platform_actually_reads`.
+* **Plan-verified** against the lab APIC (local isolated state, fixture `tests/fixtures/bd-ip-learning.yaml`): 3 `aci_bridge_domain` resources, `ip_learning = "no"`, `"yes"`, and `(known after apply)` for unset; Plan 5 to add.
+* **Not yet live-verified:** no apply, no MCP-protocol call against live Nautobot, and the Custom Field is not yet created in the VM's Nautobot (bootstrap not run). Until it is, a write to the field is silently discarded.
+
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
 The catalogue had drifted badly out of sync with the code: this ADR and the status tracker both still described 18 tools while 48 were registered, because the work that added the last 30 arrived as live-debugging commits rather than phase increments and nothing prompted a catalogue update. This section is the single consolidated index, so a reader never has to reconstruct the catalogue by grepping `tools/aci.py`. **Query the registry, not this list, if the two ever disagree** — `registry.catalogue()` is authoritative:

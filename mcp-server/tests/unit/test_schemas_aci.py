@@ -1816,6 +1816,16 @@ def test_a_false_boolean_counts_as_a_change():
     UpdateEpgRequest(tenant="t", application_profile="ap", name="e", preferred_group_member=False)
 
 
+def test_update_bridge_domain_takes_ip_data_plane_learning_enabled_or_disabled():
+    """2026-11-18: the BD's IP data-plane learning (fvBD ipLearning), until then part of NS-10."""
+    assert UpdateBridgeDomainRequest(tenant="t", name="bd", ip_data_plane_learning="disabled").ip_data_plane_learning == "disabled"
+    assert UpdateBridgeDomainRequest(tenant="t", name="bd", ip_data_plane_learning="enabled").ip_data_plane_learning == "enabled"
+    for wrong in ("no", "yes", True, "Disabled"):
+        with pytest.raises(ValidationError):
+            UpdateBridgeDomainRequest(tenant="t", name="bd", ip_data_plane_learning=wrong)
+    assert "disabled" in str(UpdateBridgeDomainRequest.model_json_schema()["properties"]["ip_data_plane_learning"])
+
+
 def test_the_allowed_values_reach_the_agent_in_the_json_schema():
     """The point of Literal over str: tools/list carries the enum, so the
     agent sees the allowed values before calling."""

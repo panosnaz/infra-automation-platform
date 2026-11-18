@@ -1,0 +1,16 @@
+# EVIDENCE: plan-verified only (2026-11-18) -- no apply has been run for fvBD ipLearning.
+# Three bridge domains: IP data-plane learning disabled, enabled, and unset (APIC default).
+apic:
+  tenants:
+    - name: bd-iplearn-plan-test
+      vrfs:
+        - name: iplearn-vrf
+      bridge_domains:
+        - name: iplearn-off-bd
+          vrf: iplearn-vrf
+          ip_data_plane_learning: disabled
+        - name: iplearn-on-bd
+          vrf: iplearn-vrf
+          ip_data_plane_learning: enabled
+        - name: iplearn-unset-bd
+          vrf: iplearn-vrf

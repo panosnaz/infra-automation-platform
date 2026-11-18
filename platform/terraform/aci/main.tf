@@ -947,7 +947,7 @@ resource "aci_vrf" "this" {
 # ---------------------------------------------------------------------------
 # Bridge Domains
 # ---------------------------------------------------------------------------
-# NOT-SETTABLE[NS-10]: further BD attributes (IP learning, limit learning to subnets) not modelled.
+# NOT-SETTABLE[NS-10]: further BD attributes (limit learning to subnets) not modelled.
 # NOT-SETTABLE[NS-09]: subnet/gateway changes: the subnet is the Nautobot Prefix, no update path.
 resource "aci_bridge_domain" "this" {
   for_each = local.bridge_domains
@@ -978,6 +978,8 @@ resource "aci_bridge_domain" "this" {
   # into the same "leave unmanaged" null.
   custom_mac_address            = lookup(each.value, "mac", null)
   arp_flooding                  = try(each.value.arp_flooding ? "yes" : "no", null)
+  # EVIDENCE: plan-verified only (2026-11-18), not yet applied: fvBD ipLearning.
+  ip_learning                   = try(each.value.ip_data_plane_learning == "disabled" ? "no" : "yes", null)
   advertise_host_routes         = try(each.value.advertise_host_routes ? "yes" : "no", null)
   l2_unknown_unicast_flooding   = lookup(each.value, "l2_unknown_unicast", null)
   l3_unknown_multicast_flooding = lookup(each.value, "l3_unknown_multicast", null)

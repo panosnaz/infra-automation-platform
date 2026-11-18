@@ -82,7 +82,7 @@ NOT_SETTABLE: dict[str, Gap] = {
         "add/remove_bridge_domain_subnet tools.",
     ),
     "NS-10": Gap(
-        "Further VRF / BD / EPG attributes: e.g. BD IP learning and limit-learning-to-subnets, EPG flood-on-encap, intra-EPG isolation, EPG QoS class, VRF BD-enforcement",
+        "Further VRF / BD / EPG attributes: e.g. BD limit-learning-to-subnets, EPG flood-on-encap, intra-EPG isolation, EPG QoS class, VRF BD-enforcement",
         "The provider supports them; no Custom Field or tool field models them.",
         "APIC defaults for each.",
         "Add each as a declared Custom Field (bootstrap first) and an update-tool field, one at a time with a negative test.",

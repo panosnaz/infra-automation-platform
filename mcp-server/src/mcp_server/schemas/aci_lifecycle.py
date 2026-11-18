@@ -123,6 +123,12 @@ class UpdateBridgeDomainRequest(BaseModel):
     )
     mac: str | None = Field(default=None, description="BD MAC address. ACI default: 00:22:BD:F8:19:FF.")
     arp_flooding: bool | None = Field(default=None, description="Flood ARP. ACI default: false.")
+    ip_data_plane_learning: Literal["enabled", "disabled"] | None = Field(
+        default=None,
+        description="IP data-plane learning of the bridge domain (fvBD ipLearning). ACI default: enabled. "
+                    "'disabled' is for endpoints whose IP address moves between MAC addresses, e.g. the "
+                    "floating IP of a cluster.",
+    )
     advertise_host_routes: bool | None = Field(default=None, description="Advertise /32 host routes. ACI default: false.")
     l2_unknown_unicast: Literal["proxy", "flood"] | None = Field(default=None, description="ACI default: proxy.")
     l3_unknown_multicast: Literal["flood", "opt-flood"] | None = Field(default=None, description="ACI default: flood.")

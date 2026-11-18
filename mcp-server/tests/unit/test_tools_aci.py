@@ -1964,6 +1964,13 @@ def test_update_bridge_domain_passes_attributes_as_keywords():
     assert kwargs["mac"] is None  # unset stays unset, the client skips it
 
 
+def test_update_bridge_domain_passes_ip_data_plane_learning():
+    fake = _Recorder()
+    update_bridge_domain(UpdateBridgeDomainRequest(tenant="t", name="bd", ip_data_plane_learning="disabled"),
+                         nautobot=fake)
+    assert fake.calls[0][1]["ip_data_plane_learning"] == "disabled"
+
+
 def test_update_bridge_domain_warns_about_a_public_subnet_with_no_l3out():
     fake = _Recorder()
     result = update_bridge_domain(UpdateBridgeDomainRequest(tenant="t", name="bd", subnet_scope="public", l3outs=[]),

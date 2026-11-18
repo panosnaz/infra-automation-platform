@@ -400,11 +400,12 @@ def update_vrf(request: UpdateVrfRequest, *, nautobot: NautobotClient) -> dict:
     domain="cisco_aci",
     description=(
         "Change attributes of an existing bridge domain: description, subnet scope "
-        "(private/public/shared), the L3Outs it advertises through, MAC, ARP flooding, host "
-        "route advertisement, unknown-unicast/multicast/multi-destination flooding, GARP "
-        "move detection, PIM. Applied to every subnet of a multi-subnet BD. Only the fields "
-        "you pass change; to return to an ACI default pass the default value -- there is "
-        "no unset. Changing gateway IPs is not supported here."
+        "(private/public/shared), the L3Outs it advertises through, MAC, ARP flooding, IP "
+        "data-plane learning, host route advertisement, unknown-unicast/multicast/multi-destination "
+        "flooding, GARP move detection, PIM. Applied to every subnet of a multi-subnet BD. Only "
+        "the fields you pass change; to return to an ACI default pass the default value -- there "
+        "is no unset. Changing gateway IPs is not supported here. IP data-plane learning was added "
+        "2026-11-18 and is unit-tested only: the other fields are live-verified, that one is not yet."
     ),
     schema=UpdateBridgeDomainRequest,
     evidence="live-verified",

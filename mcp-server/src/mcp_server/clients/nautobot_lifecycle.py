@@ -45,6 +45,8 @@ _BD_ATTRIBUTE_FIELDS = {
     "l3outs": "aci_bd_l3outs",
     "mac": "aci_bd_mac",
     "arp_flooding": "aci_bd_arp_flooding",
+    # 2026-11-18: taken out of NS-10.
+    "ip_data_plane_learning": "aci_bd_ip_data_plane_learning",
     "advertise_host_routes": "aci_bd_advertise_host_routes",
     "l2_unknown_unicast": "aci_bd_l2_unknown_unicast",
     "l3_unknown_multicast": "aci_bd_l3_unknown_multicast",

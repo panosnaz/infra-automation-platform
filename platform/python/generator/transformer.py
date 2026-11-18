@@ -350,6 +350,9 @@ def _build_bridge_domains(prefixes: list[dict[str, Any]]) -> list[dict[str, Any]
             entry["mac"] = v
         if (v := cf.get("aci_bd_arp_flooding")) is not None:
             entry["arp_flooding"] = bool(v)
+        # fvBD ipLearning, 2026-11-18 (was NS-10). 'enabled' / 'disabled'; unset = APIC default.
+        if v := cf.get("aci_bd_ip_data_plane_learning"):
+            entry["ip_data_plane_learning"] = v
         if (v := cf.get("aci_bd_advertise_host_routes")) is not None:
             entry["advertise_host_routes"] = bool(v)
         if v := cf.get("aci_bd_l2_unknown_unicast"):

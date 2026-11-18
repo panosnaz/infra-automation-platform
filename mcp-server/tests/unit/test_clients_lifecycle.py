@@ -90,6 +90,12 @@ def test_update_bd_applies_to_every_subnet_and_drops_the_old_scope_marker(lab):
         assert "subnet-scope" not in prefix.description, "the marker would keep the BD public"
     # user text and the gateway survive
     assert lab.p1.description == "ACI Bridge Domain: web-bd:sales -- web tier"
+
+
+def test_update_bd_stores_ip_data_plane_learning_on_every_subnet(lab):
+    lab.client.update_bridge_domain("ACI:sales", "web-bd", ip_data_plane_learning="disabled")
+    for prefix in (lab.p1, lab.p2):
+        assert prefix.custom_fields["aci_bd_ip_data_plane_learning"] == "disabled"
     assert lab.p1.custom_fields["aci_gateway_ip"] == "10.0.1.254/24"
 
 
