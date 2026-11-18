@@ -404,8 +404,9 @@ def update_vrf(request: UpdateVrfRequest, *, nautobot: NautobotClient) -> dict:
         "data-plane learning, host route advertisement, unknown-unicast/multicast/multi-destination "
         "flooding, GARP move detection, PIM. Applied to every subnet of a multi-subnet BD. Only "
         "the fields you pass change; to return to an ACI default pass the default value -- there "
-        "is no unset. Changing gateway IPs is not supported here. IP data-plane learning was added "
-        "2026-11-18 and is unit-tested only: the other fields are live-verified, that one is not yet."
+        "is no unset. Changing gateway IPs is not supported here. IP data-plane learning (added "
+        "2026-11-18) is live-verified over MCP and in a local apply; a pipeline renders it only "
+        "once that day's generator change is in the pipeline's repository."
     ),
     schema=UpdateBridgeDomainRequest,
     evidence="live-verified",

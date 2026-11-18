@@ -1,4 +1,5 @@
-# EVIDENCE: plan-verified only (2026-11-18) -- no apply has been run for fvBD ipLearning.
+# EVIDENCE: plan-verified (2026-11-18). The live apply + destroy used a tenant rendered from
+# Nautobot instead (iplearn-verify, ADR-020 "Bridge domain IP data-plane learning").
 # Three bridge domains: IP data-plane learning disabled, enabled, and unset (APIC default).
 apic:
   tenants:

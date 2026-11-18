@@ -978,7 +978,8 @@ resource "aci_bridge_domain" "this" {
   # into the same "leave unmanaged" null.
   custom_mac_address            = lookup(each.value, "mac", null)
   arp_flooding                  = try(each.value.arp_flooding ? "yes" : "no", null)
-  # EVIDENCE: plan-verified only (2026-11-18), not yet applied: fvBD ipLearning.
+  # EVIDENCE: live-verified apply + destroy (2026-11-18, local isolated state, throwaway tenant
+  # iplearn-verify): APIC read back fvBD ipLearning=no; fault check clean. Not yet via the CI pipeline.
   ip_learning                   = try(each.value.ip_data_plane_learning == "disabled" ? "no" : "yes", null)
   advertise_host_routes         = try(each.value.advertise_host_routes ? "yes" : "no", null)
   l2_unknown_unicast_flooding   = lookup(each.value, "l2_unknown_unicast", null)

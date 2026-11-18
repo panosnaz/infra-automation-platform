@@ -1217,7 +1217,13 @@ Asked for by the change owner while writing the VRF route leaking NIP (`docs/Con
 **Evidence:**
 * Unit tests: schema (both values accepted; `yes`, `no`, `True`, `Disabled` refused), dispatch, client (stored on every subnet), and the generator, positive and negative (absent when unset, null or empty). The positive tests were seen failing first, and removing the bootstrap declaration fails `test_the_schema_matches_what_the_platform_actually_reads`.
 * **Plan-verified** against the lab APIC (local isolated state, fixture `tests/fixtures/bd-ip-learning.yaml`): 3 `aci_bridge_domain` resources, `ip_learning = "no"`, `"yes"`, and `(known after apply)` for unset; Plan 5 to add.
-* **Not yet live-verified:** no apply, no MCP-protocol call against live Nautobot, and the Custom Field is not yet created in the VM's Nautobot (bootstrap not run). Until it is, a write to the field is silently discarded.
+* **Live-verified (2026-11-18), apply + destroy, outside the pipeline:**
+  1. `bootstrap_nautobot.py --verify` on the VM's Nautobot reported 45/46 (only `aci_bd_ip_data_plane_learning` missing); the bootstrap created it; `--verify` then 46/46.
+  2. The VM's MCP server was rebuilt with this change (previous image kept as `infra-automation-lab/mcp-server:pre-iplearn-20261118`).
+  3. Over the real MCP protocol: `create_tenant` / `create_vrf` / `create_bridge_domain` made the throwaway tenant `iplearn-verify` (BD `iplearn-off-bd`, 192.0.2.1/24); `update_bridge_domain` with `"off"` was refused by the schema; with `"disabled"` it was stored. Read back over Nautobot REST: the Prefix holds `aci_bd_ip_data_plane_learning: disabled`.
+  4. This change's generator, run against the VM's Nautobot, emitted `ip_data_plane_learning: disabled` for the BD.
+  5. That tenant (subnet removed, since `fvSubnet` is Ansible's) was applied with this change's Terraform in a local isolated state: 3 added; the APIC read back `fvBD ipLearning=no` (`arpFlood=no`, `unicastRoute=yes`). Fault check: no new raised fault (the 9 new entries were the creation-time relation faults, already cleared). Destroy: 3 destroyed, 0 objects left under `uni/tn-iplearn-verify`, fault check clean. `delete_tenant` then removed it from Nautobot (REST: 0 tenants, VRFs, prefixes).
+  * **Not verified through the CI pipeline.** The four pipelines the writes started (children 208, 211, 212, 213) all planned "No changes" and were declined (their `terraform_apply` cancelled): the VM pipeline's generator runs with tenant scope `sales`, so it counted the throwaway tenant (`tenants=2`) and exported only `sales`. Those pipelines also ran the VM GitLab repository's code, which did not yet contain this change: until the commit is pushed there, a pipeline ignores the field even though Nautobot stores it.
 
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
