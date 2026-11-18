@@ -30,6 +30,7 @@ from mcp_server.auth import ApiKeyMiddleware
 from mcp_server.clients.gitlab import GitLabClient
 from mcp_server.clients.nautobot import NautobotClient
 from mcp_server.config import Settings, load_settings
+from mcp_server import tenant_signal
 from mcp_server.errors import MCPServerError
 from mcp_server.tools.registry import registry
 
@@ -121,7 +122,7 @@ def _register_with_mcp(server: MCPServer, spec, available_clients: dict) -> None
         except PydanticValidationError as exc:
             raise ToolError(f"Invalid input for '{spec.name}': {exc}") from exc
         try:
-            return spec.handler(request, **deps)
+            result = spec.handler(request, **deps)
         except MCPServerError as exc:
             raise ToolError(str(exc)) from exc
         except Exception as exc:  # noqa: BLE001 - never leak raw stack traces (Ref-Arch §7.5)
@@ -129,6 +130,11 @@ def _register_with_mcp(server: MCPServer, spec, available_clients: dict) -> None
             raise ToolError(
                 f"'{spec.name}' failed unexpectedly ({type(exc).__name__}); see the MCP server log."
             ) from exc
+        # A write to a tenant's VRF, Prefix or VLAN record does not fire the tenant-only webhook:
+        # stamp the tenant so that it does (tenant_signal.py). After the write, never instead of it.
+        if "nautobot" in deps and tenant_signal.needs_mark(spec.name, result):
+            result = {**result, "deploy": tenant_signal.mark(deps["nautobot"], request.tenant, spec.name)}
+        return result
 
     _tool_impl.__name__ = f"tool_{spec.name}"
 

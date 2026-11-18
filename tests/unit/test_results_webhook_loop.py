@@ -54,6 +54,8 @@ def test_a_result_only_update_starts_no_pipeline(changed):
 
 @pytest.mark.parametrize("changed", [
     "aci_contracts ",                                   # real intent
+    "last_intent_change ",                              # the MCP server's mark after a VRF/subnet/EPG write
+    "last_intent_change last_validated_at ",
     "last_validated_at aci_contracts ",                 # intent together with a result
     "aci_l3outs last_pipeline_id validation_status ",
     "description ",

@@ -26,6 +26,7 @@ from pydantic import ValidationError as PydanticValidationError
 
 from mcp_server.clients.gitlab import GitLabClient
 from mcp_server.clients.nautobot import NautobotClient
+from mcp_server import tenant_signal
 from mcp_server.errors import ValidationError
 from mcp_server.schemas.aci_adoption import AdoptGuiChangeRequest, ListGuiChangesRequest, StartPipelineRequest
 from mcp_server.tools.registry import registry
@@ -100,8 +101,9 @@ def _blocked(loaded: dict) -> str | None:
 
 
 def _next(result) -> str:
-    """What happens after the write. The tool that wrote knows whether its record fires the webhook
-    (a subnet or EPG record does not: found live 2026-11-13), so its own note comes first."""
+    """What happens after the write. The note says whether a pipeline starts by itself: a Tenant
+    write fires the webhook; a subnet, EPG or VRF write did not (found live 2026-11-13) until the
+    server began marking the tenant after it (tenant_signal.py, 2026-11-18)."""
     deploy = result.get("deploy") if isinstance(result, dict) else None
     check = ("The next pipeline's Ansible dry run should show no change for this object, other than the "
              "owner label on an object added by hand.")
@@ -121,8 +123,9 @@ _ACTIVE = frozenset({"created", "pending", "preparing", "running", "waiting_for_
     domain="cisco_aci",
     description=(
         "Start the ACI pipeline on the platform's branch, the same way Nautobot's webhook does. Use it "
-        "when a Nautobot change does not start a pipeline by itself (subnet and EPG records, and so most "
-        "adoptions). ALWAYS ask the person first, every time, with a plain question such as 'Shall I "
+        "when a Nautobot change did not start a pipeline by itself: the tool's reply says so (fabric-wide "
+        "policies on the Location, node management addresses, or a tenant mark that failed). Tenant, "
+        "VRF, subnet and EPG changes start one by themselves. ALWAYS ask the person first, every time, with a plain question such as 'Shall I "
         "start the pipeline now?', and call this only after they answer yes, passing their name. An "
         "earlier yes, or approval of something else (an adoption, a create), does NOT count. The "
         "pipeline runs its checks and plans and then STOPS at the manual approval gate: this tool "
@@ -281,6 +284,18 @@ def adopt_gui_change(request: AdoptGuiChangeRequest, *, nautobot: NautobotClient
                 "Nautobot now holds part of this change: tell the person, and finish or undo it with the "
                 "named tools before any pipeline is approved") from exc
         done.append({"tool": tool, "arguments": arguments, "result": result})
+    # One adoption, one pipeline: a step that wrote a VRF, Prefix or VLAN record does not fire the
+    # tenant webhook, so the tenant is marked once for all steps (tenant_signal.py) -- unless a step
+    # wrote the Tenant record itself, whose webhook has already fired: a mark would start a second.
+    marking = [d for d in done if tenant_signal.needs_mark(d["tool"], d["result"])]
+    # Every adoption tool outside MARKING_TOOLS stores on the Tenant record (contracts, filters,
+    # external EPG subnets, whole L3Outs), whether or not its reply says so.
+    tenant_written = next((d["result"] for d in done if tenant_signal.wrote_tenant(d["result"])
+                           or d["tool"] not in tenant_signal.MARKING_TOOLS), None)
+    if marking and tenant_written is None:
+        deploy_from = {"deploy": tenant_signal.mark(nautobot, marking[0]["arguments"].get("tenant"), marking[0]["tool"])}
+    else:
+        deploy_from = tenant_written or done[-1]["result"]
     tool, arguments, result = done[0]["tool"], done[0]["arguments"], done[0]["result"]
     return {
         "adopted": True,
@@ -292,5 +307,6 @@ def adopt_gui_change(request: AdoptGuiChangeRequest, *, nautobot: NautobotClient
         "arguments": arguments,
         "result": result,
         "steps": done,
-        "next": _next(done[-1]["result"]),
+        "deploy": deploy_from.get("deploy") if isinstance(deploy_from, dict) else None,
+        "next": _next(deploy_from),
     }

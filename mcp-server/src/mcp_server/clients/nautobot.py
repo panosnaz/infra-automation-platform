@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+from datetime import datetime, timezone
 
 import pynautobot
 
@@ -16,6 +17,10 @@ from mcp_server.clients.nautobot_l3out_depth import L3OutDepthMixin
 from mcp_server.clients.nautobot_lifecycle import LifecycleMixin
 from mcp_server.clients.nautobot_security import SecurityGroupMixin
 from mcp_server.errors import NautobotError
+
+# Stamped on a Tenant after the platform writes that tenant's VRF, Prefix or VLAN records
+# (mcp_server/tenant_signal.py). Declared in platform/workflows/scripts/bootstrap_nautobot.py.
+INTENT_CHANGE_FIELD = "last_intent_change"
 
 
 def _bd_custom_fields(gateway_ip: str | None, l3outs: list[str] | None) -> dict:
@@ -96,6 +101,25 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
         if tenant is None:
             raise NautobotError(f"Tenant '{name}' not found in Nautobot")
         return tenant
+
+    def mark_tenant_changed(self, tenant: str, tool: str) -> str:
+        """Stamp the Tenant so that Nautobot's tenant webhook starts a pipeline.
+
+        Only this one field is sent: Nautobot merges a PATCH's custom fields (write_results.py
+        relies on the same), so no other field is rewritten, and the webhook reports exactly
+        `last_intent_change` as changed. The time makes every stamp differ from the last.
+        """
+        stamp = f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} {tool}"
+        try:
+            tenant_obj = self._get_tenant_or_raise(tenant)
+            tenant_obj.update({"custom_fields": {INTENT_CHANGE_FIELD: stamp}})
+        except NautobotError:
+            raise
+        except pynautobot.RequestError as exc:
+            raise NautobotError(f"Nautobot rejected the change mark on tenant '{tenant}': {exc}") from exc
+        except Exception as exc:  # noqa: BLE001 - network/auth failures, mapped uniformly
+            raise NautobotError(f"Nautobot unreachable or auth failed: {exc}") from exc
+        return stamp
 
     def _get_status(self, content_type: str):
         """Look up the 'Active' Status object for a given content type --

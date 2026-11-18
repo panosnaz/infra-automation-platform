@@ -104,7 +104,8 @@ def test_content_type_comparison_ignores_ordering():
 
 def test_every_field_is_declared_completely():
     for spec in CUSTOM_FIELDS:
-        assert spec["key"].startswith("aci_") or spec["key"] in bootstrap_nautobot.RESULT_FIELD_KEYS, (
+        assert (spec["key"].startswith("aci_") or spec["key"] in bootstrap_nautobot.RESULT_FIELD_KEYS
+                or spec["key"] in bootstrap_nautobot.SIGNAL_FIELD_KEYS), (
             f"{spec['key']} is not namespaced")
         assert spec["type"] in ("json", "text", "integer", "boolean"), spec["key"]
         assert spec["content_types"], f"{spec['key']} declares no object type"
@@ -160,7 +161,8 @@ def test_the_schema_has_no_fields_nothing_uses():
 
     # The run-result fields are written by write_results.py, not by these sources;
     # tests/unit/test_results_webhook_loop.py checks that side.
-    unused = sorted({s["key"] for s in CUSTOM_FIELDS} - referenced - bootstrap_nautobot.RESULT_FIELD_KEYS)
+    unused = sorted({s["key"] for s in CUSTOM_FIELDS} - referenced - bootstrap_nautobot.RESULT_FIELD_KEYS
+                    - bootstrap_nautobot.SIGNAL_FIELD_KEYS)
 
     assert not unused, f"declared but never read or written: {unused}"
 
@@ -168,3 +170,15 @@ def test_the_schema_has_no_fields_nothing_uses():
 def test_module_exposes_a_main_returning_an_exit_code():
     """Matches the convention of every other script in that directory."""
     assert callable(bootstrap_nautobot.main)
+
+
+def test_the_tenant_change_signal_is_declared_and_written_by_the_mcp_server():
+    """The MCP server writes it on a Tenant; undeclared, Nautobot would discard the write (HTTP 200)
+    while the webhook still fired with an empty change list. Declared and written must agree."""
+    root = Path(__file__).resolve().parents[2]
+    spec = next(s for s in CUSTOM_FIELDS if s["key"] in bootstrap_nautobot.SIGNAL_FIELD_KEYS)
+    assert spec["content_types"] == ["tenancy.tenant"] and spec["type"] == "text"
+    client = (root / "mcp-server" / "src" / "mcp_server" / "clients" / "nautobot.py").read_text(encoding="utf-8")
+    assert f'INTENT_CHANGE_FIELD = "{spec["key"]}"' in client
+    assert not bootstrap_nautobot.SIGNAL_FIELD_KEYS & bootstrap_nautobot.RESULT_FIELD_KEYS, (
+        "a result field is filtered out of the webhook; the signal must not be")

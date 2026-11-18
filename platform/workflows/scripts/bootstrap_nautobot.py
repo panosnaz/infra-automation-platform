@@ -63,6 +63,10 @@ import urllib.request
 # ---------------------------------------------------------------------------
 # The run-result fields write_results.py stores on a Tenant. Not intent, so not `aci_`-namespaced.
 RESULT_FIELD_KEYS = frozenset({"last_pipeline_id", "last_pipeline_url", "last_validated_at", "validation_status"})
+# The MCP server stamps this on a Tenant after writing that tenant's VRF, Prefix or VLAN records, so
+# that the tenant-only webhook starts a pipeline (mcp-server/src/mcp_server/tenant_signal.py).
+# Not intent either: the generator never reads it.
+SIGNAL_FIELD_KEYS = frozenset({"last_intent_change"})
 
 CUSTOM_FIELDS: list[dict] = [
     # --- tenancy.tenant : the last run's result, written by write_results.py ---
@@ -82,6 +86,13 @@ CUSTOM_FIELDS: list[dict] = [
     {"key": "validation_status", "type": "text", "content_types": ["tenancy.tenant"],
      "label": "Validation Status",
      "description": "Result of that pipeline: stable, failed, not_applied (approval gate never approved) or unknown."},
+    # --- tenancy.tenant : the platform's own change signal ---
+    # Added 2026-11-18. A change to a tenant's VRF, bridge-domain subnet (Prefix) or EPG (VLAN) is not a
+    # Tenant update, so it did not fire the tenant webhook; the MCP server now stamps this field after
+    # such a write, and that Tenant update starts the pipeline.
+    {"key": "last_intent_change", "type": "text", "content_types": ["tenancy.tenant"],
+     "label": "Last Intent Change",
+     "description": "When the platform last changed this tenant's VRF, subnet or EPG records, and with which tool (UTC). Written by the MCP server so that the tenant webhook starts a pipeline."},
     # --- tenancy.tenant : everything tenant-scoped -------------------------
     {"key": "aci_contracts", "type": "json", "content_types": ["tenancy.tenant"],
      "label": "ACI Contracts",

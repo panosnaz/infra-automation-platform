@@ -1818,6 +1818,15 @@ class _Recorder:
             return self._returns.get(name, dict(kwargs))
         return _method
 
+    @property
+    def marks(self):
+        """(tenant, tool) of every mark_tenant_changed call (tenant_signal.py)."""
+        return [c[1]["args"] for c in self.calls if c[0] == "mark_tenant_changed"]
+
+    @property
+    def writes(self):
+        return [c for c in self.calls if c[0] != "mark_tenant_changed"]
+
 
 def test_create_contract_passes_every_field_through():
     fake = _Recorder()
@@ -2570,15 +2579,17 @@ def test_adopt_gui_change_calls_exactly_the_proposed_tool_with_the_proposed_argu
     fake = _Recorder(returns={"add_bridge_domain_subnet": {"deploy": "A Prefix does NOT fire the tenant webhook."}})
     result = adopt_gui_change(AdoptGuiChangeRequest(pipeline_id=99, change_id="aaaaaaaaaa", approved_by="G. K."),
                               nautobot=fake, gitlab=_AdoptGitLab())
-    assert fake.calls == [("add_bridge_domain_subnet", {
+    assert fake.writes == [("add_bridge_domain_subnet", {
         "tenant": "sales", "bridge_domain": "DB_BD", "gateway_ip": "10.0.5.254/24",
         "subnet_scope": "public", "description": "",
     })]
     assert result["adopted"] is True and result["approved_by"] == "G. K."
     assert result["written_with"] == "add_bridge_domain_subnet"
-    # Found live 2026-11-13: a subnet write fires no webhook, so "next" must not promise a pipeline.
-    assert "does NOT fire the tenant webhook" in result["next"]
-    assert "starts a pipeline" not in result["next"]
+    # Found live 2026-11-13: a subnet write fires no webhook. Since 2026-11-18 the tenant is marked
+    # once after the write (tenant_signal.py), and that Tenant update starts the pipeline.
+    assert fake.marks == [("sales", "add_bridge_domain_subnet")]
+    assert "marked tenant 'sales' as changed" in result["next"] and "Do not start another one" in result["next"]
+    assert "start_pipeline" not in result["next"]
 
 
 @pytest.mark.parametrize("request_kw, gitlab_kw, expected", [
@@ -2627,8 +2638,9 @@ def test_adopt_gui_change_takes_the_vlan_id_a_hand_made_epg_needs_from_the_appro
     result = adopt_gui_change(
         AdoptGuiChangeRequest(pipeline_id=99, change_id="dddddddddd", approved_by="G. K.", vlan_id=250),
         nautobot=fake, gitlab=_AdoptGitLab(changes=(_EPG_CHANGE,)))
-    (name, kwargs), = fake.calls
+    (name, kwargs), = fake.writes
     assert name == "create_epg" and kwargs["vid"] == 250 and kwargs["name"] == "ByHand"
+    assert fake.marks == [("sales", "create_epg")], "an EPG is a VLAN record: the tenant is marked once"
     assert result["arguments"]["vid"] == 250
 
 
@@ -2695,9 +2707,13 @@ def test_a_pipeline_waiting_at_the_gate_does_not_block_a_new_one():
     assert len(gitlab.triggered) == 1
 
 
-def test_adopt_gui_change_tells_the_agent_to_ask_before_starting_a_pipeline():
+def test_adopt_gui_change_tells_the_agent_to_ask_when_the_tenant_mark_failed():
+    class _MarkFails(_Recorder):
+        def mark_tenant_changed(self, tenant, tool):
+            raise RuntimeError("Nautobot unreachable")
     result = adopt_gui_change(AdoptGuiChangeRequest(pipeline_id=99, change_id="aaaaaaaaaa", approved_by="G. K."),
-                              nautobot=_Recorder(), gitlab=_AdoptGitLab())
+                              nautobot=_MarkFails(), gitlab=_AdoptGitLab())
+    assert "NO pipeline starts by itself" in result["next"]
     assert "start_pipeline" in result["next"] and "ASK the person" in result["next"]
 
 
@@ -3007,3 +3023,28 @@ def test_password_references_are_refused_where_they_do_not_belong(kw, expected):
         adopt_gui_change(AdoptGuiChangeRequest(pipeline_id=99, approved_by="G. K.", **kw), nautobot=fake,
                          gitlab=_AdoptGitLab(changes=(_copy.deepcopy(_L3OUT_CHANGE), _SUBNET_CHANGE)))
     assert fake.calls == []
+
+
+# ---- one adoption, one pipeline (tenant_signal.py, 2026-11-18) ----
+
+def test_an_adoption_whose_steps_include_a_tenant_write_marks_nothing():
+    """The Tenant write already fires the webhook; a mark on top would start a second pipeline."""
+    from mcp_server.clients.nautobot_lifecycle import DEPLOY_VIA_TENANT
+    change = {**_SUBNET_CHANGE, "proposal": {**_SUBNET_CHANGE["proposal"], "then": [
+        {"tool": "delete_tenant_object", "arguments": {"tenant": "sales", "kind": "contract", "name": "old"}}]}}
+    fake = _Recorder(returns={"delete_tenant_object": {"deploy": DEPLOY_VIA_TENANT}})
+    result = adopt_gui_change(AdoptGuiChangeRequest(pipeline_id=99, change_id="aaaaaaaaaa", approved_by="G. K."),
+                              nautobot=fake, gitlab=_AdoptGitLab(changes=(change,)))
+    assert [n for n, _ in fake.writes] == ["add_bridge_domain_subnet", "delete_tenant_object"]
+    assert fake.marks == []
+    assert result["deploy"] == DEPLOY_VIA_TENANT and "Do not start another one" in result["next"]
+
+
+def test_an_adoption_of_several_vlan_or_prefix_steps_marks_the_tenant_once():
+    change = {**_SUBNET_CHANGE, "proposal": {**_SUBNET_CHANGE["proposal"], "then": [
+        {"tool": "remove_bridge_domain_subnet", "arguments": {"tenant": "sales", "bridge_domain": "DB_BD",
+                                                              "gateway_ip": "10.0.6.254/24"}}]}}
+    fake = _Recorder()
+    adopt_gui_change(AdoptGuiChangeRequest(pipeline_id=99, change_id="aaaaaaaaaa", approved_by="G. K."),
+                     nautobot=fake, gitlab=_AdoptGitLab(changes=(change,)))
+    assert len(fake.writes) == 2 and fake.marks == [("sales", "add_bridge_domain_subnet")]
