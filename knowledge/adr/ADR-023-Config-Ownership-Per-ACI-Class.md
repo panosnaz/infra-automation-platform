@@ -316,3 +316,69 @@ yet or whose reference is in `ACI_BGP_PASSWORD_ROTATE` ([runbook](../runbooks/AC
 
 Not checkable here: whether a BGP session comes up with the password (no switches; the APIC never
 returns a password, and resending the same one leaves no audit record).
+
+## A VRF, subnet or EPG change starts its pipeline (2026-11-18)
+
+**The gap.** Nautobot's pipeline webhook fires on Tenant records only. That stays so on purpose:
+VRF, Prefix and VLAN records are also changed outside the platform (SSoT sync, other teams), and a
+webhook on them would start pipelines nobody asked for. But the platform stores VRFs, bridge-domain
+subnets and EPGs as exactly those records. So 17 MCP tools changed Nautobot and started nothing.
+The change then waited for the next pipeline someone else started, and that approver saw a change
+they had not made.
+
+**The decision (the user, 2026-11-18).** Keep the webhook tenant-only. Instead, after such a write the
+MCP server stamps one tenant field, `last_intent_change` (UTC time and the tool's name), and that
+Tenant update fires the webhook. Changes made through the platform start exactly one pipeline,
+routed by the tenant's name as before. Changes made outside the platform still start nothing, and the
+06:00 scheduled run reports them.
+
+**How it works** (`mcp-server/src/mcp_server/tenant_signal.py`):
+
+- `MARKING_TOOLS` lists the 17 tools: VRF create and update, bridge domain create and update,
+  subnet add and remove, EPG create and update, EPG contract, domain and static-path bindings,
+  vzAny contracts, and `delete_tenant_object`.
+- **The dispatcher marks after a successful write, never instead of it.** It doesn't mark:
+  - when the write already updated the Tenant (`delete_tenant_object` of a contract, for example),
+    since a second Tenant update would start a second pipeline;
+  - when an update changed nothing.
+- **`adopt_gui_change` marks once for all its steps**, and not at all when any step wrote the Tenant.
+- **A failed mark never fails the tool.** The write is already stored; the reply says no pipeline
+  started and to ask about `start_pipeline`.
+- The field is declared in `bootstrap_nautobot.py`. The webhook's result-only filter does not name it,
+  so a mark always runs a pipeline.
+- EVPN tools are left out while EVPN is dormant (ADR-021 §24).
+- Fabric-wide policies (on the Location) and node management addresses belong to no tenant. They
+  still start nothing: `start_pipeline`.
+
+**Guards.** `mcp-server/tests/unit/test_tenant_signal.py` fails in four cases:
+- a tool whose reply reports a VRF, Prefix or VLAN write is not in the list;
+- a listed name is not a registered ACI tool with a tenant;
+- the dispatcher marks after a failure or after a Tenant write;
+- the client sends anything but the one field.
+
+Each key test was checked to fail with the tool removed from the list, or with the dispatcher hook
+removed.
+
+**Evidence: live-verified on the lab VM (2026-11-18).**
+
+- **Field and server.** `bootstrap_nautobot.py --verify` reported only `last_intent_change` missing (44 of
+  45). The script created it, and a second `--verify` reported 45 of 45. The MCP server was then
+  redeployed with the new code.
+- **Create.** Over the real MCP protocol, `create_vrf` of a throwaway VRF `zz-mark-test` in tenant
+  `sales`:
+  - its reply said the tenant was marked;
+  - Nautobot held `last_intent_change` = `2026-11-18T09:41:26+00:00 create_vrf`;
+  - exactly one pipeline started within a second: 198, `TRIGGER_SOURCE` `nautobot_webhook`,
+    `ENTITY_NAME` `sales`, `CHANGED_FIELDS` `last_intent_change`, with only its ACI child 199;
+  - `get_plan_changes` on 198 showed one create, `aci_vrf.this["sales/zz-mark-test"]`, and nothing for
+    Ansible;
+  - declined by cancelling the gate job; `sales` then showed `not_applied` from 199.
+- **Delete.** `delete_tenant_object` of the VRF: one pipeline (201, the same variables, stamp
+  `delete_tenant_object`), ACI child 202, plan "no changes", declined.
+- **No extra pipelines.** The two result writes started none (filtered as result-only). The only other
+  pipelines, 200 and 203, are the generator's own `[skip ci]` commits.
+- **Clean afterwards.** No gate is left waiting, and nothing was applied: the APIC was not touched, so
+  no fault check was needed.
+
+**Unit-tested only:** the mark after an adoption (once for all steps, none when a step wrote the
+Tenant), the mark after a no-op update (skipped), and a failed mark.

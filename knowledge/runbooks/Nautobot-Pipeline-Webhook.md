@@ -17,8 +17,18 @@ Nautobot's database, not in this repository, so this page is its record.
 The payload URL holds the pipeline trigger token. Never paste it into a ticket, a chat or a log.
 
 Only a change stored **on the Tenant record** fires it (contracts, filters, L3Outs and the other
-tenant custom fields). A subnet (Prefix), an EPG (VLAN) or a VRF does not: after such a change someone
-starts the pipeline, for example with the MCP tool `start_pipeline`.
+tenant custom fields). A subnet (Prefix), an EPG (VLAN) or a VRF is a different record and does not.
+That is kept on purpose, because those records are also changed outside the platform.
+
+Since 2026-11-18 the MCP server closes the gap for its own changes. After a tool writes a tenant's
+VRF, Prefix or VLAN record, it stamps the tenant's `last_intent_change` field, and that Tenant update
+fires this webhook (ADR-023, "A VRF, subnet or EPG change starts its pipeline"). Still no pipeline
+for:
+
+- a VRF, subnet or EPG edited directly in Nautobot, or by any other tool;
+- fabric-wide policies (Location) and node management addresses.
+
+For those, someone starts the pipeline, for example with the MCP tool `start_pipeline`.
 
 The MCP tool `start_pipeline` reads this webhook's URL and the `ref` in its body template and posts to
 it. Keep the template valid JSON before rendering (no double quotes inside the Jinja tags), or that
