@@ -8,6 +8,8 @@ apic:
       description: Presales consumer VRF
     - name: SharedServices_VRF
       description: Shared services VRF for route leaking scenario
+    - name: zz-mark-test
+      description: 'throwaway: tenant mark test 2026-11-18'
     bridge_domains:
     - name: Presales_BD
       unicast_routing: true
