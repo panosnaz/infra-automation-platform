@@ -1225,6 +1225,35 @@ Asked for by the change owner while writing the VRF route leaking NIP (`docs/Con
   5. That tenant (subnet removed, since `fvSubnet` is Ansible's) was applied with this change's Terraform in a local isolated state: 3 added; the APIC read back `fvBD ipLearning=no` (`arpFlood=no`, `unicastRoute=yes`). Fault check: no new raised fault (the 9 new entries were the creation-time relation faults, already cleared). Destroy: 3 destroyed, 0 objects left under `uni/tn-iplearn-verify`, fault check clean. `delete_tenant` then removed it from Nautobot (REST: 0 tenants, VRFs, prefixes).
   * **Not verified through the CI pipeline.** The four pipelines the writes started (children 208, 211, 212, 213) all planned "No changes" and were declined (their `terraform_apply` cancelled): the VM pipeline's generator runs with tenant scope `sales`, so it counted the throwaway tenant (`tenants=2`) and exported only `sales`. Those pipelines also ran the VM GitLab repository's code, which did not yet contain this change: until the commit is pushed there, a pipeline ignores the field even though Nautobot stores it.
 
+## Plan report with settings, before → after (2026-11-19)
+
+Asked for by the change owner: before approving, the person must see what the APIC will get, not only "1 to add". `get_plan_changes` listed every object and its action, but no settings.
+
+* **Terraform half:** `parse_plan_changes` (`mcp-server/src/mcp_server/clients/gitlab.py`) now reads each resource's block in the plan log and returns `attributes`, each as `name`, `before` and `after`:
+  * an update lists only what changes;
+  * a create lists the settings it gets, without "(known after apply)" placeholders or empty strings;
+  * a delete lists only its id and name;
+  * a replace marks `forces_replacement`;
+  * nested objects come as `a.b`, lists as their items with markers;
+  * more than 80 settings are cut, with `attributes_truncated`.
+* **Values the provider only re-reads are counted, not listed.** Seen live: an in-place update of one bridge domain also prints 28 computed values as `x = "v" -> (known after apply)`. They come back as `recomputed_after_apply: 28`, because nothing actually changes them.
+* **Ansible half:** the dry run of `ansible_owner_plan` already held each object as it is on the APIC and as it would be sent, but `ansible-check.txt` drops that. The new `platform/ansible/aci/executor/plan_diff.py` turns it into the artifact `ansible-diff.json`:
+  * per object: create or update, class, DN (or the loop item, for a new object), each setting before → after, and children written with settings;
+  * an owner-label-only write is left out;
+  * any attribute or item field named like a secret becomes "(hidden)".
+
+  `get_plan_changes` returns it as `ansible.details`. A pipeline without the file (older ones, or the step failed) gets `details: null` with `details_reason`: unknown, never "nothing changes".
+* **The agent presents it:** `.github/agents/network-platform-operator.agent.md` has a new section, "Before approval: the plan report". After a write that starts a pipeline, the agent offers the report. It then gives it in full, as tables: deletions and replacements first, then the Ansible half, hand-made changes and drift, caveats, totals. It never calls a plan "no changes" unless both halves are empty and consistent.
+
+**Evidence:**
+* **Unit tests:** 9 parser tests, 3 dispatch tests and 8 `plan_diff.py` tests. The 10 new MCP tests were seen failing on the old code.
+* **Terraform parser on real output:**
+  * pipeline 220's log (VRF `sales/kostas` create: annotation, id, name, parent_dn);
+  * a real `terraform plan` on a throwaway tenant `plandiff-verify` (local isolated state): apply version A, plan version B. The result was 1 BD update (`arp_flooding no → yes`, `ip_learning yes → no`, 28 recomputed values counted) plus 1 BD delete, consistent with `Plan: 0 to add, 1 to change, 1 to destroy`;
+  * APIC fault check clean after the apply and after the destroy; 0 objects left.
+* **Not yet:** over the MCP protocol (the VM's MCP server is not redeployed with this change), and the Ansible `details` from a real pipeline (`plan_diff.py` runs only once `common.gitlab-ci.yml` with it is in the VM's GitLab).
+* **Found on the way:** a bridge domain's description, which `update_bridge_domain` stores in the Prefix description, never reaches the APIC. The generator does not emit it for a BD, and `aci_bridge_domain` does not map it: the live plan above showed no description change. It is recorded in Platform-Status as open.
+
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
 The catalogue had drifted badly out of sync with the code: this ADR and the status tracker both still described 18 tools while 48 were registered, because the work that added the last 30 arrived as live-debugging commits rather than phase increments and nothing prompted a catalogue update. This section is the single consolidated index, so a reader never has to reconstruct the catalogue by grepping `tools/aci.py`. **Query the registry, not this list, if the two ever disagree** — `registry.catalogue()` is authoritative:

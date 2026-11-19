@@ -351,6 +351,10 @@ stages:
     # at a time through the MCP tool adopt_gui_change. Never fails the job.
     - cd "${CI_PROJECT_DIR}"
     - python3 platform/ansible/aci/executor/drift.py report ansible-desired.yaml ansible-prune-plan.json /tmp/ansible-check-raw.txt gui-changes.json "${NETASCODE_YAML}" | tee gui-changes.txt || echo "[gui-changes] report failed; the dry run and prune plan above are unaffected"
+    # The same dry run, setting by setting (before -> after) for every object it would
+    # create or change; get_plan_changes returns it as ansible.details. Secrets are
+    # replaced by "(hidden)". Never fails the job.
+    - python3 platform/ansible/aci/executor/plan_diff.py /tmp/ansible-check-raw.txt ansible-diff.json || echo "[ansible-diff] failed; the plan report has no settings detail, the dry run above is unaffected"
     - test ! -e /tmp/ansible-check-failed
   resource_group: "terraform-${POLICY_DOMAIN}-${CI_ENVIRONMENT_NAME}"
   artifacts:
@@ -359,6 +363,7 @@ stages:
       - ansible-prune-plan.json
       - ansible-prune-plan.txt
       - ansible-check.txt
+      - ansible-diff.json
       - gui-changes.json
       - gui-changes.txt
     expire_in: "1 week"

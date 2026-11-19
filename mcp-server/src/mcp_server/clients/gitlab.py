@@ -110,9 +110,137 @@ def _split_address(address: str) -> dict:
     return {"resource": resource, "type": resource.split(".", 1)[0], "key": key.strip('"')}
 
 
+# --- attribute values inside one resource block (2026-11-19) ------------------------
+# A resource block as Terraform prints it in a plan:
+#   ~ resource "aci_bridge_domain" "this" {
+#       ~ arp_flooding = "no" -> "yes"
+#         id           = "uni/tn-sales/BD-x"            (unchanged: no marker, not reported)
+#       + relation_x   = {                               (object value: its fields become relation_x.<field>)
+#           + name = ""
+#         }
+#       ~ l3outs       = [                               (list value: its items, each with its marker)
+#           - "uni/tn-sales/out-a",
+#           + "uni/tn-sales/out-b",
+#         ]
+#         # (12 unchanged attributes hidden)
+#     }
+_BLOCK_START_RE = re.compile(r'^(?:[-+~<=/]+ )?(?:resource|data) "[^"]+" "[^"]+" \{$')
+_ATTR_RE = re.compile(r"^(?P<mark>-/\+|\+/-|[-+~])?\s*(?P<name>[A-Za-z0-9_\-\"\[\]. ]+?)\s+=\s+(?P<value>.*)$")
+# An object or list value that continues on the next lines: `name = {`, `name {` (a block),
+# `name = [`, or a bare `{` (an object inside a list).
+_OPEN_RE = re.compile(r"^(?P<mark>-/\+|\+/-|[-+~])?\s*(?P<name>[A-Za-z0-9_\-\"\.]*)\s*(?:=\s*)?(?P<bracket>[{\[])$")
+_FORCES = "# forces replacement"
+_KNOWN_AFTER = "(known after apply)"
+_MAX_ATTRIBUTES = 80
+_IDENTITY = {"id", "name"}
+
+
+def _unquote(value: str | None) -> str | None:
+    """`"kostas"` -> `kostas`; anything else (null, (known after apply), a list) as printed."""
+    if value and len(value) >= 2 and value[0] == value[-1] == '"' and '"' not in value[1:-1]:
+        return value[1:-1]
+    return value
+
+
+def _split_values(mark: str, value: str) -> tuple[str | None, str | None]:
+    """(before, after) of one attribute line, by its marker."""
+    if mark == "+":
+        return None, _unquote(value)
+    if mark == "-":
+        return _unquote(value.removesuffix(" -> null")), None
+    if " -> " in value:
+        before, after = value.split(" -> ", 1)
+        return _unquote(before), _unquote(after)
+    return None, _unquote(value)
+
+
+def parse_resource_attributes(body: list[str], action: str) -> tuple[list[dict], bool]:
+    """The settings one resource's plan block shows, as [{"name", "before", "after"}].
+
+    Only lines with a change marker are reported: unchanged context is not a change. For a
+    create, a value Terraform cannot know yet "(known after apply)" or an empty string says
+    nothing and is left out; for a delete only the identity (id, name) is kept, since every
+    setting simply goes; for a replace, "(known after apply)" values are left out unless they
+    force the replacement; for an update, a value that only becomes "(known after apply)" is
+    re-read by the provider, not changed, so it is counted instead of listed.
+    Returns (attributes, truncated, recomputed)."""
+    out: list[dict] = []
+    path: list[str] = []          # names of the open {...} objects around the current line
+    marks: list[str] = []         # marker of each open object, inherited by unmarked fields
+    lst: dict | None = None       # a [...] list value being collected
+    for raw in body:
+        s = raw.strip()
+        if not s or _BLOCK_START_RE.match(s):
+            continue
+        if lst is not None:
+            if s in ("]", "],"):
+                out.append(lst)
+                lst = None
+            elif not s.startswith("#"):
+                item = s.rstrip(",")
+                lst["items"].append(item)
+            continue
+        if s.startswith("#"):
+            continue
+        if s in ("}", "},"):
+            if path:
+                path.pop()
+                marks.pop()
+            continue
+        forces = s.endswith(_FORCES)
+        if forces:
+            s = s[: -len(_FORCES)].rstrip()
+        if m := _OPEN_RE.match(s):
+            mark = m.group("mark") or (marks[-1] if marks else "")
+            name = m.group("name").strip() or "[]"
+            full = ".".join(path + [name])
+            if m.group("bracket") == "[":
+                lst = {"name": full, "mark": mark, "items": [], "forces_replacement": forces}
+            else:
+                path.append(name)
+                marks.append(mark)
+            continue
+        m = _ATTR_RE.match(s)
+        if not m:
+            continue
+        mark = m.group("mark") or (marks[-1] if marks and marks[-1] in ("+", "-") else "")
+        if not mark:
+            continue  # unchanged context
+        name = ".".join(path + [m.group("name").strip()])
+        before, after = _split_values("~" if mark in ("-/+", "+/-") else mark, m.group("value"))
+        out.append({"name": name, "before": before, "after": after, "forces_replacement": forces})
+
+    result: list[dict] = []
+    recomputed = 0
+    for a in out:
+        if "items" in a:  # a list: its items keep their own markers
+            entry = {"name": a["name"], "before": None, "after": "[" + ", ".join(a["items"]) + "]",
+                     "forces_replacement": a["forces_replacement"]}
+            if action == "delete" and a["name"] not in _IDENTITY:
+                continue
+            result.append(entry)
+            continue
+        if action == "create" and a["after"] in (_KNOWN_AFTER, "", None):
+            continue
+        if action == "delete" and a["name"] not in _IDENTITY:
+            continue
+        if action in ("update", "replace") and a["after"] == _KNOWN_AFTER and not a["forces_replacement"]:
+            # Seen live 2026-11-19: any in-place update of an aci_bridge_domain also prints ~28
+            # computed values as `x = "v" -> (known after apply)`. The provider re-reads them;
+            # nothing changes them. Counted, not listed.
+            recomputed += 1
+            continue
+        result.append(a)
+    for a in result:
+        if not a["forces_replacement"]:
+            a.pop("forces_replacement")
+    return result[:_MAX_ATTRIBUTES], len(result) > _MAX_ATTRIBUTES, recomputed
+
+
 def parse_plan_changes(lines: list[str]) -> dict:
     """Every resource a terraform_plan trace will create / update / delete /
-    replace, and any drift Terraform noticed while refreshing.
+    replace, with the settings each one gets or changes, and any drift
+    Terraform noticed while refreshing.
 
     Terraform prints "changed outside of Terraform" notes BEFORE the action
     list; those are drift, not part of the plan. The parsed actions are
@@ -122,6 +250,7 @@ def parse_plan_changes(lines: list[str]) -> dict:
     """
     changes: list[dict] = []
     drift: list[dict] = []
+    bodies: list[list[str]] = []
     in_actions = False
     for line in lines:
         if line.strip() == _PLAN_ACTIONS_START:
@@ -129,6 +258,10 @@ def parse_plan_changes(lines: list[str]) -> dict:
             continue
         m = _RESOURCE_LINE_RE.match(line)
         if not m:
+            if in_actions and bodies and not _TERRAFORM_PLAN_RE.search(line):
+                bodies[-1].append(line)
+            elif _TERRAFORM_PLAN_RE.search(line):
+                in_actions = False
             continue
         address, verb = m.group("address"), m.group("verb")
         parts = _split_address(address)
@@ -136,6 +269,13 @@ def parse_plan_changes(lines: list[str]) -> dict:
             drift.append({"address": address, "type": parts["type"], "key": parts["key"], "kind": _DRIFT[verb]})
         elif in_actions:
             changes.append({"address": address, **parts, "action": _ACTIONS[verb]})
+            bodies.append([])
+    for change, body in zip(changes, bodies):
+        change["attributes"], truncated, recomputed = parse_resource_attributes(body, change["action"])
+        if truncated:
+            change["attributes_truncated"] = True
+        if recomputed:
+            change["recomputed_after_apply"] = recomputed
 
     summary = parse_terraform(lines).get("plan")
     actions = [c["action"] for c in changes]

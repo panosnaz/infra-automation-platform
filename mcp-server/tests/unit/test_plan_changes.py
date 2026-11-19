@@ -81,6 +81,131 @@ def test_a_failed_plan_has_no_summary_and_is_not_consistent():
     assert result["summary"] is None and result["consistent"] is False
 
 
+# --- settings per resource (2026-11-19) ---------------------------------------------
+# Resource bodies as Terraform prints them; the create block follows the real plan of
+# pipeline 220 (aci_vrf "sales/kostas": placeholders, empty strings, nested objects).
+_BODY_TRACE = '''\
+Terraform will perform the following actions:
+
+  # aci_vrf.this["sales/approval-demo"] will be created
+  + resource "aci_vrf" "this" {
+      + annotation                  = "orchestrator:terraform"
+      + description                 = (known after apply)
+      + id                          = "uni/tn-sales/ctx-approval-demo"
+      + name                        = "approval-demo"
+      + name_alias                  = ""
+      + relation_to_bgp_timers      = {
+          + annotation      = (known after apply)
+          + bgp_timers_name = ""
+        }
+    }
+
+  # aci_bridge_domain.this["sales/Presales_BD"] will be updated in-place
+  ~ resource "aci_bridge_domain" "this" {
+      ~ arp_flooding             = "no" -> "yes"
+      ~ description              = "old" -> "new text"
+        id                       = "uni/tn-sales/BD-Presales_BD"
+      ~ mac                      = "00:22:BD:F8:19:FF" -> (known after apply)
+        name                     = "Presales_BD"
+      ~ pc_tag                   = "32770" -> (known after apply)
+      ~ relation_fv_rs_bd_to_out = [
+          - "uni/tn-sales/out-a",
+          + "uni/tn-sales/out-b",
+        ]
+      ~ relation_to_netflow      = {
+            annotation   = "x"
+          ~ netflow_name = "nf1" -> "nf2"
+        }
+        # (40 unchanged attributes hidden)
+    }
+
+  # aci_contract.this["sales/old_ct"] will be destroyed
+  # (because key ["sales/old_ct"] is not in for_each map)
+  - resource "aci_contract" "this" {
+      - annotation = "orchestrator:terraform" -> null
+      - id         = "uni/tn-sales/brc-old_ct" -> null
+      - name       = "old_ct" -> null
+      - scope      = "tenant" -> null
+    }
+
+  # aci_subnet.this["sales/Presales_BD/10.0.1.254/24"] must be replaced
+-/+ resource "aci_subnet" "this" {
+      ~ id    = "uni/tn-sales/BD-Presales_BD/subnet-[10.0.1.254/24]" -> (known after apply)
+      ~ ip    = "10.0.1.254/24" -> "10.0.1.1/24" # forces replacement
+      ~ scope = ["private"] -> ["public"]
+        # (3 unchanged attributes hidden)
+    }
+
+Plan: 2 to add, 1 to change, 2 to destroy.
+'''
+
+
+def _by_key():
+    result = parse_plan_changes(_BODY_TRACE.splitlines())
+    assert result["consistent"] is True
+    return {c["key"]: c for c in result["changes"]}
+
+
+def test_an_update_shows_each_changed_setting_before_and_after():
+    attrs = _by_key()["sales/Presales_BD"]["attributes"]
+    assert {"name": "arp_flooding", "before": "no", "after": "yes"} in attrs
+    assert {"name": "description", "before": "old", "after": "new text"} in attrs
+    assert {"name": "relation_to_netflow.netflow_name", "before": "nf1", "after": "nf2"} in attrs
+    assert {"name": "relation_fv_rs_bd_to_out", "before": None,
+            "after": '[- "uni/tn-sales/out-a", + "uni/tn-sales/out-b"]'} in attrs
+
+
+def test_an_update_never_reports_unchanged_settings():
+    names = [a["name"] for a in _by_key()["sales/Presales_BD"]["attributes"]]
+    assert "id" not in names and "name" not in names
+    assert "relation_to_netflow.annotation" not in names
+
+
+def test_an_update_counts_values_the_provider_only_rereads_instead_of_listing_them():
+    """Seen live 2026-11-19: a BD update prints ~28 `x = "v" -> (known after apply)` lines."""
+    change = _by_key()["sales/Presales_BD"]
+    names = [a["name"] for a in change["attributes"]]
+    assert "mac" not in names and "pc_tag" not in names
+    assert change["recomputed_after_apply"] == 2
+    assert "recomputed_after_apply" not in _by_key()["sales/approval-demo"], "absent when there are none"
+
+
+def test_a_create_shows_the_settings_it_gets_not_placeholders_or_empty_strings():
+    attrs = _by_key()["sales/approval-demo"]["attributes"]
+    assert attrs == [
+        {"name": "annotation", "before": None, "after": "orchestrator:terraform"},
+        {"name": "id", "before": None, "after": "uni/tn-sales/ctx-approval-demo"},
+        {"name": "name", "before": None, "after": "approval-demo"},
+    ]
+
+
+def test_a_delete_shows_only_what_identifies_the_object():
+    attrs = _by_key()["sales/old_ct"]["attributes"]
+    assert attrs == [
+        {"name": "id", "before": "uni/tn-sales/brc-old_ct", "after": None},
+        {"name": "name", "before": "old_ct", "after": None},
+    ]
+
+
+def test_a_replace_marks_the_setting_that_forces_it():
+    attrs = _by_key()["sales/Presales_BD/10.0.1.254/24"]["attributes"]
+    assert {"name": "ip", "before": "10.0.1.254/24", "after": "10.0.1.1/24", "forces_replacement": True} in attrs
+    assert {"name": "scope", "before": '["private"]', "after": '["public"]'} in attrs
+    assert "id" not in [a["name"] for a in attrs], "a value Terraform only learns after apply is noise here"
+
+
+def test_a_change_with_no_setting_lines_has_an_empty_list_not_a_guess():
+    """The header-only fixture above: every change is still listed, with no settings."""
+    assert all(c["attributes"] == [] for c in _parsed()["changes"])
+
+
+def test_a_very_long_block_is_cut_and_says_so():
+    body = ['  # aci_vrf.this["sales/big"] will be created', '  + resource "aci_vrf" "this" {']
+    body += [f'      + attr_{i:03d} = "v{i}"' for i in range(90)] + ["    }", "Plan: 1 to add, 0 to change, 0 to destroy."]
+    change = parse_plan_changes(["Terraform will perform the following actions:", *body])["changes"][0]
+    assert len(change["attributes"]) == 80 and change["attributes_truncated"] is True
+
+
 _MAIN_TF = '''\
 # NOT-SETTABLE[NS-10]: further VRF attributes (e.g. BD enforcement) not modelled.
 resource "aci_vrf" "this" {

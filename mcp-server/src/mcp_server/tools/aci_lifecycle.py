@@ -256,8 +256,19 @@ def _ansible_half(gitlab: GitLabClient, by_name: dict) -> dict:
         return {"found": False, "job": ref,
                 "reason": f"{_ANSIBLE_PLAN_JOB} kept no dry run or prune plan (expired?): the Ansible part of this "
                           "plan is UNKNOWN, not empty"}
-    return {"found": True, "job": ref,
-            **parse_ansible_plan(check, prune, gitlab.job_artifact_file(job["id"], "gui-changes.json"))}
+    result = {"found": True, "job": ref,
+              **parse_ansible_plan(check, prune, gitlab.job_artifact_file(job["id"], "gui-changes.json"))}
+    # Setting by setting (plan_diff.py, 2026-11-19). A pipeline from before that, or whose step
+    # failed, has no file: the detail is then unknown -- never presented as "nothing changes".
+    diff = gitlab.job_artifact_file(job["id"], "ansible-diff.json")
+    try:
+        result["details"] = (_json.loads(diff) or {}).get("objects") if diff else None
+    except (ValueError, AttributeError):
+        result["details"] = None
+    if result["details"] is None:
+        result["details_reason"] = ("this pipeline kept no ansible-diff.json (it predates it, or the step failed): "
+                                    "which settings change is unknown; would_write still lists the objects")
+    return result
 
 
 def _superseded_by(gitlab: GitLabClient, pipeline: dict) -> int | None:
@@ -280,11 +291,16 @@ def _superseded_by(gitlab: GitLabClient, pipeline: dict) -> int | None:
     domain="cisco_aci",
     description=(
         "Read-only. Before approving a pipeline's terraform_apply: every resource its plan will "
-        "create, update, DELETE or REPLACE (from the plan job's log, secrets masked), and under "
-        "`ansible` what the SAME approval makes Ansible do to the leaf objects Terraform does not "
-        "manage (EPGs, bindings, subnets, contracts, filters, L3Outs): `would_write`, "
-        "`would_delete`, `label_only` (existing objects that only get the owner label) and "
-        "`hand_made_left_unmanaged`. 'No changes' is true only when both halves are empty; "
+        "create, update, DELETE or REPLACE (from the plan job's log, secrets masked), each with "
+        "`attributes`: the settings as `before` -> `after` (an update lists only what changes; a "
+        "create lists the settings it gets; a delete only its id and name; `forces_replacement` "
+        "marks what causes a replace; `recomputed_after_apply` counts values the provider only "
+        "re-reads, which are not changes). Under `ansible`, what the SAME approval makes Ansible do to "
+        "the leaf objects Terraform does not manage (EPGs, bindings, subnets, contracts, filters, "
+        "L3Outs): `would_write`, `would_delete`, `label_only` (existing objects that only get the "
+        "owner label), `hand_made_left_unmanaged`, and `details`: per object its `settings` "
+        "before -> after (null `details` = unknown, see `details_reason`; secrets show as "
+        "\"(hidden)\"). Settings detail added 2026-11-19. 'No changes' is true only when both halves are empty; "
         "`ansible.found` false means that half is unknown, not empty. Also: anything "
         "Terraform found changed outside it (drift), and for each changed resource the module's "
         "own caveats -- `# EVIDENCE:` notes (not fully proven) and NOT-SETTABLE ids with their "
@@ -301,7 +317,12 @@ def _superseded_by(gitlab: GitLabClient, pipeline: dict) -> int | None:
         "2 in-place VRF updates, consistent with 'Plan: 1 to add, 2 to change'); the default "
         "selection picked the newest pipeline awaiting approval each time. Read-only: no APIC "
         "apply to run. The Ansible half was checked 2026-11-13 the same way against pipelines "
-        "111, 105, 102 (owner-split) and 90 (not split), each matching the job's artifacts."
+        "111, 105, 102 (owner-split) and 90 (not split), each matching the job's artifacts. "
+        "Settings detail (2026-11-19): the Terraform `attributes` parser was run on real plan output "
+        "-- pipeline 220's log (1 VRF create) and a real local plan on a throwaway tenant (1 BD "
+        "update, arp_flooding and ip_learning, plus 1 BD delete; consistent) -- but not yet over the "
+        "MCP protocol (server not redeployed then); the Ansible `details` are unit-tested only "
+        "until a pipeline runs plan_diff.py."
     ),
 )
 def get_plan_changes(request: GetPlanChangesRequest, *, gitlab: GitLabClient) -> dict:

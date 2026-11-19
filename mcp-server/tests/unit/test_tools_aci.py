@@ -2803,6 +2803,49 @@ def test_get_plan_changes_never_reports_an_unread_ansible_plan_as_empty(gitlab, 
     assert a["found"] is False and expected in a["reason"] and "would_write" not in a
 
 
+_UPDATE_LOG = """\
+2026-11-19T10:00:00.000001Z 01O Terraform will perform the following actions:
+2026-11-19T10:00:00.000002Z 01O   # aci_bridge_domain.this["sales/Presales_BD"] will be updated in-place
+2026-11-19T10:00:00.000003Z 01O   ~ resource "aci_bridge_domain" "this" {
+2026-11-19T10:00:00.000004Z 01O       ~ arp_flooding = "no" -> "yes"
+2026-11-19T10:00:00.000005Z 01O         id           = "uni/tn-sales/BD-Presales_BD"
+2026-11-19T10:00:00.000006Z 01O     }
+2026-11-19T10:00:00.000007Z 01O Plan: 0 to add, 1 to change, 0 to destroy.
+"""
+
+
+class _UpdateGitLab(_OwnerSplitGitLab):
+    def job_trace(self, job_id):
+        return _UPDATE_LOG
+
+
+def test_get_plan_changes_returns_each_terraform_setting_before_and_after():
+    result = get_plan_changes(GetPlanChangesRequest(pipeline_id=71), gitlab=_UpdateGitLab())
+    (change,) = result["changes"]
+    assert change["action"] == "update"
+    assert change["attributes"] == [{"name": "arp_flooding", "before": "no", "after": "yes"}]
+
+
+_ANSIBLE_DIFF = {"objects": [{"action": "update", "class": "fvSubnet",
+                              "dn": "uni/tn-sales/BD-Presales_BD/subnet-[10.0.1.254/24]", "item": "tenant=sales",
+                              "settings": [{"name": "scope", "before": "private", "after": "shared"}], "children": []}]}
+
+
+def test_get_plan_changes_returns_each_ansible_setting_before_and_after():
+    files = {"ansible-check.txt": _ANSIBLE_CHECK, "ansible-prune-plan.json": _json.dumps(_PRUNE_PLAN),
+             "ansible-diff.json": _json.dumps(_ANSIBLE_DIFF)}
+    a = get_plan_changes(GetPlanChangesRequest(pipeline_id=71), gitlab=_OwnerSplitGitLab(files=files))["ansible"]
+    assert a["details"] == _ANSIBLE_DIFF["objects"]
+    assert "details_reason" not in a
+
+
+def test_get_plan_changes_says_ansible_settings_are_unknown_when_the_file_is_missing():
+    """A pipeline from before 2026-11-19 has no ansible-diff.json: unknown, never 'nothing changes'."""
+    a = get_plan_changes(GetPlanChangesRequest(pipeline_id=71), gitlab=_OwnerSplitGitLab())["ansible"]
+    assert a["details"] is None and "unknown" in a["details_reason"]
+    assert a["would_write"], "the objects are still listed without their settings"
+
+
 def test_the_ansible_half_is_reported_even_when_the_terraform_plan_failed():
     result = get_plan_changes(GetPlanChangesRequest(pipeline_id=71), gitlab=_OwnerSplitGitLab(plan_status="failed"))
     assert "there is no plan to summarise" in result["reason"] and result["ansible"]["found"] is True
