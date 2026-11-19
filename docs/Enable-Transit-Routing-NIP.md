@@ -6,7 +6,7 @@
 |---|---|
 | Document | Network Implementation Plan (NIP) |
 | Change | Implementation of transit routing on the reloaded APIC, from the source of truth |
-| Version / date | 1.2 · 30 October 2026 (revision history: Section 4.3) |
+| Version / date | 1.3 · 19 November 2026 (revision history: Section 4.3) |
 | Prepared by | Network Platform Engineering |
 | Reference | Enable Transit Routing (DCACIA lab guide). Where this document differs from the guide, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -174,6 +174,7 @@ Two design rules apply throughout:
 | 1.0 | 27 October 2026 | First edition, as an LLD and MOP, for the rebuild of the lab on the reloaded APIC. | Pipeline 78: 121 objects created |
 | 1.1 | 29 October 2026 | Cat_ExtNet subnet scopes corrected by the change owner: 172.16.200.200/32 Export Route Control only (was External Subnets for the External EPG); 172.16.100.100/32 and 172.16.1.0/30 External Subnets for the External EPG only (Shared Route Control and Shared Security Import removed). | Pipeline 80: 3 changed, no new faults |
 | 1.2 | 30 October 2026 | LLDP interface policy Enable_LLDP on ExtL3_IPG (as in the lab guide); CDP interface policy Enable_CDP on Host_Access_IPG (D10); the BGP Protocol Profile under L101 removed (default timers). Document renamed Network Implementation Plan (NIP); figures redrawn. | Pipeline 82: 2 created, 2 changed, 1 removed, no new faults |
+| 1.3 | 19 November 2026 | Step 47: the terraform_apply gate approves both writers, Ansible and Terraform (ADR-023), and the order after approval: backup, Ansible prune, Terraform apply, Ansible apply. No configuration change. | Not deployed (text only) |
 
 ## 5  Implementation rules
 
@@ -723,7 +724,7 @@ $env:PYTHONPATH = 'src'
 
 #### Step 47 — Approve the apply
 
-Approve the manual terraform_apply job. The pipeline takes the APIC backup first, then applies.
+Approve the manual terraform_apply job, after reading the Terraform plan and the artifacts ansible-check.txt and ansible-prune-plan.txt. Despite its name, it is the single approval gate and **approves both writers, Ansible and Terraform** (ADR-023, since 12 November 2026). After approval the pipeline takes the APIC configuration backup, runs the Ansible prune (exactly the reviewed ansible-prune-plan.txt), applies Terraform's saved plan, and then ansible_owner_apply creates and updates Ansible's objects.
 
 #### Step 48 — Post-change checks
 
