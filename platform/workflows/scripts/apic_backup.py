@@ -15,13 +15,21 @@ measured 2026-10-17). The passphrase is a secret: it lives in Vault
 and it is needed again to restore the secure fields of any backup.
 
     apic_backup.py --enable-encryption          one-time; refuses to overwrite a key
-    apic_backup.py --create OUT.json [--reason TEXT] [--keep N]
+    apic_backup.py --create OUT.json [--reason TEXT] [--keep N] [--arm-if-missing]
     apic_backup.py --list
     apic_backup.py --restore FILE --confirm FILE [--import-type merge|replace]
 
 Environment: TF_VAR_aci_url / TF_VAR_aci_username / TF_VAR_aci_password (from
 platform/terraform/aci/scripts/load-vault-creds.sh), and for
 --enable-encryption APIC_EXPORT_PASSPHRASE (same script).
+
+--arm-if-missing (2026-11-20, with --create): on an APIC that has NO
+passphrase at all -- a factory reset or a new APIC -- set Vault's first, then
+back up, so a lab reset no longer needs the manual --enable-encryption run.
+It never replaces a passphrase that exists (keyConfigured=yes), even one with
+strong encryption disabled: that one may not be Vault's. The pipeline passes
+it only when the CI variable APIC_AUTO_ARM_ENCRYPTION is "true" (lab only);
+on a customer APIC, setting a fabric-wide key stays a deliberate manual step.
 """
 from __future__ import annotations
 
@@ -40,6 +48,7 @@ IMPORT_POLICY = "platform-restore"
 IMPORT_DN = f"uni/fabric/configimp-{IMPORT_POLICY}"
 DEFAULT_KEEP = 20
 JOB_TIMEOUT = 600
+KEY_READBACK_TRIES = 15  # x 2 s: how long the APIC gets to apply a new key
 _DONE = {"success", "fail", "failed", "partial-success"}
 
 
@@ -141,7 +150,13 @@ def enable_encryption(apic: Apic, passphrase: str) -> str:
         return "already configured -- not touched (the APIC cannot confirm it matches Vault; overwriting would orphan earlier backups)"
     check_passphrase(passphrase)
     apic.post("uni/exportcryptkey", "pkiExportEncryptionKey", {"passphrase": passphrase, "strongEncryptionEnabled": "yes"})
-    usable, reason = encryption_state(apic.attrs("uni/exportcryptkey", "pkiExportEncryptionKey"))
+    # The APIC applies the key a few seconds after the POST: an immediate
+    # read-back said "not configured" on 2026-10-28 although it had worked.
+    for _ in range(KEY_READBACK_TRIES):
+        usable, reason = encryption_state(apic.attrs("uni/exportcryptkey", "pkiExportEncryptionKey"))
+        if usable:
+            break
+        time.sleep(2)
     if not usable:
         raise ApicError(f"passphrase posted but the APIC reports: {reason}")
     return "configured and enabled"
@@ -166,7 +181,20 @@ def _apic_time(apic: Apic) -> str:
     return apic.attrs("info", "topInfo").get("currentTime") or apic.get("class/topSystem.json")[0]["topSystem"]["attributes"]["currentTime"]
 
 
-def create_backup(apic: Apic, reason: str, keep: int) -> dict:
+def arm_if_missing(apic: Apic, passphrase: str) -> bool:
+    """Set Vault's passphrase only when the APIC has none. True if it set it."""
+    crypt = apic.attrs("uni/exportcryptkey", "pkiExportEncryptionKey")
+    if encryption_state(crypt)[0]:
+        return False
+    if crypt.get("keyConfigured") == "yes":
+        raise ApicError("an AES passphrase is configured but strong encryption is disabled; it may not be "
+                        "Vault's, so --arm-if-missing will not replace it -- check it by hand")
+    enable_encryption(apic, passphrase)
+    return True
+
+
+def create_backup(apic: Apic, reason: str, keep: int, arm_passphrase: str | None = None) -> dict:
+    armed = arm_if_missing(apic, arm_passphrase) if arm_passphrase is not None else False
     usable, why = encryption_state(apic.attrs("uni/exportcryptkey", "pkiExportEncryptionKey"))
     if not usable:
         raise ApicError(f"cannot back up: {why}")
@@ -185,7 +213,7 @@ def create_backup(apic: Apic, reason: str, keep: int) -> dict:
         retired.append(old.get("fileName"))
     return {"snapshot_dn": snapshot["dn"], "file_name": snapshot.get("fileName"), "created": snapshot.get("createTime"),
             "policy": POLICY_DN, "reason": reason, "secure_fields_included": True, "job_details": job.get("details"),
-            "retired": retired}
+            "retired": retired, "encryption_armed": armed}
 
 
 def list_backups(apic: Apic) -> list[dict]:
@@ -223,6 +251,8 @@ def main() -> int:
     group.add_argument("--list", action="store_true", help="List this platform's snapshots, newest first.")
     group.add_argument("--restore", metavar="FILE", help="Import a snapshot by file name.")
     parser.add_argument("--reason", default="manual", help="Recorded as the snapshot's description.")
+    parser.add_argument("--arm-if-missing", action="store_true",
+                        help="--create: if the APIC has no AES passphrase (factory reset), set APIC_EXPORT_PASSPHRASE first.")
     parser.add_argument("--keep", type=int, default=DEFAULT_KEEP, help=f"Snapshots to keep (default {DEFAULT_KEEP}).")
     parser.add_argument("--confirm", help="--restore: the same file name again.")
     parser.add_argument("--import-type", choices=("merge", "replace"), default="merge",
@@ -231,6 +261,9 @@ def main() -> int:
 
     if args.keep < 1:
         print("ERROR: --keep must be at least 1", file=sys.stderr)
+        return 2
+    if args.arm_if_missing and not args.create:
+        print("ERROR: --arm-if-missing only goes with --create", file=sys.stderr)
         return 2
     if args.restore and args.confirm != args.restore:
         print("ERROR: --restore needs --confirm with the same file name -- a restore rewrites fabric configuration", file=sys.stderr)
@@ -243,7 +276,14 @@ def main() -> int:
                 raise ApicError("APIC_EXPORT_PASSPHRASE is not set -- source load-vault-creds.sh")
             print(f"AES export encryption: {enable_encryption(apic, passphrase)}")
         elif args.create:
-            record = create_backup(apic, args.reason, args.keep)
+            arm_passphrase = None
+            if args.arm_if_missing:
+                arm_passphrase = os.environ.get("APIC_EXPORT_PASSPHRASE", "")
+                if not arm_passphrase:
+                    raise ApicError("--arm-if-missing needs APIC_EXPORT_PASSPHRASE -- source load-vault-creds.sh")
+            record = create_backup(apic, args.reason, args.keep, arm_passphrase)
+            if record["encryption_armed"]:
+                print("NOTE: the APIC had no AES passphrase (factory reset?); set the AES passphrase from Vault")
             with open(args.create, "w", encoding="utf-8") as handle:
                 json.dump(record, handle, indent=2)
             print(f"OK: snapshot {record['file_name']} taken ({record['reason']}); record in {args.create}"

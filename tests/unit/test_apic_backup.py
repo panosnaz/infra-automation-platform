@@ -180,3 +180,135 @@ def test_main_fails_closed_when_the_apic_is_unreachable(monkeypatch, capsys, tmp
     monkeypatch.setattr(apic_backup, "_apic_from_env", unreachable)
     assert apic_backup.main() == 1
     assert "fail-closed" in capsys.readouterr().err
+
+
+# --- arming on a factory-new APIC (2026-11-20) ------------------------------------------
+
+def _arm_ready_apic(crypt):
+    snaps = [{"dn": "snap-new", "fileName": "f-new.tar.gz", "createTime": "2026-10-17T10:00:06"}]
+    return FakeApic(crypt=crypt, jobs=[_job("success")], snapshots=snaps)
+
+
+def test_arm_if_missing_sets_the_key_then_backs_up_on_a_factory_new_apic():
+    """A reset APIC has no passphrase; the backup step sets Vault's, says so
+    in its record, and takes the backup in the same run."""
+    apic = _arm_ready_apic({"keyConfigured": "no"})
+    record = apic_backup.create_backup(apic, "pipeline 1", keep=20, arm_passphrase="p" * 32)
+    assert record["encryption_armed"] is True
+    assert apic.posts[0] == ("uni/exportcryptkey", "pkiExportEncryptionKey",
+                             {"passphrase": "p" * 32, "strongEncryptionEnabled": "yes"})
+    assert record["file_name"] == "f-new.tar.gz"
+
+
+def test_arm_if_missing_never_touches_an_existing_key():
+    apic = _arm_ready_apic(CONFIGURED)
+    record = apic_backup.create_backup(apic, "pipeline 1", keep=20, arm_passphrase="p" * 32)
+    assert record["encryption_armed"] is False
+    assert not any(cls == "pkiExportEncryptionKey" for _, cls, _ in apic.posts)
+
+
+def test_arm_if_missing_refuses_a_configured_but_disabled_key():
+    """keyConfigured=yes means a passphrase exists that may not be Vault's:
+    posting ours would replace it and orphan earlier backups. Fail closed."""
+    apic = _arm_ready_apic({"keyConfigured": "yes", "strongEncryptionEnabled": "no"})
+    with pytest.raises(ApicError, match="will not replace it"):
+        apic_backup.create_backup(apic, "pipeline 1", keep=20, arm_passphrase="p" * 32)
+    assert apic.posts == []
+
+
+def test_without_arming_a_factory_new_apic_still_fails_closed():
+    apic = _arm_ready_apic({"keyConfigured": "no"})
+    with pytest.raises(ApicError, match="cannot back up"):
+        apic_backup.create_backup(apic, "pipeline 1", keep=20)
+    assert apic.posts == []
+
+
+def test_main_arm_if_missing_without_a_passphrase_fails_closed(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(sys, "argv", ["apic_backup.py", "--create", str(tmp_path / "b.json"), "--arm-if-missing"])
+    monkeypatch.delenv("APIC_EXPORT_PASSPHRASE", raising=False)
+    monkeypatch.setattr(apic_backup, "_apic_from_env", lambda: _arm_ready_apic({"keyConfigured": "no"}))
+    assert apic_backup.main() == 1
+    assert "APIC_EXPORT_PASSPHRASE" in capsys.readouterr().err
+
+
+def test_main_arm_if_missing_reports_the_arming(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(sys, "argv", ["apic_backup.py", "--create", str(tmp_path / "b.json"), "--arm-if-missing"])
+    monkeypatch.setenv("APIC_EXPORT_PASSPHRASE", "p" * 32)
+    monkeypatch.setattr(apic_backup, "_apic_from_env", lambda: _arm_ready_apic({"keyConfigured": "no"}))
+    assert apic_backup.main() == 0
+    out = capsys.readouterr().out
+    assert "set the AES passphrase from Vault" in out and "p" * 32 not in out
+
+
+def test_arm_if_missing_is_rejected_outside_create(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["apic_backup.py", "--list", "--arm-if-missing"])
+    monkeypatch.setattr(apic_backup, "_apic_from_env", lambda: pytest.fail("must not contact the APIC"))
+    assert apic_backup.main() == 2
+
+
+def _apply_script():
+    import yaml
+
+    class _Loader(yaml.SafeLoader):
+        pass
+    _Loader.add_constructor("!reference", lambda loader, node: loader.construct_sequence(node))
+    common = Path(__file__).resolve().parents[2] / "pipelines" / "includes" / "common.gitlab-ci.yml"
+    doc = yaml.load(common.read_text(encoding="utf-8"), Loader=_Loader)
+    return [line for line in doc[".terraform_apply"]["script"] if isinstance(line, str)]
+
+
+@pytest.mark.parametrize("value,armed", [(None, False), ("", False), ("false", False), ("TRUE", False),
+                                         ("yes", False), ("true", True)])
+def test_pipeline_arms_only_when_the_ci_variable_is_exactly_true(value, armed):
+    """Off unless a lab sets APIC_AUTO_ARM_ENCRYPTION=true: on a customer APIC,
+    setting a fabric-wide key stays a deliberate manual step."""
+    import os
+    import shutil
+    import subprocess
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash not available")
+    script = _apply_script()
+    flag_line = next(line for line in script if "ARM_FLAG=" in line)
+    backup = next(line for line in script if "apic_backup.py" in line)
+    assert backup.rstrip().endswith("${ARM_FLAG}") and script.index(flag_line) < script.index(backup)
+    env = {k: v for k, v in os.environ.items() if k != "APIC_AUTO_ARM_ENCRYPTION"}
+    if value is not None:
+        env["APIC_AUTO_ARM_ENCRYPTION"] = value
+    out = subprocess.run([bash, "-c", flag_line + '; printf "%s" "$ARM_FLAG"'], env=env,
+                         capture_output=True, text=True, check=True).stdout
+    assert out == ("--arm-if-missing" if armed else "")
+
+
+class SlowKeyApic(FakeApic):
+    """The APIC applies the key a few seconds after the POST (seen 2026-10-28):
+    the first reads after it still say keyConfigured=no."""
+
+    def __init__(self, stale_reads, **kw):
+        super().__init__(**kw)
+        self.stale_reads = stale_reads
+        self._pending = None
+
+    def post(self, dn, cls, attributes):
+        super().post(dn, cls, attributes)
+        if cls == "pkiExportEncryptionKey":
+            self._pending, self.crypt = self.crypt, {"keyConfigured": "no"}
+
+    def attrs(self, dn, cls):
+        if cls == "pkiExportEncryptionKey" and self._pending is not None:
+            if self.stale_reads > 0:
+                self.stale_reads -= 1
+                return {"keyConfigured": "no"}
+            self.crypt, self._pending = self._pending, None
+        return super().attrs(dn, cls)
+
+
+def test_enable_encryption_waits_for_the_apic_to_apply_the_key():
+    apic = SlowKeyApic(stale_reads=3, crypt={"keyConfigured": "no"})
+    assert apic_backup.enable_encryption(apic, "p" * 32) == "configured and enabled"
+
+
+def test_enable_encryption_still_fails_if_the_key_never_appears(monkeypatch):
+    apic = SlowKeyApic(stale_reads=10_000, crypt={"keyConfigured": "no"})
+    with pytest.raises(ApicError, match="passphrase posted but the APIC reports"):
+        apic_backup.enable_encryption(apic, "p" * 32)

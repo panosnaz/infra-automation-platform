@@ -83,7 +83,7 @@ python platform/workflows/scripts/bootstrap_nautobot.py --location "Customer DC1
 
 Without it the tools report success and write nothing — see Definition of Done item 2.
 
-Every apply is preceded by an APIC configuration backup, which needs a one-time AES passphrase on the APIC: put `apic_export_passphrase` in Vault, `source platform/terraform/aci/scripts/load-vault-creds.sh`, then `python platform/workflows/scripts/apic_backup.py --enable-encryption`. Without it the backup step fails closed and no apply runs. Rollback: [`knowledge/runbooks/ACI-Restore-From-Pre-Apply-Backup.md`](knowledge/runbooks/ACI-Restore-From-Pre-Apply-Backup.md).
+Every apply is preceded by an APIC configuration backup, which needs a one-time AES passphrase on the APIC: put `apic_export_passphrase` in Vault, `source platform/terraform/aci/scripts/load-vault-creds.sh`, then `python platform/workflows/scripts/apic_backup.py --enable-encryption`. Without it the backup step fails closed and no apply runs. A factory reset removes it again; in the lab the CI variable `APIC_AUTO_ARM_ENCRYPTION=true` makes the apply job set it itself when the APIC has none (never on a customer APIC — see the runbook). Rollback: [`knowledge/runbooks/ACI-Restore-From-Pre-Apply-Backup.md`](knowledge/runbooks/ACI-Restore-From-Pre-Apply-Backup.md).
 
 To rebuild a fabric from Nautobot (wipe the APIC, regenerate, re-apply), follow [`knowledge/runbooks/Demo-Rebuild-From-Nautobot.md`](knowledge/runbooks/Demo-Rebuild-From-Nautobot.md).
 

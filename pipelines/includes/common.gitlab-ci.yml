@@ -178,7 +178,11 @@ stages:
     # this state (apic_backup.py --restore). Fail-closed: no completed
     # snapshot, no apply. Needs the AES export passphrase in Vault -- APIC 6.2
     # refuses every export without it. Keeps the newest 20 snapshots.
-    - python3 "${CI_PROJECT_DIR}/platform/workflows/scripts/apic_backup.py" --create "${CI_PROJECT_DIR}/apic-backup.json" --reason "pipeline ${CI_PIPELINE_ID} ${CI_COMMIT_SHORT_SHA}"
+    # APIC_AUTO_ARM_ENCRYPTION=true (CI variable, lab only, 2026-11-20): on an
+    # APIC with NO passphrase (factory reset) set Vault's first instead of
+    # failing; an existing passphrase is never replaced. Unset = fail closed.
+    - 'ARM_FLAG=""; if [ "${APIC_AUTO_ARM_ENCRYPTION:-}" = "true" ]; then ARM_FLAG="--arm-if-missing"; fi'
+    - python3 "${CI_PROJECT_DIR}/platform/workflows/scripts/apic_backup.py" --create "${CI_PROJECT_DIR}/apic-backup.json" --reason "pipeline ${CI_PIPELINE_ID} ${CI_COMMIT_SHORT_SHA}" ${ARM_FLAG}
     # Ansible's removals BEFORE Terraform's (ADR-023): exactly the prune plan the
     # approver read. Fails closed when that file is missing.
     - pip install --quiet --no-cache-dir PyYAML

@@ -1254,6 +1254,18 @@ Asked for by the change owner: before approving, the person must see what the AP
 * **Not yet:** over the MCP protocol (the VM's MCP server is not redeployed with this change), and the Ansible `details` from a real pipeline (`plan_diff.py` runs only once `common.gitlab-ci.yml` with it is in the VM's GitLab).
 * **Found on the way:** a bridge domain's description, which `update_bridge_domain` stores in the Prefix description, never reaches the APIC. The generator does not emit it for a BD, and `aci_bridge_domain` does not map it: the live plan above showed no description change. It is recorded in Platform-Status as open.
 
+## Backup passphrase set automatically after a factory reset (2026-11-20)
+
+**Why:** APIC 6.2 refuses every configuration export until a global AES passphrase exists, and the apply gate backs up first and fails closed. A factory reset removes the passphrase, so after every lab reset someone had to run `apic_backup.py --enable-encryption` by hand before anything could be applied.
+
+**What:** `apic_backup.py --create --arm-if-missing`. On an APIC with **no** passphrase (`keyConfigured` not `yes`) it sets Vault's `apic_export_passphrase`, then backs up; the record `apic-backup.json` gains `encryption_armed`. It never replaces an existing passphrase, including one with strong encryption disabled (fails closed: it may not be Vault's, and replacing it would orphan earlier backups). The `terraform_apply` job passes the flag only when the CI variable `APIC_AUTO_ARM_ENCRYPTION` is exactly `true`: set in the lab, left unset on customer installations, where setting a fabric-wide key stays a deliberate manual step. It runs only inside an approved apply.
+
+**Also fixed:** the read-back after setting the key now waits up to 30 s; the immediate read reported failure on success (seen 2026-10-28).
+
+**Not chosen:** an MCP tool for it. The MCP server never holds APIC credentials or Vault secrets and never writes to the APIC.
+
+**Evidence:** unit-tested (`tests/unit/test_apic_backup.py`, 9 new tests including the job's shell line under bash) and **live-verified 2026-11-20** on the factory-reset lab APIC (no passphrase, only `infra`/`mgmt`/`common`), running the job's own flag line and the new script from the VM with Vault's credentials: first run set the key and took snapshot `ce2_platform-pre-apply-2026-11-20T12-19-16` (`Success`, secure fields included, `"encryption_armed": true`, 7.5 s); a second run left the key alone (`"encryption_armed": false`) and backed up again. `check_apic_faults.py --compare`: 1018 before, 1018 after, no new fault; F4674 "Need strong encryption" went to `raised-clearing`. Not yet run by a real CI job: the VM GitLab repo and its CI variable are updated separately.
+
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
 The catalogue had drifted badly out of sync with the code: this ADR and the status tracker both still described 18 tools while 48 were registered, because the work that added the last 30 arrived as live-debugging commits rather than phase increments and nothing prompted a catalogue update. This section is the single consolidated index, so a reader never has to reconstruct the catalogue by grepping `tools/aci.py`. **Query the registry, not this list, if the two ever disagree** — `registry.catalogue()` is authoritative:

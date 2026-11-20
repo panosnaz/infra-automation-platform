@@ -79,3 +79,11 @@ APIC 6.2 **refuses every configuration export**, snapshots included, until a glo
    ```
 
 `--enable-encryption` **never overwrites an existing key**. The APIC cannot say whether its key matches Vault's, and replacing it would make the secure fields of every earlier backup unrecoverable. Enabling the key also clears fault F4674 ("Need strong encryption to be enabled").
+
+### After a factory reset: automatic in the lab (2026-11-20)
+
+A factory reset (or `acidiag touch clean`) removes the passphrase, so every apply then fails closed at the backup. In the **lab**, the GitLab CI variable `APIC_AUTO_ARM_ENCRYPTION=true` makes the `terraform_apply` job do step 2 itself: `apic_backup.py --create --arm-if-missing` sets Vault's passphrase **only when the APIC has none at all**, says so in the job log (`NOTE: the APIC had no AES passphrase ...`) and in `apic-backup.json` (`"encryption_armed": true`), then takes the backup as usual. It still runs only inside an approved apply.
+
+- An existing passphrase is never replaced, not even one with strong encryption disabled (`keyConfigured: yes`): that one may not be Vault's, so the job fails closed and asks for a check by hand.
+- **Do not set the variable on a customer installation.** There, setting a fabric-wide encryption key stays the deliberate manual step above.
+- Vault's `apic_export_passphrase` must survive the reset unchanged; it is the key for every backup taken from then on.
