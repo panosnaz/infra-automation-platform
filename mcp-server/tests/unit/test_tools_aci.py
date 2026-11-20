@@ -2846,6 +2846,25 @@ def test_get_plan_changes_says_ansible_settings_are_unknown_when_the_file_is_mis
     assert a["would_write"], "the objects are still listed without their settings"
 
 
+class _BrokenDiffGitLab(_OwnerSplitGitLab):
+    """GitLab answered the missing ansible-diff.json of a pre-2026-11-19 pipeline
+    with a broken connection, not a 404 (live, pipeline 226, 2026-11-20)."""
+
+    def job_artifact_file(self, job_id, path):
+        if path == "ansible-diff.json":
+            from mcp_server.errors import GitLabError
+            raise GitLabError("could not read artifact ansible-diff.json of job 712: Connection broken: IncompleteRead")
+        return super().job_artifact_file(job_id, path)
+
+
+def test_an_unreadable_ansible_diff_leaves_the_rest_of_the_plan_report_intact():
+    """The settings detail is optional: failing to read it must not fail the report the approver needs."""
+    result = get_plan_changes(GetPlanChangesRequest(pipeline_id=71), gitlab=_BrokenDiffGitLab())
+    a = result["ansible"]
+    assert a["found"] is True and a["would_write"]
+    assert a["details"] is None and "unknown" in a["details_reason"] and "IncompleteRead" in a["details_reason"]
+
+
 def test_the_ansible_half_is_reported_even_when_the_terraform_plan_failed():
     result = get_plan_changes(GetPlanChangesRequest(pipeline_id=71), gitlab=_OwnerSplitGitLab(plan_status="failed"))
     assert "there is no plan to summarise" in result["reason"] and result["ansible"]["found"] is True

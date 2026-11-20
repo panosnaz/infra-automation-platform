@@ -24,6 +24,7 @@ import yaml
 
 from mcp_server.clients.gitlab import GitLabClient, clean_trace, parse_plan_changes, parse_resource_markers
 from mcp_server.clients.nautobot import NautobotClient
+from mcp_server.errors import GitLabError
 from mcp_server.intent_refs import bare_tenant_name
 from mcp_server.clients.nautobot_lifecycle import DEPLOY_NOT_TRIGGERED as _DEPLOY_OBJECT
 from mcp_server.not_settable import NOT_SETTABLE
@@ -260,14 +261,21 @@ def _ansible_half(gitlab: GitLabClient, by_name: dict) -> dict:
               **parse_ansible_plan(check, prune, gitlab.job_artifact_file(job["id"], "gui-changes.json"))}
     # Setting by setting (plan_diff.py, 2026-11-19). A pipeline from before that, or whose step
     # failed, has no file: the detail is then unknown -- never presented as "nothing changes".
-    diff = gitlab.job_artifact_file(job["id"], "ansible-diff.json")
+    # The detail is optional: failing to read it must not fail the report. GitLab answered the
+    # missing file of a pre-2026-11-19 pipeline with a broken connection, not a 404 (pipeline 226).
+    read_error = ""
+    try:
+        diff = gitlab.job_artifact_file(job["id"], "ansible-diff.json")
+    except GitLabError as exc:
+        diff, read_error = None, f" (reading it failed: {exc})"
     try:
         result["details"] = (_json.loads(diff) or {}).get("objects") if diff else None
     except (ValueError, AttributeError):
         result["details"] = None
     if result["details"] is None:
-        result["details_reason"] = ("this pipeline kept no ansible-diff.json (it predates it, or the step failed): "
-                                    "which settings change is unknown; would_write still lists the objects")
+        result["details_reason"] = ("this pipeline kept no ansible-diff.json (it predates it, or the step failed)"
+                                    f"{read_error}: which settings change is unknown; would_write still lists "
+                                    "the objects")
     return result
 
 

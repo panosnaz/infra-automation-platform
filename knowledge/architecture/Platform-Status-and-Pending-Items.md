@@ -41,9 +41,9 @@ This is the **current, authoritative status tracker** for the Network Platform E
   * **Terraform half:** `get_plan_changes` returns, per Terraform change, the settings as before → after.
   * **Ansible half:** per Ansible object, from the new artifact `ansible-diff.json` (`plan_diff.py`, in `ansible_owner_plan`).
   * **The agent:** the Network Platform Operator presents it in full before approval.
-  * **Evidence:** the Terraform parser was checked on real plan output (pipeline 220, and a live update and delete on a throwaway tenant, fault check clean). **Open:**
-    * deploy (push `common.gitlab-ci.yml` and `plan_diff.py` to the VM's GitLab, rebuild the VM's MCP server);
-    * then check both halves over the MCP protocol on a real pipeline.
+  * **Evidence:** the Terraform parser was checked on real plan output (pipeline 220, and a live update and delete on a throwaway tenant, fault check clean). **Deployed 2026-11-20** (VM GitLab at `04a6238`, VM MCP server rebuilt; fallback image `mcp-server:pre-planreport-20261120`). **Live over MCP on pipeline 226** (the post-reset rebuild): Terraform half 47 creates with their settings, Ansible half 86 writes and 0 deletes.
+  * **Fixed on that live run:** for a pipeline from before `plan_diff.py`, GitLab answered the missing `ansible-diff.json` with a broken connection (`IncompleteRead`), not a 404, and the whole report failed. The detail is optional, so a read error now leaves `details` null with the error in `details_reason`, and the rest of the report stands (unit test `test_an_unreadable_ansible_diff_leaves_the_rest_of_the_plan_report_intact`).
+  * **Open:** the Ansible settings detail itself has not yet been read from a real pipeline that produced `ansible-diff.json` (the first pipeline after 2026-11-20 will).
 - **Open: a bridge domain's description never reaches the APIC (found 2026-11-19).**
   * **What happens:** `update_bridge_domain` stores it in the Prefix description, but the generator emits no `description` for a BD and `aci_bridge_domain` does not map it. A live plan that changed it planned nothing.
   * **Declared?** Not in the NOT-SETTABLE register yet.
