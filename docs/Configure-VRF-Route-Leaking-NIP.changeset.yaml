@@ -23,7 +23,7 @@
 
 format: 1
 nip: Configure-VRF-Route-Leaking-NIP
-nip_version: "1.3"
+nip_version: "1.4"
 nip_document: docs/Configure-VRF-Route-Leaking-NIP.md
 title: VRF route leaking (shared services), tenant sales
 tenant: sales
@@ -39,17 +39,17 @@ steps:
     what: Leaf switch leaf-a (node 101)
     shared: true
     check: {source: fabric, path: "fabric_nodes[name=leaf-a]",
-            expect: {node_id: 101, pod_id: 1, role: leaf, serial: FDO23100852}}
+            expect: {node_id: 101, pod_id: 1, role: leaf, serial: TEP-1-101}}
     write:
-      - create_fabric_device: {name: leaf-a, node_id: 101, pod_id: 1, role: leaf, serial: FDO23100852, model: Nexus 9000v}
+      - create_fabric_device: {name: leaf-a, node_id: 101, pod_id: 1, role: leaf, serial: TEP-1-101, model: Nexus 9000v}
 
   - step: 2
     what: Leaf switch leaf-b (node 102)
     shared: true
     check: {source: fabric, path: "fabric_nodes[name=leaf-b]",
-            expect: {node_id: 102, pod_id: 1, role: leaf, serial: FDO23041G37}}
+            expect: {node_id: 102, pod_id: 1, role: leaf, serial: TEP-1-102}}
     write:
-      - create_fabric_device: {name: leaf-b, node_id: 102, pod_id: 1, role: leaf, serial: FDO23041G37, model: Nexus 9000v}
+      - create_fabric_device: {name: leaf-b, node_id: 102, pod_id: 1, role: leaf, serial: TEP-1-102, model: Nexus 9000v}
 
   - step: 3
     what: Host ports eth1/5 on leaf-a and leaf-b

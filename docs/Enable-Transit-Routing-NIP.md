@@ -6,7 +6,7 @@
 |---|---|
 | Document | Network Implementation Plan (NIP) |
 | Change | Implementation of transit routing on the reloaded APIC, from the source of truth |
-| Version / date | 1.3 · 19 November 2026 (revision history: Section 4.3) |
+| Version / date | 1.4 · 20 November 2026 (revision history: Section 4.3) |
 | Prepared by | Network Platform Engineering |
 | Reference | Enable Transit Routing (DCACIA lab guide). Where this document differs from the guide, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -81,9 +81,9 @@ An external EPG classifies traffic by the subnets marked **External Subnets for 
 
 | Name | Role | Node ID | Pod | Serial | Model | External port used |
 |---|---|---|---|---|---|---|
-| leaf-a | Leaf (border, BGP) | 101 | 1 | FDO23100852 | Nexus 9000v | eth1/4 → Nexus Eth1/2 |
-| leaf-b | Leaf (border, OSPF) | 102 | 1 | FDO23041G37 | Nexus 9000v | eth1/1 → Catalyst Gi1/0/4 |
-| spine-1 | Spine (BGP route reflector) | 1001 | 1 | FDO2306FG77 | Nexus 9000v | — |
+| leaf-a | Leaf (border, BGP) | 101 | 1 | TEP-1-101 | Nexus 9000v | eth1/4 → Nexus Eth1/2 |
+| leaf-b | Leaf (border, OSPF) | 102 | 1 | TEP-1-102 | Nexus 9000v | eth1/1 → Catalyst Gi1/0/4 |
+| spine-1 | Spine (BGP route reflector) | 1001 | 1 | TEP-1-103 | Nexus 9000v | — |
 
 ### 3.2  L3Out parameters
 
@@ -175,6 +175,7 @@ Two design rules apply throughout:
 | 1.1 | 29 October 2026 | Cat_ExtNet subnet scopes corrected by the change owner: 172.16.200.200/32 Export Route Control only (was External Subnets for the External EPG); 172.16.100.100/32 and 172.16.1.0/30 External Subnets for the External EPG only (Shared Route Control and Shared Security Import removed). | Pipeline 80: 3 changed, no new faults |
 | 1.2 | 30 October 2026 | LLDP interface policy Enable_LLDP on ExtL3_IPG (as in the lab guide); CDP interface policy Enable_CDP on Host_Access_IPG (D10); the BGP Protocol Profile under L101 removed (default timers). Document renamed Network Implementation Plan (NIP); figures redrawn. | Pipeline 82: 2 created, 2 changed, 1 removed, no new faults |
 | 1.3 | 19 November 2026 | Step 47: the terraform_apply gate approves both writers, Ansible and Terraform (ADR-023), and the order after approval: backup, Ansible prune, Terraform apply, Ansible apply. No configuration change. | Not deployed (text only) |
+| 1.4 | 20 November 2026 | Serial numbers of leaf-a, leaf-b and spine-1 (TEP-1-101, TEP-1-102, TEP-1-103): the values the APIC reports since its factory reset of 20 November 2026 (Sections 3.1 and 6.1, Appendix A); the source of truth already holds them. Appendix B: the agent implements the change set Enable-Transit-Routing-NIP.changeset.yaml, written with this document, and is asked in plain words; Prompts A–C withdrawn. No configuration change. | Not deployed (text only) |
 
 ## 5  Implementation rules
 
@@ -219,7 +220,7 @@ The platform refuses intent that names a node it does not know, and refuses a ro
 | Node ID | 101 |
 | Pod | 1 |
 | Role | leaf |
-| Serial number | FDO23100852 |
+| Serial number | TEP-1-101 |
 | Model | Nexus 9000v |
 
 #### Step 2 — Register the border leaf leaf-b
@@ -230,7 +231,7 @@ The platform refuses intent that names a node it does not know, and refuses a ro
 | Node ID | 102 |
 | Pod | 1 |
 | Role | leaf |
-| Serial number | FDO23041G37 |
+| Serial number | TEP-1-102 |
 | Model | Nexus 9000v |
 
 #### Step 3 — Register the spine spine-1
@@ -241,7 +242,7 @@ The platform refuses intent that names a node it does not know, and refuses a ro
 | Node ID | 1001 |
 | Pod | 1 |
 | Role | spine |
-| Serial number | FDO2306FG77 |
+| Serial number | TEP-1-103 |
 | Model | Nexus 9000v |
 
 #### Step 4 — Register the two external-facing ports
@@ -804,9 +805,9 @@ One row per object, in the order of Section 6. Use it for the pre-check of rule 
 
 | Object | Type | Key values | Step |
 |---|---|---|---|
-| leaf-a | Fabric node | 101, pod 1, leaf, FDO23100852 | 1 |
-| leaf-b | Fabric node | 102, pod 1, leaf, FDO23041G37 | 2 |
-| spine-1 | Fabric node | 1001, pod 1, spine, FDO2306FG77 | 3 |
+| leaf-a | Fabric node | 101, pod 1, leaf, TEP-1-101 | 1 |
+| leaf-b | Fabric node | 102, pod 1, leaf, TEP-1-102 | 2 |
+| spine-1 | Fabric node | 1001, pod 1, spine, TEP-1-103 | 3 |
 | leaf-a eth1/4, leaf-b eth1/1 | Fabric ports | enabled | 4 |
 | BGP route reflector default | Fabric policy | AS 65001 | 5 |
 | RR node spine-1 | Fabric policy | node 1001, pod 1 | 6 |
@@ -849,24 +850,13 @@ One row per object, in the order of Section 6. Use it for the pre-check of rule 
 
 ## Appendix B — Using this document with the platform's AI agent
 
-This document names no platform tool on purpose. The agent reads the prose and tables, maps each step to the platform's tools itself, and turns them into typed, structured intent in the source of truth. The agent reads the Markdown copy of this document, Enable-Transit-Routing-NIP.md, because VS Code cannot read a Word file.
+The platform's AI agent does not interpret the prose of this document. It implements the **change set** written together with it, Enable-Transit-Routing-NIP.changeset.yaml: the same steps as data, each with the exact platform call and the values to check, at the same version as this document. Readers of this document need neither the change set nor any step or item numbers.
 
-In VS Code Copilot Chat, Agent mode, persona Network Platform Operator:
+In VS Code Copilot Chat, Agent mode, persona Network Platform Operator, in plain words:
 
-**Prompt A — pre-check (rule R2):**
-
-```
-Read #file:docs/Enable-Transit-Routing-NIP.md. You are the implementer of Section 6 and Section 5 binds you. Do the pre-check of rule R2 only: compare every step of Section 6 with the source of truth (fabric intent, and tenant intent for tenant sales), and mark each object Present, Missing, Different or Derived. Reply with one table per phase and a total. Make no change.
-```
-
-**Prompt B — configure what is missing (rule R3), after reviewing the pre-check:**
-
-```
-Approved. Configure only the objects you marked Missing, in the order of Section 6, one at a time, and read each one back. Change nothing else and do not start a pipeline.
-```
-
-**Prompt C — status, after the pipeline:**
-
-```
-What is the deployment status of tenant sales? Did the last pipeline apply, and were there new APIC faults?
-```
+| You type | The agent |
+|---|---|
+| Check the transit routing NIP | Compares every step with the source of truth and reports what is already in place, what is missing and what is different. For each change to an existing setting (decision D10) it asks a yes/no question. It writes nothing. |
+| Yes, implement it | Creates only what is missing and the changes you approved, in the order of Section 6, reads each one back, and names the pipeline to review. It never approves or cancels a pipeline: deployment stays with the engineer (Section 7). |
+| What will it change on the APIC? | Shows the plan of that pipeline, before anyone approves it. |
+| Is the APIC as the NIP says? | After the approved apply, checks the table of Section 8.1 against the APIC's read-back, row by row. |

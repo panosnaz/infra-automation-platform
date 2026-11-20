@@ -6,7 +6,7 @@
 |---|---|
 | Document | Network Implementation Plan (NIP) |
 | Change | VRF route leaking for a shared service (Scenario 1 of the lab guide), from the source of truth |
-| Version / date | 1.3 · 19 November 2026 (revision history: Section 4.5) |
+| Version / date | 1.4 · 20 November 2026 (revision history: Section 4.5) |
 | Prepared by | Network Platform Engineering |
 | Reference | Configure VRF Route Leaking in Shared Services Scenario — LAB, **Scenario 1 only**. Where this document differs from the guide, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -89,8 +89,8 @@ Both subjects apply in both directions with reverse filter ports, so return traf
 
 | Name | Role | Node ID | Pod | Serial | Model | Port used by this change |
 |---|---|---|---|---|---|---|
-| leaf-a | Leaf | 101 | 1 | FDO23100852 | Nexus 9000v | eth1/5 → ESXi vmnic4 (vSwitch A) |
-| leaf-b | Leaf | 102 | 1 | FDO23041G37 | Nexus 9000v | eth1/5 → ESXi vmnic5 (vSwitch B) |
+| leaf-a | Leaf | 101 | 1 | TEP-1-101 | Nexus 9000v | eth1/5 → ESXi vmnic4 (vSwitch A) |
+| leaf-b | Leaf | 102 | 1 | TEP-1-102 | Nexus 9000v | eth1/5 → ESXi vmnic5 (vSwitch B) |
 
 ### 3.2  Endpoint groups
 
@@ -197,6 +197,7 @@ The only attributes of existing objects this change may modify are listed here a
 | 1.1 | 18 November 2026 | Change-owner decisions: contract subjects as stored (no Basic_Fltr, no WebServer_Subj); ARP flooding disabled; IP data-plane learning enabled; domain immediacy Immediate / Immediate. Changes C3 and C4 and the known differences K1–K4 withdrawn. Figures redrawn. | Not yet deployed |
 | 1.2 | 18 November 2026 | States explicitly that Telnet and FTP are allowed between the two EPGs: security notice on the first page, Sections 2.3, Step 18 and 8.3, new rule R9. No configuration change. | Not yet deployed |
 | 1.3 | 19 November 2026 | Figure 5 and Step 34 show both writers: the terraform_apply gate approves both, Ansible and Terraform; after approval the APIC backup, the Ansible prune, the Terraform apply and the Ansible apply, in that order; the read-only checks after them, and where the fault snapshot is taken. Figure 5 names the protocol of each step and shows every job that reads the APIC. No configuration change. | Not yet deployed |
+| 1.4 | 20 November 2026 | Serial numbers of leaf-a and leaf-b (TEP-1-101, TEP-1-102): the values the APIC reports since its factory reset of 20 November 2026 (Sections 3.1 and 6.1, Appendix A); the source of truth already holds them. Appendix B: the agent implements the change set Configure-VRF-Route-Leaking-NIP.changeset.yaml, written with this document, and is asked in plain words; Prompts A–C withdrawn. No configuration change. | Not yet deployed |
 
 ## 5  Implementation rules
 
@@ -237,7 +238,7 @@ The platform refuses a static path or a switch profile that names a node it does
 | Node ID | 101 |
 | Pod | 1 |
 | Role | leaf |
-| Serial number | FDO23100852 |
+| Serial number | TEP-1-101 |
 | Model | Nexus 9000v |
 
 #### Step 2 — Register the leaf leaf-b
@@ -248,7 +249,7 @@ The platform refuses a static path or a switch profile that names a node it does
 | Node ID | 102 |
 | Pod | 1 |
 | Role | leaf |
-| Serial number | FDO23041G37 |
+| Serial number | TEP-1-102 |
 | Model | Nexus 9000v |
 
 #### Step 3 — Register the host ports
@@ -674,8 +675,8 @@ One row per object, in the order of Section 6. Use it for the pre-check of rule 
 
 | Object | Type | Key values | Step |
 |---|---|---|---|
-| leaf-a | Fabric node | 101, pod 1, leaf, FDO23100852 | 1 |
-| leaf-b | Fabric node | 102, pod 1, leaf, FDO23041G37 | 2 |
+| leaf-a | Fabric node | 101, pod 1, leaf, TEP-1-101 | 1 |
+| leaf-b | Fabric node | 102, pod 1, leaf, TEP-1-102 | 2 |
 | leaf-a eth1/5, leaf-b eth1/5 | Fabric ports | enabled | 3 |
 | Sales_PhyPool | VLAN pool | static, 10–30, external | 4 |
 | Sales_PhyDom | Physical domain | Sales_PhyPool | 5 |
@@ -706,24 +707,13 @@ One row per object, in the order of Section 6. Use it for the pre-check of rule 
 
 ## Appendix B — Using this document with the platform's AI agent
 
-This document names no platform tool on purpose. The agent reads the prose and tables, maps each step to the platform's tools itself, and turns them into typed, structured intent in the source of truth. The agent reads this Markdown copy, Configure-VRF-Route-Leaking-NIP.md.
+The platform's AI agent does not interpret the prose of this document. It implements the **change set** written together with it, Configure-VRF-Route-Leaking-NIP.changeset.yaml: the same steps as data, each with the exact platform call and the values to check, at the same version as this document. Readers of this document need neither the change set nor any step or item numbers.
 
-In VS Code Copilot Chat, Agent mode, persona Network Platform Operator:
+In VS Code Copilot Chat, Agent mode, persona Network Platform Operator, in plain words:
 
-**Prompt A — pre-check (rule R2):**
-
-```
-Read #file:docs/Configure-VRF-Route-Leaking-NIP.md. You are the implementer of Section 6 and Section 5 binds you. Do the pre-check of rule R2 only: compare every step of Section 6 with the source of truth (fabric intent, and tenant intent for tenant sales), and mark each object Present, Missing or Different. For each Different, give both values and the C item of Section 4.4 it matches, if any. Reply with one table per phase and a total. Make no change.
-```
-
-**Prompt B — configure what is missing (rule R3), after reviewing the pre-check:**
-
-```
-Approved, including the changes <C1, C2 — list the ones approved>. Configure only the objects you marked Missing and the approved changes, in the order of Section 6, one at a time, and read each one back. Do not write any setting the document marks "not set". Change nothing else. Pipelines will start by themselves: do not start, approve or cancel any. Tell me when you have finished.
-```
-
-**Prompt C — status, after the pipeline:**
-
-```
-What is the deployment status of tenant sales? Did the last pipeline apply, and were there new APIC faults?
-```
+| You type | The agent |
+|---|---|
+| Check the VRF leaking NIP | Compares every step with the source of truth and reports what is already in place, what is missing and what is different. For each change to an existing setting (Section 4.4) it asks a yes/no question. It writes nothing. |
+| Yes, implement it | Creates only what is missing and the changes you approved, in the order of Section 6, reads each one back, and names the pipeline to review. It never approves or cancels a pipeline: deployment stays with the engineer (Section 7). |
+| What will it change on the APIC? | Shows the plan of that pipeline, before anyone approves it. |
+| Is the APIC as the NIP says? | After the approved apply, checks the table of Section 8.1 against the APIC's read-back, row by row. |
