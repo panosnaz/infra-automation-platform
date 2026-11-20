@@ -431,6 +431,8 @@ apic:
       nodes:
       - pod_id: 1
         node_id: 1001
+      - pod_id: 1
+        node_id: 1002
     pod_profile:
       policy_group: Pod_PG
   access_policies:
@@ -530,7 +532,7 @@ apic:
       node_id: 101
       pod_id: 1
       role: leaf
-      serial: FDO23100852
+      serial: TEP-1-101
       model: Nexus 9000v
       interfaces:
       - name: eth1/4
@@ -541,7 +543,7 @@ apic:
       node_id: 102
       pod_id: 1
       role: leaf
-      serial: FDO23041G37
+      serial: TEP-1-102
       model: Nexus 9000v
       interfaces:
       - name: eth1/1
@@ -552,5 +554,11 @@ apic:
       node_id: 1001
       pod_id: 1
       role: spine
-      serial: FDO2306FG77
+      serial: TEP-1-103
+      model: Nexus 9000v
+    - name: spine-2
+      node_id: 1002
+      pod_id: 1
+      role: spine
+      serial: TEP-1-104
       model: Nexus 9000v
