@@ -531,7 +531,7 @@ apic:
       node_id: 101
       pod_id: 1
       role: leaf
-      serial: FDO23100852
+      serial: TEP-1-101
       model: Nexus 9000v
       interfaces:
       - name: eth1/4
@@ -553,5 +553,5 @@ apic:
       node_id: 1001
       pod_id: 1
       role: spine
-      serial: FDO2306FG77
+      serial: TEP-1-103
       model: Nexus 9000v
