@@ -1,0 +1,404 @@
+# Change set of the NIP "Enable Transit Routing".
+#
+# The NIP (Word / Markdown) is the document people approve. This file is the same change as
+# data, for the platform: every object of the NIP's Section 6 as the exact platform tool call
+# that writes it, and the exact values to check in the source of truth. The Network Platform
+# Operator agent implements THIS file; it does not interpret the NIP's prose.
+#
+# How to read it (format version 1):
+#   check.source  fabric = get_fabric_intent()      tenant = get_tenant_intent(tenant)
+#   check.path    where the object sits in that reply; [key=value] picks one list item
+#   check.expect  every value listed must be equal; a list must contain the items listed.
+#                 Keys not listed are not compared.
+#   Present   = found, every expected value equal       -> nothing written
+#   Missing   = not found                               -> write: the calls, in order
+#   Different = found, a value differs                  -> reported. Written only when the
+#               difference is one of change_existing and the change owner said yes.
+#   same_value    spellings the source of truth uses for one setting: a check treats the
+#                 values of one group as equal (e.g. an L3Out SVI stored as trunk is regular).
+#   check.readable: false = the agent's tools cannot read this object: reported as
+#               "not checkable", never written unless the engineer says it is missing.
+#   derived: true = created by the deployment from a reference (NIP rule R6): reported as
+#               Derived, never written.
+#   &name ... *name = the same block, written once in this file and used again.
+#
+# Kept in step with the NIP: when the NIP changes, its version and this file change together.
+
+format: 1
+nip: Enable-Transit-Routing-NIP
+nip_version: "1.3"
+nip_document: docs/Enable-Transit-Routing-NIP.md
+title: Transit routing OSPF_L3Out <-> BGP_L3Out, tenant sales
+tenant: sales
+
+# One setting, two spellings in the source of truth (see same_value above).
+same_value:
+  - [regular, trunk]      # tagged port / SVI: the generator renders trunk as regular
+
+steps:
+
+  # ---- 6.1 Fabric inventory ---------------------------------------------------------------------
+  - step: 1
+    what: Border leaf leaf-a (node 101)
+    shared: true
+    check: {source: fabric, path: "fabric_nodes[name=leaf-a]",
+            expect: {node_id: 101, pod_id: 1, role: leaf, serial: FDO23100852}}
+    write:
+      - create_fabric_device: {name: leaf-a, node_id: 101, pod_id: 1, role: leaf, serial: FDO23100852, model: Nexus 9000v}
+
+  - step: 2
+    what: Border leaf leaf-b (node 102)
+    shared: true
+    check: {source: fabric, path: "fabric_nodes[name=leaf-b]",
+            expect: {node_id: 102, pod_id: 1, role: leaf, serial: FDO23041G37}}
+    write:
+      - create_fabric_device: {name: leaf-b, node_id: 102, pod_id: 1, role: leaf, serial: FDO23041G37, model: Nexus 9000v}
+
+  - step: 3
+    what: Spine spine-1 (node 1001)
+    check: {source: fabric, path: "fabric_nodes[name=spine-1]",
+            expect: {node_id: 1001, pod_id: 1, role: spine, serial: FDO2306FG77}}
+    write:
+      - create_fabric_device: {name: spine-1, node_id: 1001, pod_id: 1, role: spine, serial: FDO2306FG77, model: Nexus 9000v}
+
+  - step: 4
+    what: External-facing ports leaf-a eth1/4 and leaf-b eth1/1
+    check: {readable: false}
+    write:
+      - create_fabric_interface: {device: leaf-a, name: eth1/4, enabled: true, description: "Nexus IPN Eth1/2 (BGP_L3Out)"}
+      - create_fabric_interface: {device: leaf-b, name: eth1/1, enabled: true, description: "Catalyst Gi1/0/4 (OSPF_L3Out)"}
+
+  # ---- 6.2 Fabric policies: BGP route reflector -------------------------------------------------
+  - step: 5
+    what: BGP route-reflector policy, fabric AS 65001
+    check: {source: fabric, path: "fabric_policies.bgp_route_reflector", expect: {asn: 65001}}
+    write:
+      - set_bgp_route_reflector_policy: {asn: 65001}
+
+  - step: 6
+    what: Route-reflector node spine-1 (node 1001, pod 1)
+    check: {source: fabric, path: "fabric_policies.bgp_route_reflector",
+            expect: {nodes: [{node_id: 1001, pod_id: 1}]}}
+    write:
+      - create_bgp_route_reflector_node: {node: spine-1, pod_id: 1}
+
+  - step: 7
+    what: Pod policy group Pod_PG (BGP route-reflector policy default)
+    check: {source: fabric, path: "fabric_policies.pod_policy_groups[name=Pod_PG]",
+            expect: {bgp_route_reflector_policy: default}}
+    write:
+      - create_pod_policy_group: {name: Pod_PG, bgp_route_reflector_policy: default}
+
+  - step: 8
+    what: Pod_PG assigned to the pod (default pod selector)
+    check: {source: fabric, path: "fabric_policies.pod_profile", expect: {policy_group: Pod_PG}}
+    write:
+      - assign_pod_policy_group: {policy_group: Pod_PG}
+
+  # ---- 6.3 Access policies ----------------------------------------------------------------------
+  - step: 9
+    what: VLAN pool ExtL3_Pool (static, 51-60)
+    check: {source: fabric, path: "fabric_policies.vlan_pools[name=ExtL3_Pool]",
+            expect: {alloc_mode: static, ranges: [{from: 51, to: 60, role: external}]}}
+    write:
+      - create_vlan_pool: {name: ExtL3_Pool, range_from: 51, range_to: 60, alloc_mode: static, role: external}
+
+  - step: 10
+    what: L3 domain ExtL3Dom
+    check: {source: fabric, path: "fabric_policies.l3_domains[name=ExtL3Dom]", expect: {vlan_pool: ExtL3_Pool}}
+    write:
+      - create_l3_domain: {name: ExtL3Dom, vlan_pool: ExtL3_Pool}
+
+  - step: 11
+    what: AAEP EXTERNAL_SWITCH_AAEP (L3 domain ExtL3Dom)
+    check: {source: fabric, path: "fabric_policies.aeps[name=EXTERNAL_SWITCH_AAEP]",
+            expect: {domains: [{name: ExtL3Dom, type: l3}]}}
+    write:
+      - create_aep: {name: EXTERNAL_SWITCH_AAEP, domains: [{name: ExtL3Dom, type: l3}]}
+
+  - step: 12
+    what: LLDP interface policy Enable_LLDP (receive and transmit enabled)
+    check: {source: fabric, path: "fabric_policies.lldp_interface_policies[name=Enable_LLDP]",
+            expect: {receive_state: enabled, transmit_state: enabled}}
+    write:
+      - create_lldp_interface_policy: {name: Enable_LLDP, receive_state: enabled, transmit_state: enabled}
+
+  - step: 13
+    what: CDP interface policy Enable_CDP
+    shared: true
+    check: {source: fabric, path: "fabric_policies.cdp_interface_policies[name=Enable_CDP]",
+            expect: {admin_state: enabled}}
+    write:
+      - create_cdp_interface_policy: {name: Enable_CDP, admin_state: enabled}
+
+  - step: 14
+    what: Leaf access-port policy group ExtL3_IPG (EXTERNAL_SWITCH_AAEP, LLDP Enable_LLDP)
+    check: {source: fabric, path: "fabric_policies.leaf_interface_policy_groups[name=ExtL3_IPG]",
+            expect: {aep: EXTERNAL_SWITCH_AAEP, lldp_policy: Enable_LLDP}}
+    note: The CDP policy of ExtL3_IPG is not set (APIC default); it is not written.
+    write:
+      - create_leaf_interface_policy_group: {name: ExtL3_IPG, aep: EXTERNAL_SWITCH_AAEP}
+      - update_leaf_interface_policy_group: {name: ExtL3_IPG, lldp_policy: Enable_LLDP}
+
+  # Step 15 (Enable_CDP on Host_Access_IPG, decision D10) changes an object of the VRF
+  # route-leaking lab: it is in change_existing below, not here.
+
+  - step: 16
+    what: Interface profile Leaf101_IntProf with the selector Ext_Nexus (eth1/4)
+    shared: true
+    check: {source: fabric, path: "fabric_policies.access_port_profiles[name=Leaf101_IntProf].selectors[name=Ext_Nexus]",
+            expect: {policy_group: ExtL3_IPG, selector_type: range,
+                     blocks: [{name: blk1, from_card: 1, from_port: 4, to_card: 1, to_port: 4}]}}
+    note: Leaf101_IntProf is shared with the VRF route-leaking NIP. Create the profile only if it is missing; never touch its selector Host_Ports.
+    write:
+      - create_access_port_profile: {name: Leaf101_IntProf}          # only if the profile itself is missing
+      - create_access_port_selector: {name: Ext_Nexus, access_port_profile: Leaf101_IntProf, policy_group: ExtL3_IPG, selector_type: range}
+      - create_access_port_block: {access_port_profile: Leaf101_IntProf, selector: Ext_Nexus, name: blk1, from_card: 1, from_port: 4, to_card: 1, to_port: 4}
+
+  - step: 17
+    what: Interface profile Leaf102_IntProf with the selector Ext_Catalyst (eth1/1)
+    shared: true
+    check: {source: fabric, path: "fabric_policies.access_port_profiles[name=Leaf102_IntProf].selectors[name=Ext_Catalyst]",
+            expect: {policy_group: ExtL3_IPG, selector_type: range,
+                     blocks: [{name: blk1, from_card: 1, from_port: 1, to_card: 1, to_port: 1}]}}
+    note: Leaf102_IntProf is shared with the VRF route-leaking NIP. Create the profile only if it is missing; never touch its selector Host_Ports.
+    write:
+      - create_access_port_profile: {name: Leaf102_IntProf}          # only if the profile itself is missing
+      - create_access_port_selector: {name: Ext_Catalyst, access_port_profile: Leaf102_IntProf, policy_group: ExtL3_IPG, selector_type: range}
+      - create_access_port_block: {access_port_profile: Leaf102_IntProf, selector: Ext_Catalyst, name: blk1, from_card: 1, from_port: 1, to_card: 1, to_port: 1}
+
+  - step: 18
+    what: Switch profile Leaf101_SwProf (node 101)
+    shared: true
+    check: {source: fabric, path: "fabric_policies.leaf_profiles[name=Leaf101_SwProf]",
+            expect: {access_port_profiles: [Leaf101_IntProf],
+                     selectors: [{name: Leaf101_Sel, selector_type: range, node_blocks: [{name: blk1, from_node: 101, to_node: 101}]}]}}
+    write:
+      - create_leaf_profile: {name: Leaf101_SwProf, access_port_profiles: [Leaf101_IntProf]}
+      - create_leaf_selector: {leaf_profile: Leaf101_SwProf, name: Leaf101_Sel, selector_type: range}
+      - create_leaf_node_block: {leaf_profile: Leaf101_SwProf, selector: Leaf101_Sel, name: blk1, from_node: 101, to_node: 101}
+
+  - step: 19
+    what: Switch profile Leaf102_SwProf (node 102)
+    shared: true
+    check: {source: fabric, path: "fabric_policies.leaf_profiles[name=Leaf102_SwProf]",
+            expect: {access_port_profiles: [Leaf102_IntProf],
+                     selectors: [{name: Leaf102_Sel, selector_type: range, node_blocks: [{name: blk1, from_node: 102, to_node: 102}]}]}}
+    write:
+      - create_leaf_profile: {name: Leaf102_SwProf, access_port_profiles: [Leaf102_IntProf]}
+      - create_leaf_selector: {leaf_profile: Leaf102_SwProf, name: Leaf102_Sel, selector_type: range}
+      - create_leaf_node_block: {leaf_profile: Leaf102_SwProf, selector: Leaf102_Sel, name: blk1, from_node: 102, to_node: 102}
+
+  # ---- 6.4 Tenant base --------------------------------------------------------------------------
+  - step: 20
+    what: Tenant sales
+    shared: true
+    check: {source: tenant, path: "", expect: {tenant: sales}}
+    write:
+      - create_tenant: {name: sales, description: "Workbook PBR/L3Out inventory imported; ready for fresh Terraform plan"}
+
+  - step: 21
+    what: VRF Presales_VRF
+    shared: true
+    check: {source: tenant, path: "vrfs[name=Presales_VRF]", expect: {description: Presales consumer VRF}}
+    write:
+      - create_vrf: {tenant: sales, name: Presales_VRF, description: Presales consumer VRF}
+
+  - step: 22
+    what: Bridge domain DB_BD with its first subnet 10.0.2.254/24 (private)
+    shared: true
+    check: {source: tenant, path: "bridge_domains[name=DB_BD]",
+            expect: {vrfs: [Presales_VRF], subnets: [{gateway_ip: 10.0.2.254/24, scope: private}]}}
+    note: The first subnet belongs to the L4-L7 PBR lab. Create DB_BD only if it is missing; never change it. The transit subnet is step 32.
+    write:
+      - create_bridge_domain: {tenant: sales, vrf: Presales_VRF, name: DB_BD, gateway_ip: 10.0.2.254/24, subnet_scope: private}
+
+  # ---- 6.5 Contract -----------------------------------------------------------------------------
+  - step: 23
+    what: Filter FileServices_Fltr (ICMP, SSH, FTP)
+    check: {source: tenant, path: "json_intent.aci_contracts.filters[name=FileServices_Fltr]",
+            expect: {entries: [{name: icmp, ether_type: ip, ip_protocol: icmp, stateful: false},
+                               {name: ssh, ether_type: ip, ip_protocol: tcp, dest_from_port: "22", dest_to_port: "22", stateful: false},
+                               {name: ftp, ether_type: ip, ip_protocol: tcp, dest_from_port: "20", dest_to_port: "21", stateful: false}]}}
+    write:
+      - create_filter: {tenant: sales, name: FileServices_Fltr, description: ICMP, SSH and FTP per the lab document,
+                        entries: [{name: icmp, ether_type: ip, ip_protocol: icmp, stateful: false},
+                                  {name: ssh, ether_type: ip, ip_protocol: tcp, dest_from_port: "22", dest_to_port: "22", stateful: false},
+                                  {name: ftp, ether_type: ip, ip_protocol: tcp, dest_from_port: "20", dest_to_port: "21", stateful: false}]}
+
+  - step: 24
+    what: Contract FileServices_Ct (scope VRF, subject FileServices_Ct-subj)
+    check: {source: tenant, path: "json_intent.aci_contracts.contracts[name=FileServices_Ct]",
+            expect: {scope: context, subjects: [{name: FileServices_Ct-subj, filters: [FileServices_Fltr]}]}}
+    write:
+      - create_contract: {tenant: sales, name: FileServices_Ct, filter_name: FileServices_Fltr, scope: context,
+                          description: Transit routing between the Catalyst and Nexus external EPGs}
+
+  # ---- 6.6 + 6.9 OSPF_L3Out with its route control ------------------------------------------------
+  # The platform writes a whole L3Out in one call (create_whole_l3out: one write, one pipeline),
+  # and that call needs the match rules its route map names to exist already. So the NIP's
+  # route-control steps 39-40 come first here, and steps 26-31, 41 and 42 are one call.
+  - step: 39
+    what: Match rule match-permit-prefix-out (172.16.200.200/32)
+    check: {source: tenant, path: "json_intent.aci_route_control.match_rules[name=match-permit-prefix-out]",
+            expect: {description: Nexus loopback advertised to the Catalyst over OSPF,
+                     prefixes: [{ip: 172.16.200.200/32, aggregate: false, greater_than_mask: 0, less_than_mask: 0}]}}
+    write:
+      - create_match_rule: {tenant: sales, name: match-permit-prefix-out, description: Nexus loopback advertised to the Catalyst over OSPF,
+                            prefixes: [{ip: 172.16.200.200/32, aggregate: false, greater_than_mask: 0, less_than_mask: 0}]}
+
+  - step: 40
+    what: Match rule deny-prefix-out (10.0.3.0/24, 172.16.199.199/32)
+    check: {source: tenant, path: "json_intent.aci_route_control.match_rules[name=deny-prefix-out]",
+            expect: {description: "BD pervasive gateway subnet, must not reach OSPF",
+                     prefixes: [{ip: 10.0.3.0/24, aggregate: false, greater_than_mask: 0, less_than_mask: 0},
+                                {ip: 172.16.199.199/32, aggregate: false, greater_than_mask: 0, less_than_mask: 0,
+                                 description: Nexus loopback that must NOT reach the Catalyst}]}}
+    write:
+      - create_match_rule: {tenant: sales, name: deny-prefix-out, description: "BD pervasive gateway subnet, must not reach OSPF",
+                            prefixes: [{ip: 10.0.3.0/24, aggregate: false, greater_than_mask: 0, less_than_mask: 0},
+                                       {ip: 172.16.199.199/32, aggregate: false, greater_than_mask: 0, less_than_mask: 0,
+                                        description: Nexus loopback that must NOT reach the Catalyst}]}
+
+  - step: 25
+    what: OSPF interface policy OSPF_bcast_pol (broadcast)
+    derived: true
+    note: Created by the deployment from the reference in the OSPF interface of step 26 (NIP rule R6).
+
+  - step: "26-31, 41, 42"
+    what: >-
+      L3Out OSPF_L3Out: node profile OSPF_NP (leaf-b, router ID 10.1.1.1), SVI 172.16.1.1/30 on
+      eth1/1 vlan-20, OSPF area 0 regular with OSPF_bcast_pol, external EPG Cat_ExtNet (three subnets,
+      consumes FileServices_Ct), route map Uni-Route-Profile-OUT applied to Cat_ExtNet for export
+    check:
+      source: tenant
+      path: "json_intent.aci_l3outs.l3outs[name=OSPF_L3Out]"
+      expect: &ospf_l3out
+        name: OSPF_L3Out
+        vrf: Presales_VRF
+        domain: ExtL3Dom
+        protocol: ospf
+        description: Workbook OSPF L3Out via leaf-b eth1/1
+        node_profiles:
+          - name: OSPF_NP
+            nodes: [{node_id: 102, pod_id: 1, router_id: 10.1.1.1, router_id_as_loopback: false}]
+            interface_profiles:
+              - name: OSPF_IP
+                interfaces:
+                  - {node_id: 102, pod_id: 1, module: 1, port: 1, svi: true, vlan: 20, mode: regular, ip: 172.16.1.1/30, mtu: inherit,
+                     interface_key: OSPF_NP/OSPF_IP}
+        ospf_interfaces:
+          - {interface_key: OSPF_NP/OSPF_IP, name: ospf, policy: OSPF_bcast_pol, area: 0.0.0.0, area_type: regular}
+        external_epgs:
+          - name: Cat_ExtNet
+            subnets:
+              - {ip: 172.16.200.200/32, scope: [export-rtctrl]}
+              - {ip: 172.16.100.100/32, scope: [import-security]}
+              - {ip: 172.16.1.0/30, scope: [import-security]}
+            consumed_contracts: [FileServices_Ct]
+            route_control_profiles: [{name: Uni-Route-Profile-OUT, direction: export}]
+        route_control_profiles:
+          - name: Uni-Route-Profile-OUT
+            type: global                       # "Match Routing Policy Only"
+            description: "Export control for OSPF_L3Out; implicit deny drops 172.16.199.199/32"
+            contexts:
+              - {name: permit-explicit, order: 0, action: permit, match_rule: match-permit-prefix-out}
+              - {name: explicit-deny-out, order: 1, action: deny, match_rule: deny-prefix-out}
+    note: >-
+      create_whole_l3out refuses an L3Out that already exists. If OSPF_L3Out exists but differs,
+      that is a Different to report, never a reason to rewrite it.
+    write:
+      - create_whole_l3out: {tenant: sales, l3out: *ospf_l3out}
+
+  # ---- 6.7 Bridge domain to L3Out -----------------------------------------------------------------
+  - step: 32
+    what: Transit subnet 10.0.3.254/24 (public) on DB_BD, DB_BD advertised through OSPF_L3Out
+    check: {source: tenant, path: "bridge_domains[name=DB_BD]",
+            expect: {subnets: [{gateway_ip: 10.0.3.254/24, scope: public}], attributes: {l3outs: [OSPF_L3Out]}}}
+    note: DB_BD's first subnet 10.0.2.254/24 stays exactly as it is.
+    write:
+      - add_bridge_domain_subnet: {tenant: sales, bridge_domain: DB_BD, gateway_ip: 10.0.3.254/24, subnet_scope: public}
+      - update_bridge_domain: {tenant: sales, name: DB_BD, l3outs: [OSPF_L3Out]}
+
+  # ---- 6.8 BGP_L3Out ------------------------------------------------------------------------------
+  - step: "33-38"
+    what: >-
+      L3Out BGP_L3Out: node profile L101 (leaf-a, router ID 10.3.3.3, no BGP protocol profile), SVI
+      172.16.1.5/30 on eth1/4 vlan-51, eBGP peer 172.16.1.6 remote AS 65002 local AS 65003, external
+      EPG Nexus_ExtNet (four subnets, provides FileServices_Ct)
+    check:
+      source: tenant
+      path: "json_intent.aci_l3outs.l3outs[name=BGP_L3Out]"
+      expect: &bgp_l3out
+        name: BGP_L3Out
+        vrf: Presales_VRF
+        domain: ExtL3Dom
+        protocol: bgp
+        description: Workbook BGP L3Out via leaf-a eth1/4
+        node_profiles:
+          - name: L101
+            nodes: [{node_id: 101, pod_id: 1, router_id: 10.3.3.3, router_id_as_loopback: false}]
+            interface_profiles:
+              - name: BGP_L3Out_interfaceProfile
+                interfaces:
+                  - node_id: 101
+                    pod_id: 1
+                    module: 1
+                    port: 4
+                    svi: true
+                    vlan: 51
+                    mode: regular
+                    ip: 172.16.1.5/30
+                    mtu: inherit
+                    interface_key: 101/1/4
+                    bgp_peers:
+                      - {ip: 172.16.1.6, remote_as: 65002, local_as: 65003, ttl: 1, weight: 0, allowed_self_as_count: 3,
+                         admin_state: true, interface_key: 101/1/4}
+        external_epgs:
+          - name: Nexus_ExtNet
+            subnets:
+              - {ip: 172.16.200.200/32, scope: [import-security]}
+              - {ip: 172.16.199.199/32, scope: [import-security]}
+              - {ip: 172.16.100.100/32, scope: [export-rtctrl]}
+              - {ip: 172.16.1.0/30, scope: [export-rtctrl]}
+            provided_contracts: [FileServices_Ct]
+    note: >-
+      No BGP protocol profile (default timers, NIP Section 4.3): none is written. create_whole_l3out
+      refuses an L3Out that already exists; a difference is reported, never rewritten.
+    write:
+      - create_whole_l3out: {tenant: sales, l3out: *bgp_l3out}
+
+# The only setting of an EXISTING object this NIP may change (NIP decision D10, Step 15).
+# Written only after the change owner answered yes to its question.
+change_existing:
+  - id: D10
+    step: 15
+    question: >-
+      The NIP turns on CDP (policy Enable_CDP) on the port policy group Host_Access_IPG, which
+      belongs to the VRF route-leaking lab. Nothing else of that group changes. Change it?
+    check: {source: fabric, path: "fabric_policies.leaf_interface_policy_groups[name=Host_Access_IPG]",
+            from: {cdp_policy: null}, expect: {cdp_policy: Enable_CDP}}
+    note: If Host_Access_IPG does not exist yet, skip this and say so; the VRF route-leaking NIP creates it with Enable_CDP.
+    write:
+      - update_leaf_interface_policy_group: {name: Host_Access_IPG, cdp_policy: Enable_CDP}
+
+# The NIP's Section 8.1 ("Configuration on the APIC"), as read-back checks after the apply
+# (get_apic_readback, `contains` = the text that finds the object's DN).
+verify_on_apic:
+  - {row: "BGP route reflector: AS 65001, node 1001 (spine-1), pod 1",           contains: "bgpInstP-default"}
+  - {row: "Pod_PG, BGP route-reflector policy default",                           contains: "podpgrp-Pod_PG"}
+  - {row: "Pod profile default: selector default uses Pod_PG",                     contains: "podprof-default"}
+  - {row: "ExtL3_Pool, static, 51-60",                                             contains: "vlanns-[ExtL3_Pool]-static"}
+  - {row: "ExtL3Dom with ExtL3_Pool",                                              contains: "l3dom-ExtL3Dom"}
+  - {row: "EXTERNAL_SWITCH_AAEP with ExtL3Dom",                                    contains: "attentp-EXTERNAL_SWITCH_AAEP"}
+  - {row: "Enable_LLDP (receive and transmit enabled)",                            contains: "lldpIfP-Enable_LLDP"}
+  - {row: "Enable_CDP (enabled)",                                                  contains: "cdpIfP-Enable_CDP"}
+  - {row: "ExtL3_IPG with EXTERNAL_SWITCH_AAEP and LLDP Enable_LLDP",              contains: "accportgrp-ExtL3_IPG"}
+  - {row: "Host_Access_IPG with CDP Enable_CDP",                                   contains: "accportgrp-Host_Access_IPG"}
+  - {row: "Leaf101_IntProf with Ext_Nexus (1/4)",                                  contains: "hports-Ext_Nexus"}
+  - {row: "Leaf102_IntProf with Ext_Catalyst (1/1)",                               contains: "hports-Ext_Catalyst"}
+  - {row: "Leaf101_SwProf (node 101), Leaf102_SwProf (node 102)",                  contains: "nprof-Leaf10"}
+  - {row: "OSPF_L3Out: node 102 router ID 10.1.1.1; SVI 172.16.1.1/30 eth1/1 vlan-20; OSPF area 0.0.0.0; Cat_ExtNet three subnets, consumes FileServices_Ct; route map Uni-Route-Profile-OUT (export)", contains: "out-OSPF_L3Out"}
+  - {row: "BGP_L3Out: node 101 router ID 10.3.3.3; SVI 172.16.1.5/30 eth1/4 vlan-51; peer 172.16.1.6 remote AS 65002 local AS 65003; no BGP protocol profile; Nexus_ExtNet four subnets, provides FileServices_Ct", contains: "out-BGP_L3Out"}
+  - {row: "Match rules match-permit-prefix-out, deny-prefix-out",                  contains: "tn-sales/subj-"}
+  - {row: "DB_BD: subnets 10.0.2.254/24 (private) and 10.0.3.254/24 (public); L3Out OSPF_L3Out", contains: "BD-DB_BD"}

@@ -1,0 +1,323 @@
+# Change set of the NIP "Configure VRF Route Leaking (Shared Services)".
+#
+# The NIP (Word / Markdown) is the document people approve. This file is the same change as
+# data, for the platform: every object of the NIP's Section 6 as the exact platform tool call
+# that writes it, and the exact values to check in the source of truth. The Network Platform
+# Operator agent implements THIS file; it does not interpret the NIP's prose.
+#
+# How to read it (format version 1):
+#   check.source  fabric = get_fabric_intent()      tenant = get_tenant_intent(tenant)
+#   check.path    where the object sits in that reply; [key=value] picks one list item
+#   check.expect  every value listed must be equal; a list must contain the items listed.
+#                 Keys not listed are not compared.
+#   Present   = found, every expected value equal       -> nothing written
+#   Missing   = not found                               -> write: the calls, in order
+#   Different = found, a value differs                  -> reported. Written only when the
+#               difference is one of change_existing and the change owner said yes.
+#   same_value    spellings the source of truth uses for one setting: a check treats the
+#                 values of one group as equal (e.g. an L3Out SVI stored as trunk is regular).
+#   check.readable: false = the agent's tools cannot read this object: reported as
+#               "not checkable", never written unless the engineer says it is missing.
+#
+# Kept in step with the NIP: when the NIP changes, its version and this file change together.
+
+format: 1
+nip: Configure-VRF-Route-Leaking-NIP
+nip_version: "1.3"
+nip_document: docs/Configure-VRF-Route-Leaking-NIP.md
+title: VRF route leaking (shared services), tenant sales
+tenant: sales
+
+# One setting, two spellings in the source of truth (see same_value above).
+same_value:
+  - [regular, trunk]      # tagged port / SVI: the generator renders trunk as regular
+
+steps:
+
+  # ---- 6.1 Fabric inventory (shared with the transit routing NIP) ---------------------------
+  - step: 1
+    what: Leaf switch leaf-a (node 101)
+    shared: true
+    check: {source: fabric, path: "fabric_nodes[name=leaf-a]",
+            expect: {node_id: 101, pod_id: 1, role: leaf, serial: FDO23100852}}
+    write:
+      - create_fabric_device: {name: leaf-a, node_id: 101, pod_id: 1, role: leaf, serial: FDO23100852, model: Nexus 9000v}
+
+  - step: 2
+    what: Leaf switch leaf-b (node 102)
+    shared: true
+    check: {source: fabric, path: "fabric_nodes[name=leaf-b]",
+            expect: {node_id: 102, pod_id: 1, role: leaf, serial: FDO23041G37}}
+    write:
+      - create_fabric_device: {name: leaf-b, node_id: 102, pod_id: 1, role: leaf, serial: FDO23041G37, model: Nexus 9000v}
+
+  - step: 3
+    what: Host ports eth1/5 on leaf-a and leaf-b
+    check: {readable: false}
+    write:
+      - create_fabric_interface: {device: leaf-a, name: eth1/5, enabled: true, description: "ESXi vmnic4, vSwitch A"}
+      - create_fabric_interface: {device: leaf-b, name: eth1/5, enabled: true, description: "ESXi vmnic5, vSwitch B"}
+
+  # ---- 6.2 Access policies --------------------------------------------------------------------
+  - step: 4
+    what: VLAN pool Sales_PhyPool (static, 10-30)
+    check: {source: fabric, path: "fabric_policies.vlan_pools[name=Sales_PhyPool]",
+            expect: {alloc_mode: static, ranges: [{from: 10, to: 30, role: external}]}}
+    write:
+      - create_vlan_pool: {name: Sales_PhyPool, range_from: 10, range_to: 30, alloc_mode: static, role: external}
+
+  - step: 5
+    what: Physical domain Sales_PhyDom
+    check: {source: fabric, path: "fabric_policies.physical_domains[name=Sales_PhyDom]",
+            expect: {vlan_pool: Sales_PhyPool}}
+    write:
+      - create_physical_domain: {name: Sales_PhyDom, vlan_pool: Sales_PhyPool}
+
+  - step: 6
+    what: AAEP HOST_AAEP
+    check: {source: fabric, path: "fabric_policies.aeps[name=HOST_AAEP]",
+            expect: {domains: [Sales_PhyDom]}}
+    write:
+      - create_aep: {name: HOST_AAEP, domains: [Sales_PhyDom]}
+
+  - step: 7
+    what: CDP interface policy Enable_CDP
+    shared: true
+    check: {source: fabric, path: "fabric_policies.cdp_interface_policies[name=Enable_CDP]",
+            expect: {admin_state: enabled}}
+    write:
+      - create_cdp_interface_policy: {name: Enable_CDP, admin_state: enabled}
+
+  - step: 8
+    what: Leaf access-port policy group Host_Access_IPG
+    check: {source: fabric, path: "fabric_policies.leaf_interface_policy_groups[name=Host_Access_IPG]",
+            expect: {aep: HOST_AAEP, cdp_policy: Enable_CDP}}
+    write:
+      - create_leaf_interface_policy_group: {name: Host_Access_IPG, aep: HOST_AAEP}
+      - update_leaf_interface_policy_group: {name: Host_Access_IPG, cdp_policy: Enable_CDP}
+
+  - step: 9
+    what: Selector Host_Ports (eth1/5) in the interface profile Leaf101_IntProf
+    check: {source: fabric, path: "fabric_policies.access_port_profiles[name=Leaf101_IntProf].selectors[name=Host_Ports]",
+            expect: {policy_group: Host_Access_IPG, selector_type: range,
+                     blocks: [{name: blk1, from_card: 1, from_port: 5, to_card: 1, to_port: 5}]}}
+    note: Leaf101_IntProf is shared with the transit NIP. Create the profile only if it is missing; never touch its selector Ext_Nexus.
+    write:
+      - create_access_port_profile: {name: Leaf101_IntProf}          # only if the profile itself is missing
+      - create_access_port_selector: {name: Host_Ports, access_port_profile: Leaf101_IntProf, policy_group: Host_Access_IPG, selector_type: range}
+      - create_access_port_block: {access_port_profile: Leaf101_IntProf, selector: Host_Ports, name: blk1, from_card: 1, from_port: 5, to_card: 1, to_port: 5}
+
+  - step: 10
+    what: Selector Host_Ports (eth1/5) in the interface profile Leaf102_IntProf
+    check: {source: fabric, path: "fabric_policies.access_port_profiles[name=Leaf102_IntProf].selectors[name=Host_Ports]",
+            expect: {policy_group: Host_Access_IPG, selector_type: range,
+                     blocks: [{name: blk1, from_card: 1, from_port: 5, to_card: 1, to_port: 5}]}}
+    note: Leaf102_IntProf is shared with the transit NIP. Create the profile only if it is missing; never touch its selector Ext_Catalyst.
+    write:
+      - create_access_port_profile: {name: Leaf102_IntProf}          # only if the profile itself is missing
+      - create_access_port_selector: {name: Host_Ports, access_port_profile: Leaf102_IntProf, policy_group: Host_Access_IPG, selector_type: range}
+      - create_access_port_block: {access_port_profile: Leaf102_IntProf, selector: Host_Ports, name: blk1, from_card: 1, from_port: 5, to_card: 1, to_port: 5}
+
+  - step: 11
+    what: Switch profile Leaf101_SwProf (node 101)
+    shared: true
+    check: {source: fabric, path: "fabric_policies.leaf_profiles[name=Leaf101_SwProf]",
+            expect: {access_port_profiles: [Leaf101_IntProf],
+                     selectors: [{name: Leaf101_Sel, selector_type: range, node_blocks: [{name: blk1, from_node: 101, to_node: 101}]}]}}
+    write:
+      - create_leaf_profile: {name: Leaf101_SwProf, access_port_profiles: [Leaf101_IntProf]}
+      - create_leaf_selector: {leaf_profile: Leaf101_SwProf, name: Leaf101_Sel, selector_type: range}
+      - create_leaf_node_block: {leaf_profile: Leaf101_SwProf, selector: Leaf101_Sel, name: blk1, from_node: 101, to_node: 101}
+
+  - step: 12
+    what: Switch profile Leaf102_SwProf (node 102)
+    shared: true
+    check: {source: fabric, path: "fabric_policies.leaf_profiles[name=Leaf102_SwProf]",
+            expect: {access_port_profiles: [Leaf102_IntProf],
+                     selectors: [{name: Leaf102_Sel, selector_type: range, node_blocks: [{name: blk1, from_node: 102, to_node: 102}]}]}}
+    write:
+      - create_leaf_profile: {name: Leaf102_SwProf, access_port_profiles: [Leaf102_IntProf]}
+      - create_leaf_selector: {leaf_profile: Leaf102_SwProf, name: Leaf102_Sel, selector_type: range}
+      - create_leaf_node_block: {leaf_profile: Leaf102_SwProf, selector: Leaf102_Sel, name: blk1, from_node: 102, to_node: 102}
+
+  # ---- 6.3 Consumer side and contract --------------------------------------------------------
+  - step: 13
+    what: Tenant sales
+    shared: true
+    check: {source: tenant, path: "", expect: {tenant: sales}}
+    write:
+      - create_tenant: {name: sales, description: "Workbook PBR/L3Out inventory imported; ready for fresh Terraform plan"}
+
+  - step: 14
+    what: VRF Presales_VRF
+    shared: true
+    check: {source: tenant, path: "vrfs[name=Presales_VRF]", expect: {description: Presales consumer VRF}}
+    write:
+      - create_vrf: {tenant: sales, name: Presales_VRF, description: Presales consumer VRF}
+
+  - step: 15
+    what: Bridge domain Presales_BD with subnet 10.0.1.254/24 shared between VRFs
+    check: {source: tenant, path: "bridge_domains[name=Presales_BD]",
+            expect: {vrfs: [Presales_VRF], subnets: [{gateway_ip: 10.0.1.254/24, scope: shared}]}}
+    write:
+      - create_bridge_domain: {tenant: sales, vrf: Presales_VRF, name: Presales_BD, gateway_ip: 10.0.1.254/24, subnet_scope: shared,
+                               description: Presales consumer BD subnet shared between VRFs}
+
+  - step: 16
+    what: Filter WebServices_Filter (one entry, any IP)
+    check: {source: tenant, path: "json_intent.aci_contracts.filters[name=WebServices_Filter]",
+            expect: {entries: [{name: default, ether_type: ip, ip_protocol: unspecified}]}}
+    write:
+      - create_filter: {tenant: sales, name: WebServices_Filter,
+                        entries: [{name: default, ether_type: ip, ip_protocol: unspecified}]}
+
+  - step: 17
+    what: Filter Web_Ports_Filter (HTTPS stateful, ICMP echo)
+    check: {source: tenant, path: "json_intent.aci_contracts.filters[name=Web_Ports_Filter]",
+            expect: {entries: [{name: https, ether_type: ip, ip_protocol: tcp, dest_from_port: "443", dest_to_port: "443", tcp_rules: [est], stateful: true, apply_to_fragments: false},
+                               {name: icmp-echo, ether_type: ip, ip_protocol: icmp, icmpv4_type: echo, stateful: false, apply_to_fragments: false}]}}
+    write:
+      - create_filter: {tenant: sales, name: Web_Ports_Filter, description: "HTTPS + ICMP echo, created via MCP create_filter",
+                        entries: [{name: https, ether_type: ip, ip_protocol: tcp, dest_from_port: "443", dest_to_port: "443", tcp_rules: [est], stateful: true, apply_to_fragments: false},
+                                  {name: icmp-echo, ether_type: ip, ip_protocol: icmp, icmpv4_type: echo, stateful: false, apply_to_fragments: false}]}
+
+  - step: 18
+    what: Contract WebServices_Ct, scope Tenant, two subjects
+    check: {source: tenant, path: "json_intent.aci_contracts.contracts[name=WebServices_Ct]",
+            expect: {scope: tenant,
+                     subjects: [{name: WebServices_Ct-subj, filters: [WebServices_Filter]},
+                                {name: Web_Ports_Subj, filters: [Web_Ports_Filter], priority: level1, apply_both_directions: true, reverse_filter_ports: true}]}}
+    note: >-
+      Telnet and FTP are allowed by this contract on purpose (NIP decision D3, rule R9): never add,
+      remove or change a subject or filter to block them. create_contract writes the contract with
+      ONE subject (WebServices_Ct-subj); the second subject is the next call.
+    write:
+      - create_contract: {tenant: sales, name: WebServices_Ct, filter_name: WebServices_Filter, scope: tenant, description: Shared services route leaking contract}
+      - create_contract_subject: {tenant: sales, contract: WebServices_Ct, name: Web_Ports_Subj, filters: [Web_Ports_Filter],
+                                  apply_both_directions: true, reverse_filter_ports: true, priority: level1}
+
+  - step: 19
+    what: EPG Web_EPG (eCommerce_AP, Presales_BD, VLAN ID 11)
+    check: {source: tenant, path: "application_profiles[name=eCommerce_AP].epgs[name=Web_EPG]",
+            expect: {bridge_domain: Presales_BD, vid: 11, description: Presales web consumer EPG}}
+    write:
+      - create_epg: {tenant: sales, application_profile: eCommerce_AP, bridge_domain: Presales_BD, name: Web_EPG, vid: 11, description: Presales web consumer EPG}
+
+  - step: 20
+    what: Web_EPG bound to the physical domain Sales_PhyDom (Immediate / Immediate)
+    check: {source: tenant, path: "application_profiles[name=eCommerce_AP].epgs[name=Web_EPG].domains.domains[name=Sales_PhyDom]",
+            expect: {domain_type: physical, resolution_immediacy: immediate, deployment_immediacy: immediate}}
+    write:
+      - bind_epg_domain: {tenant: sales, application_profile: eCommerce_AP, epg: Web_EPG, domain: Sales_PhyDom, domain_type: physical,
+                          resolution_immediacy: immediate, deployment_immediacy: immediate}
+
+  - step: 21
+    what: Web_EPG static path leaf-a eth1/5, vlan-11, trunk
+    check: {source: tenant, path: "application_profiles[name=eCommerce_AP].epgs[name=Web_EPG].static_paths[node_id=101]",
+            expect: {module: 1, port: 5, encap: vlan-11, mode: regular, pod_id: 1}}
+    write:
+      - create_static_path_binding: {tenant: sales, application_profile: eCommerce_AP, epg: Web_EPG, node_id: 101, pod_id: 1,
+                                     path_type: port, module: 1, port: 5, encap: vlan-11, mode: regular}
+
+  - step: 22
+    what: Web_EPG consumes WebServices_Ct
+    check: {source: tenant, path: "application_profiles[name=eCommerce_AP].epgs[name=Web_EPG].contracts",
+            expect: {consumed: [WebServices_Ct]}}
+    write:
+      - bind_epg_contract: {tenant: sales, application_profile: eCommerce_AP, epg: Web_EPG, contract: WebServices_Ct, relation: consumed}
+
+  # ---- 6.4 Provider side ----------------------------------------------------------------------
+  - step: 23
+    what: VRF SharedServices_VRF
+    check: {source: tenant, path: "vrfs[name=SharedServices_VRF]",
+            expect: {description: Shared services VRF for route leaking scenario}}
+    write:
+      - create_vrf: {tenant: sales, name: SharedServices_VRF, description: Shared services VRF for route leaking scenario}
+
+  - step: 24
+    what: Bridge domain SharedServices_BD, no subnet (the subnet is on the EPG)
+    check: {source: tenant, path: "bridge_domains[name=SharedServices_BD]",
+            expect: {vrfs: [SharedServices_VRF], subnets: []}}
+    note: ARP flooding and IP data-plane learning stay at their APIC defaults; they are not written (NIP D4, D5, rule R6).
+    write:
+      - create_bridge_domain: {tenant: sales, vrf: SharedServices_VRF, name: SharedServices_BD,
+                               description: BD subnet intentionally defined under SharedServices_EPG}
+
+  - step: "25, 27"
+    what: EPG SharedServices_EPG with its subnet 10.0.4.254/24 shared between VRFs (NIP steps 25 and 27)
+    check: {source: tenant, path: "application_profiles[name=eCommerce_AP].epgs[name=SharedServices_EPG]",
+            expect: {bridge_domain: SharedServices_BD, vid: 13, description: Shared services provider EPG,
+                     subnets: {subnets: [{ip: 10.0.4.254/24, scope: [shared]}]}}}
+    note: The platform writes an EPG's subnet with the EPG itself, so the NIP's Step 27 is this call.
+    write:
+      - create_epg: {tenant: sales, application_profile: eCommerce_AP, bridge_domain: SharedServices_BD, name: SharedServices_EPG, vid: 13,
+                     subnet: 10.0.4.254/24, subnet_scope: shared, description: Shared services provider EPG}
+
+  - step: 26
+    what: SharedServices_EPG bound to the physical domain Sales_PhyDom (Immediate / Immediate)
+    check: {source: tenant, path: "application_profiles[name=eCommerce_AP].epgs[name=SharedServices_EPG].domains.domains[name=Sales_PhyDom]",
+            expect: {domain_type: physical, resolution_immediacy: immediate, deployment_immediacy: immediate}}
+    write:
+      - bind_epg_domain: {tenant: sales, application_profile: eCommerce_AP, epg: SharedServices_EPG, domain: Sales_PhyDom, domain_type: physical,
+                          resolution_immediacy: immediate, deployment_immediacy: immediate}
+
+  - step: 28
+    what: SharedServices_EPG static path leaf-b eth1/5, vlan-13, trunk
+    check: {source: tenant, path: "application_profiles[name=eCommerce_AP].epgs[name=SharedServices_EPG].static_paths[node_id=102]",
+            expect: {module: 1, port: 5, encap: vlan-13, mode: regular, pod_id: 1}}
+    write:
+      - create_static_path_binding: {tenant: sales, application_profile: eCommerce_AP, epg: SharedServices_EPG, node_id: 102, pod_id: 1,
+                                     path_type: port, module: 1, port: 5, encap: vlan-13, mode: regular}
+
+  - step: 29
+    what: SharedServices_EPG provides WebServices_Ct
+    check: {source: tenant, path: "application_profiles[name=eCommerce_AP].epgs[name=SharedServices_EPG].contracts",
+            expect: {provided: [WebServices_Ct]}}
+    write:
+      - bind_epg_contract: {tenant: sales, application_profile: eCommerce_AP, epg: SharedServices_EPG, contract: WebServices_Ct, relation: provided}
+
+# The only settings of EXISTING objects this NIP may change (NIP Section 4.4, rule R4).
+# Each is written only after the change owner answered yes to its question.
+change_existing:
+  - id: C1
+    step: 15
+    question: >-
+      The NIP makes the subnet 10.0.1.254/24 of bridge domain Presales_BD shared between VRFs,
+      so that it is leaked to the shared-services VRF. Today it is private to its VRF. Change it?
+    check: {source: tenant, path: "bridge_domains[name=Presales_BD].subnets[gateway_ip=10.0.1.254/24]",
+            from: {scope: private}, expect: {scope: shared}}
+    write:
+      - update_bridge_domain: {tenant: sales, name: Presales_BD, subnet_scope: shared}
+
+  - id: C2
+    step: 18
+    question: >-
+      The NIP widens the contract WebServices_Ct from its own VRF to the whole tenant, so that it
+      applies between the two VRFs. Today its scope is the VRF. Change it?
+    check: {source: tenant, path: "json_intent.aci_contracts.contracts[name=WebServices_Ct]",
+            from: {scope: context}, expect: {scope: tenant}}
+    note: >-
+      The platform has no "change contract scope" call: create_contract rewrites the contract with
+      one subject, so the second subject Web_Ports_Subj is written again right after. Both calls,
+      in this order, or the contract loses Web_Ports_Subj.
+    write:
+      - create_contract: {tenant: sales, name: WebServices_Ct, filter_name: WebServices_Filter, scope: tenant, description: Shared services route leaking contract}
+      - create_contract_subject: {tenant: sales, contract: WebServices_Ct, name: Web_Ports_Subj, filters: [Web_Ports_Filter],
+                                  apply_both_directions: true, reverse_filter_ports: true, priority: level1}
+
+# The NIP's Section 8.1 ("Configuration on the APIC"), as read-back checks after the apply
+# (get_apic_readback, `contains` = the text that finds the object's DN).
+verify_on_apic:
+  - {row: "VLAN pool Sales_PhyPool, static, 10-30",                     contains: "vlanns-[Sales_PhyPool]-static"}
+  - {row: "Physical domain Sales_PhyDom with Sales_PhyPool",            contains: "phys-Sales_PhyDom"}
+  - {row: "AAEP HOST_AAEP with Sales_PhyDom",                           contains: "attentp-HOST_AAEP"}
+  - {row: "Host_Access_IPG with HOST_AAEP and CDP Enable_CDP",          contains: "accportgrp-Host_Access_IPG"}
+  - {row: "Leaf101_IntProf and Leaf102_IntProf: Host_Ports 1/5 -> Host_Access_IPG", contains: "hports-Host_Ports-typ-range"}
+  - {row: "VRFs Presales_VRF and SharedServices_VRF",                   contains: "tn-sales/ctx-"}
+  - {row: "Presales_BD subnet 10.0.1.254/24, Shared between VRFs",      contains: "BD-Presales_BD"}
+  - {row: "SharedServices_BD: VRF SharedServices_VRF, no subnet",       contains: "BD-SharedServices_BD"}
+  - {row: "Web_EPG: Presales_BD, Sales_PhyDom Immediate/Immediate, leaf-a eth1/5 vlan-11, consumes WebServices_Ct (formed)", contains: "epg-Web_EPG"}
+  - {row: "SharedServices_EPG: SharedServices_BD, subnet 10.0.4.254/24 shared, Sales_PhyDom Immediate/Immediate, leaf-b eth1/5 vlan-13, provides WebServices_Ct (formed)", contains: "epg-SharedServices_EPG"}
+  - {row: "WebServices_Ct: scope Tenant; subjects WebServices_Ct-subj and Web_Ports_Subj (level1)", contains: "brc-WebServices_Ct"}
+  - {row: "Filter WebServices_Filter: one entry, IP, unspecified",      contains: "flt-WebServices_Filter"}
+  - {row: "Filter Web_Ports_Filter: https 443 stateful, icmp echo",     contains: "flt-Web_Ports_Filter"}
