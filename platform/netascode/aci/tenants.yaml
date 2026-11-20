@@ -8,7 +8,6 @@ apic:
       description: Presales consumer VRF
     - name: SharedServices_VRF
       description: Shared services VRF for route leaking scenario
-    - name: kostas
     bridge_domains:
     - name: Presales_BD
       unicast_routing: true
@@ -432,6 +431,8 @@ apic:
       nodes:
       - pod_id: 1
         node_id: 1001
+      - pod_id: 1
+        node_id: 1002
     pod_profile:
       policy_group: Pod_PG
   access_policies:
@@ -542,7 +543,7 @@ apic:
       node_id: 102
       pod_id: 1
       role: leaf
-      serial: FDO23041G37
+      serial: TEP-1-102
       model: Nexus 9000v
       interfaces:
       - name: eth1/1
@@ -554,4 +555,10 @@ apic:
       pod_id: 1
       role: spine
       serial: TEP-1-103
+      model: Nexus 9000v
+    - name: spine-2
+      node_id: 1002
+      pod_id: 1
+      role: spine
+      serial: TEP-1-104
       model: Nexus 9000v
