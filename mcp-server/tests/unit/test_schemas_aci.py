@@ -2503,3 +2503,13 @@ def test_adopt_gui_change_request_takes_optional_bgp_password_references():
     base = {"pipeline_id": 99, "change_id": "ffffffffff", "approved_by": "G. K."}
     assert _Adopt(**base).bgp_password_refs is None
     assert _Adopt(**base, bgp_password_refs={"172.16.9.2": "isp-a-bgp"}).bgp_password_refs == {"172.16.9.2": "isp-a-bgp"}
+
+
+def test_get_apic_readback_request_defaults_and_bounds():
+    from mcp_server.schemas.aci_lifecycle import GetApicReadbackRequest
+    r = GetApicReadbackRequest()
+    assert r.pipeline_id is None and r.contains is None and r.problems_only is False and r.limit == 200
+    assert GetApicReadbackRequest(pipeline_id=226, contains="tn-sales/", problems_only=True, limit=1000).limit == 1000
+    for bad in ({"pipeline_id": 0}, {"limit": 0}, {"limit": 1001}, {"contains": ""}, {"contains": "x" * 201}):
+        with pytest.raises(ValidationError):
+            GetApicReadbackRequest(**bad)

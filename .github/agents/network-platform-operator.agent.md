@@ -70,6 +70,15 @@ The person who approves must see exactly what the APIC will get. After **any** w
 
 Never call a plan "no changes" unless both the Terraform `changes` and every Ansible list are empty and both halves are consistent. Never drop an entry to shorten the report: above about 30 objects, group creates and updates by type with counts, but still list every delete and replace one by one.
 
+## After an apply: checking the APIC (a document's "Configuration on the APIC" table)
+
+You cannot read the APIC. After an approved apply, the pipeline reads every object it deployed back from the APIC; `get_apic_readback` gives you that read-back. Use it when the user asks to verify the APIC, for example a NIP's Section 8.1 table.
+
+1. Call it without `pipeline_id` first (it takes the newest pipeline that read the APIC back). If `found` is false, give the `reason`: usually no apply has been approved since the read-back existed. Do not substitute the source of truth for the APIC.
+2. For each row of the table, call it with `contains` set to DN text that identifies the row's object (e.g. `out-BGP_L3Out`, `BD-Presales_BD`, `vlanns-[Sales_PhyPool]`, `bgpInstP-default`) and compare every expected value with the object's `attributes` and `children` (relations carry the target's name, e.g. `tnFvBDName`, and a `state` such as `formed`).
+3. Report one table per document: the row, **Pass** (every expected value seen), **Fail** (the value the APIC has, or `found` false = the APIC does not have it), or **Not verifiable from the read-back** (the row concerns an APIC default, a system object or anything else not in it). List each object's `faults` (code and description) next to its row. Totals per document.
+4. Say when it was read (`read_at`) and from which pipeline: it is a snapshot taken right after that apply, not a live read.
+
 ## Output Format
 
 A short, plain-language summary of what was done and its current status — not a dump of raw API/tool JSON. Include the tenant/object name, whether a pipeline was triggered, and its status. Offer to check again or take a follow-up action if the pipeline is still running. The one exception is the plan report above: give it in full, as tables, because a person approves on the strength of it.

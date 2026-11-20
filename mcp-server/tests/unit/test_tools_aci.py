@@ -3117,3 +3117,83 @@ def test_an_adoption_of_several_vlan_or_prefix_steps_marks_the_tenant_once():
     adopt_gui_change(AdoptGuiChangeRequest(pipeline_id=99, change_id="aaaaaaaaaa", approved_by="G. K."),
                      nautobot=fake, gitlab=_AdoptGitLab(changes=(change,)))
     assert len(fake.writes) == 2 and fake.marks == [("sales", "add_bridge_domain_subnet")]
+
+
+# --- get_apic_readback (2026-11-20) ---------------------------------------------------------
+
+from mcp_server.schemas.aci_lifecycle import GetApicReadbackRequest  # noqa: E402
+from mcp_server.tools.aci_lifecycle import get_apic_readback  # noqa: E402
+
+_READBACK = {"version": 1, "read_at": "2026-11-20T15:00:00+00:00", "pipeline_id": "231",
+             "summary": {"objects": 3, "found": 2, "missing": 1, "unreadable": 0, "with_faults": 1,
+                         "by_owner": {"ansible": 2, "terraform": 1}},
+             "objects": [
+                 {"dn": "uni/infra/vlanns-[Sales_PhyPool]-static", "owner": "terraform", "found": True,
+                  "class": "fvnsVlanInstP", "attributes": {"name": "Sales_PhyPool", "allocMode": "static"}},
+                 {"dn": "uni/tn-sales/ap-eCommerce_AP/epg-Web_EPG", "owner": "ansible", "found": True,
+                  "class": "fvAEPg", "attributes": {"name": "Web_EPG"},
+                  "faults": [{"code": "F0467", "severity": "minor", "descr": "x", "lc": "raised"}]},
+                 {"dn": "uni/tn-sales/brc-WebServices_Ct", "owner": "ansible", "found": False},
+             ]}
+
+
+class _ReadbackGitLab:
+    """Pipelines 232 (no read-back: not applied) and 231 (read back)."""
+
+    def __init__(self, report=_READBACK, broken=False):
+        self._report, self._broken = report, broken
+
+    def pipeline(self, pipeline_id, domain=None):
+        assert domain == "aci"
+        return {"id": pipeline_id, "status": "success", "ref": "work", "sha": "s", "web_url": f"u/{pipeline_id}"} \
+            if pipeline_id in (231, 232) else None
+
+    def recent_run_pipelines(self, limit=20, domain=None):
+        assert domain == "aci"
+        return [self.pipeline(232, domain), self.pipeline(231, domain)]
+
+    def pipeline_jobs(self, pipeline_id):
+        jobs = [{"id": pipeline_id * 10, "name": "terraform_apply", "stage": "apply", "status": "success", "web_url": "u"}]
+        if pipeline_id == 231:
+            jobs.append({"id": 2311, "name": "apic_readback", "stage": "verify", "status": "success", "web_url": "u"})
+        return jobs
+
+    def job_artifact_file(self, job_id, path):
+        assert (job_id, path) == (2311, "apic-readback.json")
+        if self._broken:
+            from mcp_server.errors import GitLabError
+            raise GitLabError("could not read artifact: IncompleteRead")
+        return _json.dumps(self._report) if self._report is not None else None
+
+
+def test_get_apic_readback_reads_the_newest_pipeline_that_read_the_apic_back():
+    result = get_apic_readback(GetApicReadbackRequest(), gitlab=_ReadbackGitLab())
+    assert result["found"] is True and result["pipeline_id"] == 231 and result["read_at"].startswith("2026-11-20")
+    assert result["summary"]["missing"] == 1 and result["matched"] == 3 and result["truncated"] is False
+    assert [o["dn"] for o in result["objects"]][0] == "uni/infra/vlanns-[Sales_PhyPool]-static"
+
+
+def test_get_apic_readback_filters_by_dn_text_case_insensitively():
+    result = get_apic_readback(GetApicReadbackRequest(contains="WEB_epg"), gitlab=_ReadbackGitLab())
+    assert [o["dn"] for o in result["objects"]] == ["uni/tn-sales/ap-eCommerce_AP/epg-Web_EPG"]
+
+
+def test_get_apic_readback_problems_only_returns_missing_and_faulted_objects():
+    result = get_apic_readback(GetApicReadbackRequest(problems_only=True), gitlab=_ReadbackGitLab())
+    assert {o["dn"] for o in result["objects"]} == {"uni/tn-sales/ap-eCommerce_AP/epg-Web_EPG",
+                                                    "uni/tn-sales/brc-WebServices_Ct"}
+
+
+def test_get_apic_readback_says_when_it_cut_the_list():
+    result = get_apic_readback(GetApicReadbackRequest(limit=1), gitlab=_ReadbackGitLab())
+    assert len(result["objects"]) == 1 and result["truncated"] is True and "contains" in result["note"]
+
+
+def test_get_apic_readback_explains_a_pipeline_without_a_readback():
+    result = get_apic_readback(GetApicReadbackRequest(pipeline_id=232), gitlab=_ReadbackGitLab())
+    assert result["found"] is False and "apic_readback" in result["reason"]
+
+
+def test_get_apic_readback_reports_an_unreadable_artifact_instead_of_failing():
+    result = get_apic_readback(GetApicReadbackRequest(pipeline_id=231), gitlab=_ReadbackGitLab(broken=True))
+    assert result["found"] is False and "IncompleteRead" in result["reason"]

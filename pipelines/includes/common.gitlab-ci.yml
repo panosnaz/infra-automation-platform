@@ -193,6 +193,11 @@ stages:
     # Applies the exact saved plan against the persisted state; if anything
     # changed the state since the plan job, Terraform refuses the stale plan.
     - python3 "${CI_PROJECT_DIR}/platform/workflows/scripts/mask_secrets.py" --env TF_VAR_snmp_community_strings -- terraform apply -input=false -auto-approve -lock-timeout=60s tfplan
+    # For the read-back (apic_readback, 2026-11-20): the DN of every resource
+    # now in the state. Only DNs leave this job; the state JSON is piped, never
+    # written, and SNMP communities (whose DN is the secret) are left out.
+    # Never fails the apply: without it the read-back covers Ansible's objects only.
+    - 'bash -o pipefail -c "terraform show -json | python3 \"${CI_PROJECT_DIR}/platform/workflows/scripts/apic_readback.py\" terraform-dns > \"${CI_PROJECT_DIR}/terraform-dns.json\"" || echo "[readback] could not list the Terraform DNs; the read-back will cover the Ansible objects only"'
   resource_group: "terraform-${POLICY_DOMAIN}-${CI_ENVIRONMENT_NAME}"
   # Milestone 1: a plain manual gate proves the Approval stage's mechanics.
   # allow_failure explicitly false so the pipeline actually blocks later
@@ -208,6 +213,7 @@ stages:
     paths:
       - "${TERRAFORM_DIR}/tfplan"
       - apic-backup.json
+      - terraform-dns.json
     expire_in: "1 week"
 
 .ansible_configure:
@@ -270,6 +276,28 @@ stages:
     when: always
     paths:
       - "apic-faults-before.json"
+    expire_in: "1 week"
+
+# Read-only (2026-11-20). Reads every deployed object back from the APIC --
+# Terraform's from terraform-dns.json, Ansible's from ansible-desired.yaml --
+# with its settings, relations and faults, into apic-readback.json. The AI
+# agent reads that file with get_apic_readback to check a document's
+# "Configuration on the APIC" table: the MCP server has no APIC login.
+# allow_failure: a report, never a reason to hold back write_results.
+.apic_readback:
+  stage: verify
+  image: "python:3.12-slim"
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq curl >/dev/null
+    - pip install --quiet --no-cache-dir PyYAML
+    - . "${TERRAFORM_DIR}/scripts/load-vault-creds.sh"
+  script:
+    - python3 platform/workflows/scripts/apic_readback.py read ansible-desired.yaml terraform-dns.json apic-readback.json
+  allow_failure: true
+  artifacts:
+    when: always
+    paths:
+      - apic-readback.json
     expire_in: "1 week"
 
 .write_results:

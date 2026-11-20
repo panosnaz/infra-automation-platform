@@ -59,6 +59,27 @@ class GetPlanChangesRequest(BaseModel):
     )
 
 
+class GetApicReadbackRequest(BaseModel):
+    pipeline_id: int | None = Field(
+        default=None,
+        gt=0,
+        description="GitLab pipeline id. Omit for the newest ACI pipeline that read the APIC back after an "
+                    "approved apply.",
+    )
+    contains: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        description="Only objects whose DN contains this text, case-insensitive: e.g. 'tn-sales/', "
+                    "'out-BGP_L3Out', 'BD-Presales_BD', 'infra/vlanns', 'bgpInstP'. Use it to keep the answer small.",
+    )
+    problems_only: bool = Field(
+        default=False,
+        description="Only objects the APIC does not have, could not be read, or that carry faults.",
+    )
+    limit: int = Field(default=200, ge=1, le=1000, description="Most objects to return.")
+
+
 # ---------------------------------------------------------------------------
 # Update. Every field except the identifiers is optional and means "leave
 # unchanged" when omitted; at least one must be given.

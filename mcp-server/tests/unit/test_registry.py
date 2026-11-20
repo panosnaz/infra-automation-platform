@@ -248,6 +248,10 @@ def test_live_verified_tools_match_the_documented_count():
     MCP protocol by adopt_gui_change for a throwaway hand-made L3Out (pipelines
     174, 175, 178: one write, labels only applied, then pruned; faults 25 at
     the end).
+
+    150 -> 151 and unit-tested 29 -> 30 on 2026-11-20: get_apic_readback, the
+    read-only tool over the pipeline's new apic_readback artifact. Unit-tested:
+    no pipeline had read the APIC back yet when it was built.
     """
     import mcp_server.tools.aci  # noqa: F401
     import mcp_server.tools.evpn  # noqa: F401
@@ -255,8 +259,8 @@ def test_live_verified_tools_match_the_documented_count():
     from mcp_server.tools.registry import registry
 
     assert len(registry.by_evidence("live-verified")) == 121
-    assert len(registry.by_evidence("unit-tested")) == 29
-    assert len(registry.catalogue()) == 150
+    assert len(registry.by_evidence("unit-tested")) == 30
+    assert len(registry.catalogue()) == 151
 
 
 def test_live_verified_tools_carry_a_note_saying_how():

@@ -37,6 +37,7 @@ from mcp_server.schemas.aci_lifecycle import (
     DeleteTenantObjectRequest,
     DeleteTenantRequest,
     GetFabricIntentRequest,
+    GetApicReadbackRequest,
     GetGeneratedIntentRequest,
     GetPlanChangesRequest,
     GetTenantIntentRequest,
@@ -386,6 +387,92 @@ def get_plan_changes(request: GetPlanChangesRequest, *, gitlab: GitLabClient) ->
                 for ns in entry["not_settable"]
             ]
         result["markers"] = markers
+    return result
+
+
+_READBACK_JOB = "apic_readback"
+_READBACK_FILE = "apic-readback.json"
+_READBACK_SCAN = 10   # newest pipelines searched when no pipeline_id is given
+
+
+def _readback_of(gitlab: GitLabClient, pipeline: dict) -> tuple[dict | None, str]:
+    """(report, "") or (None, why there is none) for one pipeline."""
+    job = next((j for j in gitlab.pipeline_jobs(pipeline["id"]) if j["name"] == _READBACK_JOB), None)
+    if job is None:
+        return None, (f"pipeline {pipeline['id']} has no {_READBACK_JOB} job: it was not applied (the job runs only "
+                      "after an approved apply), or it predates the read-back (2026-11-20)")
+    if job["status"] not in ("success", "failed"):
+        return None, f"{_READBACK_JOB} of pipeline {pipeline['id']} is {job['status']}: wait for it to finish"
+    try:
+        text = gitlab.job_artifact_file(job["id"], _READBACK_FILE)
+    except GitLabError as exc:
+        return None, f"could not read {_READBACK_FILE} of pipeline {pipeline['id']}: {exc}"
+    if not text:
+        return None, (f"{_READBACK_JOB} of pipeline {pipeline['id']} kept no {_READBACK_FILE} (it could not reach "
+                      "the APIC, or the artifact expired): read its job log")
+    try:
+        return _json.loads(text), ""
+    except ValueError:
+        return None, f"{_READBACK_FILE} of pipeline {pipeline['id']} is not valid JSON"
+
+
+@registry.register(
+    name="get_apic_readback",
+    domain="cisco_aci",
+    description=(
+        "Read-only. What the APIC actually holds for every object the platform deployed, as the pipeline's "
+        "apic_readback job read it from the APIC right after an approved apply: each object's settings "
+        "(`attributes`), its relations and settings sub-objects (`children`, e.g. fvRsBd, fvRsCons with "
+        "`state` 'formed', fvRsPathAtt with `encap`), its `faults`, and declared objects the APIC does not "
+        "have (`found` false). Use it to check a document's 'Configuration on the APIC' table (a NIP's "
+        "Section 8.1) row by row, against the APIC itself rather than the source of truth. It is a "
+        "snapshot taken at `read_at`, not a live read: say so. It holds only objects the platform deploys; "
+        "an APIC default, a system object or a hand-made object is not in it, so report such a row as "
+        "'not verifiable from the read-back', never as missing. Filter with `contains` (DN text) per row "
+        "or area to keep answers small; `problems_only` lists what is missing, unreadable or faulted."
+    ),
+    schema=GetApicReadbackRequest,
+)
+def get_apic_readback(request: GetApicReadbackRequest, *, gitlab: GitLabClient) -> dict:
+    if request.pipeline_id is not None:
+        pipeline = gitlab.pipeline(request.pipeline_id, domain="aci")
+        if pipeline is None:
+            return {"found": False, "reason": f"pipeline {request.pipeline_id} not found, or it ran no ACI pipeline"}
+        report, why = _readback_of(gitlab, pipeline)
+    else:
+        report, why, pipeline = None, "", None
+        for candidate in gitlab.recent_run_pipelines(domain="aci")[:_READBACK_SCAN]:
+            report, why = _readback_of(gitlab, candidate)
+            if report is not None:
+                pipeline = candidate
+                break
+        if report is None:
+            why = (f"none of the newest {_READBACK_SCAN} ACI pipelines has a read-back: the APIC is read back "
+                   "only after an approved apply, by pipelines from 2026-11-20 on")
+    if report is None:
+        return {"found": False, "reason": why}
+    objects = report.get("objects") or []
+    if request.contains:
+        needle = request.contains.lower()
+        objects = [o for o in objects if needle in o.get("dn", "").lower()]
+    if request.problems_only:
+        objects = [o for o in objects if o.get("found") is not True or o.get("faults")]
+    shown = objects[: request.limit]
+    result = {
+        "found": True,
+        "pipeline_id": pipeline["id"],
+        "web_url": pipeline.get("web_url"),
+        "read_at": report.get("read_at"),
+        "summary": report.get("summary") or {},
+        "matched": len(objects),
+        "truncated": len(shown) < len(objects),
+        "objects": shown,
+    }
+    if report.get("warning"):
+        result["warning"] = report["warning"]
+    if result["truncated"]:
+        result["note"] = (f"showing {len(shown)} of {len(objects)}: narrow with `contains` (e.g. one tenant, "
+                          "L3Out or pool) or raise `limit`")
     return result
 
 

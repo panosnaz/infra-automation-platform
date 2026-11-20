@@ -168,6 +168,18 @@ verify_apic_faults:
     <<: *aci_job_vars
     NAUTOBOT_URL: "http://host.docker.internal:8080"
 
+apic_readback:
+  rules: !reference [.skip_on_schedule, rules]   # not in the scheduled dry run
+  extends: ".apic_readback"
+  needs:
+    - job: "terraform_apply"         # supplies terraform-dns.json
+    - job: "ansible_owner_apply"     # ordering only -- read after both writers
+      artifacts: false
+    - job: "owner_split"             # supplies ansible-desired.yaml
+    - job: "generate_nac"            # this pipeline's YAML (test_pipeline_needs.py)
+  variables:
+    <<: *aci_job_vars
+
 # needs generate_nac explicitly (not just the normal upstream chain) so this
 # job always downloads the freshly-generated NETASCODE_YAML artifact, even
 # when pyats_verify (and everything after policy_check) was skipped/failed --
