@@ -55,8 +55,8 @@ PDF), then type, in plain words:
 
 | You type | What the audience sees |
 |---|---|
-| Check the VRF leaking NIP | The agent reads the source of truth, writes nothing: 19 in place, 6 missing (the shared-services side), the host ports not checkable by it, and two yes/no questions: make Presales_BD's subnet shared between VRFs? widen WebServices_Ct to the tenant? |
-| Yes, implement it, both changes approved. Approver: \<name\> | It creates the 6 missing objects and the 2 approved changes in the NIP's order, reads each back, and names the newest pipeline (each tenant write starts one; only the newest carries the whole change). |
+| As a senior Cisco network, Data Center, and ACI engineer, read carefully the VRF leaking NIP, and compare it against Nautobot. Tell me what already exists, what is missing, and which existing settings the NIP would change. Change nothing yet, and never delete anything. | The agent reads the source of truth, writes nothing: 19 in place, 6 missing (the shared-services side), the host ports not checkable by it, and two yes/no questions: make Presales_BD's subnet shared between VRFs? widen WebServices_Ct to the tenant? |
+| Implement it. I approve both changes. Approver: \<name\> | It creates the 6 missing objects and the 2 approved changes in the NIP's order, reads each back, and names the newest pipeline (each tenant write starts one; only the newest carries the whole change). |
 | What will it change on the APIC? | The plan report of that pipeline: the creations (Terraform: VRF, BD; Ansible: EPG, its subnet, domain, path, provided contract) and the two changes, nothing deleted. |
 | *(approve that pipeline's `terraform_apply` in GitLab; cancel the older gates)* | Backup, Ansible prune, Terraform, Ansible apply, then the APIC read-back. |
 | Is the APIC as the NIP says? | Section 8.1 of the NIP, row by row against the APIC's read-back: Pass / Fail / Not verifiable, with faults. |
