@@ -774,7 +774,7 @@ Every location-scoped schema defaults `location` to `"ACI-Lab"`. **No such locat
 
 ## Transit-lab rebuild on a reloaded APIC, and its corrections (2026-10-28 – 2026-10-30)
 
-The APIC was reloaded and the transit routing lab rebuilt from Nautobot, following `docs/Enable-Transit-Routing-LLD-MOP.md`. Every apply below was approved by the user at the manual gate.
+The APIC was reloaded and the transit routing lab rebuilt from Nautobot, following `docs/archive/Enable-Transit-Routing-LLD-MOP.md` (since superseded by `docs/Enable-Transit-Routing-NIP.md`). Every apply below was approved by the user at the manual gate.
 
 | Pipeline | What | Terraform | APIC faults |
 |---|---|---|---|

@@ -62,6 +62,23 @@ def test_every_call_passes_the_real_tool_schema(path):
         spec.schema.model_validate(args)
 
 
+RESETS = sorted(DOCS.glob("*-NIP.demo-reset.yaml"))
+
+
+@pytest.mark.parametrize("path", RESETS, ids=lambda p: p.name)
+def test_every_demo_reset_call_passes_the_real_tool_schema(path):
+    """A demo reset may delete (it undoes the demo), but every call must still be a real call."""
+    reset = _load(path)
+    assert (DOCS.parent / reset["nip_changeset"]).exists()
+    for step in reset["steps"]:
+        assert step.get("what") and step.get("done_when") and step.get("write"), step
+        for call in step["write"]:
+            (tool, args), = call.items()
+            spec = registry.get(tool)
+            assert spec is not None, f"{step['what']}: no MCP tool named {tool}"
+            spec.schema.model_validate(args)
+
+
 @pytest.mark.parametrize("path", CHANGESETS, ids=lambda p: p.name)
 def test_a_change_set_never_deletes(path):
     for step, tool, _ in _calls(_load(path)):

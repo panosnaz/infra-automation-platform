@@ -1,0 +1,57 @@
+# Demo reset for the NIP "Configure VRF Route Leaking": returns the source of truth to the
+# demo's starting point, so the demo can be given again and again.
+#
+# Starting point = the lab guide's own: the objects it treats as left over from earlier labs
+# are there (access policies, Presales_VRF / Presales_BD, Web_EPG with its path and consumed
+# contract, WebServices_Ct with its filters), the shared-services side is not, and the two
+# settings the NIP changes (C1, C2) still have their old values. The NIP check then reports
+# the shared-services objects Missing and asks the two yes/no questions.
+#
+# Run:  mcp-server/.venv/Scripts/python platform/workflows/scripts/nip_demo.py reset <this file>
+# It calls the platform's MCP tools (the same ones the agent uses), skips what is already at the
+# starting point, and reads every step back. Tenant writes start pipelines by themselves: approve
+# the NEWEST one, which removes the demo's objects from the APIC; cancel the terraform_apply job
+# of the older ones. Runbook: knowledge/runbooks/Demo-VRF-Route-Leaking-NIP.md.
+#
+# done_when uses the change set's check format; `absent: true` = the path finds nothing.
+
+format: 1
+nip_changeset: docs/Configure-VRF-Route-Leaking-NIP.changeset.yaml
+tenant: sales
+
+steps:
+  - what: SharedServices_EPG removed (with its subnet, domain, static path and provided contract)
+    done_when: {source: tenant, path: "application_profiles[name=eCommerce_AP].epgs[name=SharedServices_EPG]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: epg, name: SharedServices_EPG, application_profile: eCommerce_AP}
+
+  - what: SharedServices_BD removed
+    done_when: {source: tenant, path: "bridge_domains[name=SharedServices_BD]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: bridge_domain, name: SharedServices_BD}
+
+  - what: SharedServices_VRF removed
+    done_when: {source: tenant, path: "vrfs[name=SharedServices_VRF]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: vrf, name: SharedServices_VRF}
+
+  - what: Presales_BD subnet 10.0.1.254/24 back to private (C1 not applied yet)
+    done_when: {source: tenant, path: "bridge_domains[name=Presales_BD].subnets[gateway_ip=10.0.1.254/24]", expect: {scope: private}}
+    write:
+      - update_bridge_domain: {tenant: sales, name: Presales_BD, subnet_scope: private}
+
+  - what: WebServices_Ct back to scope VRF, both subjects kept (C2 not applied yet)
+    done_when: {source: tenant, path: "json_intent.aci_contracts.contracts[name=WebServices_Ct]",
+                expect: {scope: context,
+                         subjects: [{name: WebServices_Ct-subj, filters: [WebServices_Filter]},
+                                    {name: Web_Ports_Subj, filters: [Web_Ports_Filter], priority: level1, apply_both_directions: true, reverse_filter_ports: true}]}}
+    note: create_contract rewrites the contract with one subject, so Web_Ports_Subj is written again right after.
+    write:
+      - create_contract: {tenant: sales, name: WebServices_Ct, filter_name: WebServices_Filter, scope: context, description: Shared services route leaking contract}
+      - create_contract_subject: {tenant: sales, contract: WebServices_Ct, name: Web_Ports_Subj, filters: [Web_Ports_Filter],
+                                  apply_both_directions: true, reverse_filter_ports: true, priority: level1}
+
+# What the NIP check must report at the starting point (the script checks it after the reset).
+expected_check:
+  missing_steps: ["23", "24", "25, 27", "26", "28", "29"]
+  changes_to_ask: [C1, C2]
