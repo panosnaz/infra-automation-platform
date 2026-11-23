@@ -269,7 +269,7 @@ apic:
             svi: true
             mode: regular
             port: 1
-            vlan: 20
+            vlan: 55
             module: 1
             pod_id: 1
             node_id: 102
