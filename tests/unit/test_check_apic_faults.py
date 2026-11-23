@@ -278,3 +278,47 @@ def test_route_reflector_and_pod_profile_faults_are_claimed(tmp_path):
     after = {fault_dn: _fault(code="F1893", descr="Only spine nodes can be BGP Route-Reflectors.")}
     assert new_managed_faults({}, after, [], frags)
     assert "uni/fabric/podprof-default" in frags
+
+
+# 2026-11-23, pipeline 245: once the leaves are registered, the APIC raises threshold-crossing
+# alerts (TCAs) on traffic counters -- e.g. F110344 "TCA: ingress drop bytes rate ... raised above
+# threshold" on an EPG and an L3Out. They are statistics, not configuration, and failed the check.
+_TCA_DN = ("topology/pod-1/node-101/local/svc-policyelem-id-0/uni/epp/"
+           "fv-[uni/tn-sales/ap-eCommerce_AP/epg-Web_EPG]/fault-F110344")
+_F0467_DN = ("topology/pod-1/node-102/local/svc-policyelem-id-0/resPolCont/rtdOutCont/"
+             "rtdOutDef-[uni/tn-sales/out-OSPF_L3Out]/node-102/stpathatt-[eth1/1]/nwissues/fault-F0467")
+
+
+def test_a_traffic_statistics_alert_is_not_a_failure():
+    after = {_TCA_DN: {**_fault(severity="warning", code="F110344",
+                                descr="TCA: ingress drop bytes rate value 45357 raised above threshold 10000"),
+                       "lc": "raised", "cause": "threshold-crossed"}}
+    assert new_managed_faults({}, after, ["sales"]) == {}
+
+
+def test_a_configuration_fault_next_to_a_statistics_alert_still_fails():
+    after = {
+        _TCA_DN: {**_fault(severity="warning", code="F110344"), "lc": "raised", "cause": "threshold-crossed"},
+        _F0467_DN: {**_fault(severity="critical", code="F0467", descr="Invalid VLAN Configuration"),
+                    "lc": "raised", "cause": "configuration-failed"},
+    }
+    assert list(new_managed_faults({}, after, ["sales"])) == [_F0467_DN]
+
+
+def test_fetch_faults_records_the_cause(monkeypatch):
+    attrs = {"dn": _TCA_DN, "code": "F110344", "severity": "warning", "lc": "raised",
+             "descr": "TCA", "cause": "threshold-crossed"}
+    monkeypatch.setattr(check_apic_faults, "_login", lambda *a: "t")
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, *a):
+            return json.dumps({"imdata": [{"faultInst": {"attributes": attrs}}]}).encode()
+
+    monkeypatch.setattr(check_apic_faults.urllib.request, "urlopen", lambda *a, **k: _Resp())
+    assert check_apic_faults.fetch_faults("https://apic", "u", "p")[_TCA_DN]["cause"] == "threshold-crossed"

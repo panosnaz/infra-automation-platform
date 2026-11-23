@@ -6,7 +6,7 @@
 |---|---|
 | Document | Network Implementation Plan (NIP) |
 | Change | Implementation of transit routing on the reloaded APIC, from the source of truth |
-| Version / date | 1.4 · 20 November 2026 (revision history: Section 4.3) |
+| Version / date | 1.5 · 23 November 2026 (revision history: Section 4.3) |
 | Prepared by | Network Platform Engineering |
 | Reference | Enable Transit Routing (DCACIA lab guide). Where this document differs from the guide, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -50,7 +50,7 @@ The source of truth may already hold some or all of these objects from an earlie
 
 The fabric sits between two external routing domains. The Catalyst switch peers with **leaf-b** over OSPF area 0. The Nexus switch (labelled “IPN”, AS 65002) peers with **leaf-a** over eBGP, with the border leaf presenting local AS 65003. Both L3Outs belong to the VRF **Presales_VRF** in tenant **sales**.
 
-Figure 1 on the next page shows the topology as configured. It follows the lab guide's drawing, with this plan's values: OSPF_L3Out uses vlan-20 instead of the guide's VLAN 51 (decision D8).
+Figure 1 on the next page shows the topology as configured. It follows the lab guide's drawing, with this plan's values: OSPF_L3Out uses vlan-55 instead of the guide's VLAN 51 (decision D8).
 
 *Figure 1 — Topology: border leaves, external peers, addressing and routing protocols (see the Word or PDF edition).*
 
@@ -95,7 +95,7 @@ An external EPG classifies traffic by the subnets marked **External Subnets for 
 | Router ID | 10.1.1.1 (not used as loopback) | 10.3.3.3 (not used as loopback) |
 | Interface profile | OSPF_IP | BGP_L3Out_interfaceProfile |
 | Interface | SVI on eth1/1, trunk (tagged) | SVI on eth1/4, trunk (tagged) |
-| Encapsulation | vlan-20 | vlan-51 |
+| Encapsulation | vlan-55 | vlan-51 |
 | IP address / MTU | 172.16.1.1/30 / inherit | 172.16.1.5/30 / inherit |
 | Routing protocol | OSPF, area 0.0.0.0 (backbone), regular area, broadcast network | eBGP to 172.16.1.6, remote AS 65002, local AS 65003 |
 | External EPG | Cat_ExtNet — consumes FileServices_Ct | Nexus_ExtNet — provides FileServices_Ct |
@@ -114,13 +114,13 @@ An external EPG classifies traffic by the subnets marked **External Subnets for 
 
 | VLAN | Use | Pool / domain | Lab |
 |---|---|---|---|
-| 20 | OSPF_L3Out SVI on leaf-b eth1/1 | — (see note) | Transit routing (this document) |
 | 51 | BGP_L3Out SVI on leaf-a eth1/4 | ExtL3_Pool 51–60, static / ExtL3Dom | Transit routing (this document) |
-| 52–60 | Free | ExtL3_Pool | — |
+| 55 | OSPF_L3Out SVI on leaf-b eth1/1 | ExtL3_Pool 51–60, static / ExtL3Dom | Transit routing (this document) |
+| 52–54, 56–60 | Free | ExtL3_Pool | — |
 | 11, 13 | Static EPG paths (leaf-a, leaf-b) | Sales_PhyPool 10–30, static / Sales_PhyDom | VRF route leaking (next) |
 | 100–199 | Dynamic VMM encapsulation | vCenter_VMM_Pool, dynamic / vCenter_VMM | L4-L7 firewall with PBR (next) |
 
-> **Note on VLAN 20.** OSPF_L3Out keeps the encapsulation used in the previous build, vlan-20 (decision D8). It clashes with no VLAN, port or object of the next two labs. It lies outside ExtL3_Pool (51–60), the pool of the L3 domain the L3Out uses, and inside the range of Sales_PhyPool (10–30). On the lab simulator this has no effect. On physical switches the SVI would not come up until the VLAN is valid for ExtL3Dom. The fix for physical hardware is to move the encapsulation to a free VLAN from 52–60. Do not add VLAN 20 to ExtL3_Pool: the two pools would then overlap. That fix is not part of this change.
+> **Note on the L3Out VLANs.** An L3Out's VLAN must belong to the VLAN pool of its L3 domain, here ExtL3_Pool (51–60) of ExtL3Dom; otherwise the APIC refuses the interface (fault F0467, invalid VLAN) and deploys nothing on it. BGP_L3Out uses 51 and OSPF_L3Out 55 (decision D8). Neither clashes with a VLAN, port or object of the next two labs. The Catalyst's SVI towards leaf-b tags VLAN 55 as well.
 
 ### 3.5  Prefixes and their policy
 
@@ -147,7 +147,7 @@ This design follows the lab guide except where listed below. Each row records a 
 | D5 | Pervasive gateway 10.0.3.254/24 on DB_BD | 10.0.3.254/24 added as a **second subnet** on DB_BD | DB_BD's first subnet, 10.0.2.254/24, belongs to the PBR lab and must stay. |
 | D6 | 172.16.200.200/32 on Cat_ExtNet with Export Route Control Subnet | **Same as the guide** (revised in 1.1) | Version 1.0 had External Subnets for the External EPG only. Changed by the change owner on 29 October 2026 (Section 4.3). |
 | D7 | Interface / switch profiles LEAF101_IFP and LEAF101_SWP | **Leaf101_IntProf** / **Leaf101_SwProf**, and **Leaf102_IntProf** / **Leaf102_SwProf** | The names already used in the source of truth. |
-| D8 | OSPF_L3Out encapsulation VLAN 51 | **vlan-20** | Reuse the VLAN of the previous build; checked against the next labs (Section 3.4). |
+| D8 | OSPF_L3Out encapsulation VLAN 51 | **vlan-55** | A free VLAN of ExtL3_Pool, the pool of the L3 domain the L3Out uses; checked against the next labs (Section 3.4). Up to version 1.4 vlan-20, which lies outside that pool: the APIC refuses the interface (fault F0467, invalid VLAN). |
 | D9 | Access policies, route-reflector policy, pod policy group and OSPF_L3Out treated as preconfigured | **Every object specified**; nothing assumed | The APIC is rebuilt from empty. |
 | D10 | Not covered (Host_Access_IPG belongs to the VRF route-leaking lab) | CDP interface policy **Enable_CDP** selected on **Host_Access_IPG** | Change-owner request, 30 October 2026. The only object of the next labs this change touches. |
 
@@ -160,7 +160,7 @@ The tenant also holds the objects of the next two labs. They are deployed by the
 | L4-L7 firewall with PBR | VMM domain vCenter_VMM and pool vCenter_VMM_Pool (100–199, dynamic); DB_EPG, Backup_EPG, Backup_BD; contract FW_Ct and filter Web_Fltr; the L4-L7 device, service graph FW_SGT and PBR policies; DB_BD's first subnet 10.0.2.254/24. |
 | VRF route leaking | SharedServices_VRF, SharedServices_BD, SharedServices_EPG (subnet 10.0.4.254/24, shared); Web_EPG, Presales_BD; contract WebServices_Ct; physical domain Sales_PhyDom and pool Sales_PhyPool (10–30, static); AAEP HOST_AAEP, policy group Host_Access_IPG (except its CDP policy, D10), selectors Host_Ports; static paths vlan-11 (leaf-a) and vlan-13 (leaf-b); ports eth1/5 on both leaves. |
 
-**Clash check:** VLANs 20 and 51 are not used by either lab. Ports leaf-a eth1/4 and leaf-b eth1/1 are not used by either lab. The only shared objects are Presales_VRF and DB_BD, which this change creates only if missing and otherwise leaves exactly as they are, and Host_Access_IPG, whose CDP policy alone is set (D10).
+**Clash check:** VLANs 51 and 55 are not used by either lab. Ports leaf-a eth1/4 and leaf-b eth1/1 are not used by either lab. The only shared objects are Presales_VRF and DB_BD, which this change creates only if missing and otherwise leaves exactly as they are, and Host_Access_IPG, whose CDP policy alone is set (D10).
 
 ### 4.3  Design rules and revision history
 
@@ -176,6 +176,7 @@ Two design rules apply throughout:
 | 1.2 | 30 October 2026 | LLDP interface policy Enable_LLDP on ExtL3_IPG (as in the lab guide); CDP interface policy Enable_CDP on Host_Access_IPG (D10); the BGP Protocol Profile under L101 removed (default timers). Document renamed Network Implementation Plan (NIP); figures redrawn. | Pipeline 82: 2 created, 2 changed, 1 removed, no new faults |
 | 1.3 | 19 November 2026 | Step 47: the terraform_apply gate approves both writers, Ansible and Terraform (ADR-023), and the order after approval: backup, Ansible prune, Terraform apply, Ansible apply. No configuration change. | Not deployed (text only) |
 | 1.4 | 20 November 2026 | Serial numbers of leaf-a, leaf-b and spine-1 (TEP-1-101, TEP-1-102, TEP-1-103): the values the APIC reports since its factory reset of 20 November 2026 (Sections 3.1 and 6.1, Appendix A); the source of truth already holds them. Appendix B: the agent implements the change set Enable-Transit-Routing-NIP.changeset.yaml, written with this document, and is asked in plain words; Prompts A–C withdrawn. No configuration change. | Not deployed (text only) |
+| 1.5 | 23 November 2026 | OSPF_L3Out encapsulation vlan-20 → vlan-55 (D8; Sections 2.1, 3.2, 3.4, 4.2, 6.6 Step 28, 8, Appendix A; Figures 1, 3 and 4): VLAN 20 lies outside ExtL3_Pool, the pool of ExtL3Dom, and the APIC refused the interface (fault F0467) once the leaves were registered. Configuration change: the VLAN of OSPF_L3Out's SVI on leaf-b eth1/1; the Catalyst's SVI tags VLAN 55. | Not yet deployed |
 
 ## 5  Implementation rules
 
@@ -515,7 +516,7 @@ The node profile identifies the border leaf that runs the routing protocol towar
 | Name | OSPF_IP |
 | Interface type | SVI |
 | Path | leaf-b (node 102) eth1/1, pod 1 |
-| Encapsulation | vlan-20 (see the note in Section 3.4) |
+| Encapsulation | vlan-55 (see the note in Section 3.4) |
 | Mode | Trunk (tagged) |
 | IP address | 172.16.1.1/30 |
 | MTU | inherit (9216 on ACI switches) |
@@ -752,7 +753,7 @@ Repeat with --object for OSPF_L3Out, BGP_L3Out, Cat_ExtNet, Nexus_ExtNet, Uni-Ro
 | Fabric > Access Policies > Interfaces > Leaf Interfaces > Policy Groups > Leaf Access Port | ExtL3_IPG with EXTERNAL_SWITCH_AAEP and LLDP policy Enable_LLDP; Host_Access_IPG with CDP policy Enable_CDP |
 | Fabric > Access Policies > Interfaces > Leaf Interfaces > Profiles | Leaf101_IntProf with Ext_Nexus (1/4); Leaf102_IntProf with Ext_Catalyst (1/1) |
 | Fabric > Access Policies > Switches > Leaf Switches > Profiles | Leaf101_SwProf (node 101), Leaf102_SwProf (node 102) |
-| Tenants > sales > Networking > L3Outs > OSPF_L3Out | Node 102, router ID 10.1.1.1; SVI 172.16.1.1/30 on eth1/1 vlan-20; OSPF area 0.0.0.0; Cat_ExtNet with 172.16.100.100/32 and 172.16.1.0/30 (External Subnets for the External EPG) and 172.16.200.200/32 (Export Route Control Subnet), consuming FileServices_Ct; route map Uni-Route-Profile-OUT (export) |
+| Tenants > sales > Networking > L3Outs > OSPF_L3Out | Node 102, router ID 10.1.1.1; SVI 172.16.1.1/30 on eth1/1 vlan-55; OSPF area 0.0.0.0; Cat_ExtNet with 172.16.100.100/32 and 172.16.1.0/30 (External Subnets for the External EPG) and 172.16.200.200/32 (Export Route Control Subnet), consuming FileServices_Ct; route map Uni-Route-Profile-OUT (export) |
 | Tenants > sales > Networking > L3Outs > BGP_L3Out | Node 101, router ID 10.3.3.3; SVI 172.16.1.5/30 on eth1/4 vlan-51; BGP peer 172.16.1.6, remote AS 65002, local AS 65003; no BGP Protocol Profile under L101; Nexus_ExtNet with four subnets, providing FileServices_Ct |
 | Tenants > sales > Policies > Protocol > Match Rules | match-permit-prefix-out, deny-prefix-out |
 | Tenants > sales > Networking > Bridge Domains > DB_BD | Subnets 10.0.2.254/24 (private) and 10.0.3.254/24 (public); L3Out OSPF_L3Out |
@@ -776,7 +777,7 @@ These tests need real switches and external peers. They reproduce the lab guide'
 
 | # | On | Command | Expected result |
 |---|---|---|---|
-| T1 | leaf-b | show ip ospf neighbors vrf sales:Presales_VRF | 172.16.100.100 FULL/DR on Vlan20 |
+| T1 | leaf-b | show ip ospf neighbors vrf sales:Presales_VRF | 172.16.100.100 FULL/DR on the OSPF_L3Out SVI |
 | T2 | IPN | show bgp sessions vrf l3out | Neighbour 172.16.1.5, AS 65003, Established |
 | T3 | leaf-a | show bgp vpnv4 unicast vrf sales:Presales_VRF | 172.16.200.200/32 and 172.16.199.199/32 external (path 65003 65002); 172.16.100.100/32 internal |
 | T4 | IPN | show ip route bgp vrf l3out | 172.16.100.100/32 and 172.16.1.0/30 via 172.16.1.5 |
@@ -832,7 +833,7 @@ One row per object, in the order of Section 6. Use it for the pre-check of rule 
 | OSPF_bcast_pol | OSPF interface policy | broadcast — Derived | 25 |
 | OSPF_L3Out | L3Out | Presales_VRF, ExtL3Dom, OSPF | 26 |
 | OSPF_NP | Node profile | node 102, 10.1.1.1 | 27 |
-| OSPF_IP | Interface profile / SVI | eth1/1, vlan-20, 172.16.1.1/30 | 28 |
+| OSPF_IP | Interface profile / SVI | eth1/1, vlan-55, 172.16.1.1/30 | 28 |
 | ospf | OSPF interface | OSPF_bcast_pol, area 0.0.0.0 | 29 |
 | Cat_ExtNet subnets | External EPG subnets | 172.16.100.100/32, 172.16.1.0/30 import-security; 172.16.200.200/32 export-rtctrl | 30 |
 | Cat_ExtNet → FileServices_Ct | Consumed contract | — | 31 |

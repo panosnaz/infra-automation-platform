@@ -122,8 +122,8 @@ The guide's Step 20 moves BACKUP_VM's first network adapter to B_VLAN13. That is
 |---|---|---|---|
 | 11 | Web_EPG static path, leaf-a eth1/5 | Sales_PhyPool 10–30, static / Sales_PhyDom | VRF route leaking (this document) |
 | 13 | SharedServices_EPG static path, leaf-b eth1/5 | Sales_PhyPool 10–30, static / Sales_PhyDom | VRF route leaking (this document) |
-| 20 | OSPF_L3Out SVI, leaf-b eth1/1 | — (transit NIP, its note on VLAN 20) | Transit routing |
 | 51 | BGP_L3Out SVI, leaf-a eth1/4 | ExtL3_Pool 51–60 / ExtL3Dom | Transit routing |
+| 55 | OSPF_L3Out SVI, leaf-b eth1/1 | ExtL3_Pool 51–60 / ExtL3Dom | Transit routing |
 | 100–199 | Dynamic VMM encapsulation | vCenter_VMM_Pool / vCenter_VMM | L4-L7 PBR |
 
 ### 3.5  Prefixes and their policy
@@ -196,7 +196,7 @@ The only attributes of existing objects this change may modify are listed here a
 | 1.2 | 18 November 2026 | States explicitly that Telnet and FTP are allowed between the two EPGs: security notice on the first page, Sections 2.3, Step 18 and 8.3, new rule R9. No configuration change. | Not yet deployed |
 | 1.3 | 19 November 2026 | Figure 5 and Step 34 show both writers: the terraform_apply gate approves both, Ansible and Terraform; after approval the APIC backup, the Ansible prune, the Terraform apply and the Ansible apply, in that order; the read-only checks after them, and where the fault snapshot is taken. Figure 5 names the protocol of each step and shows every job that reads the APIC. No configuration change. | Not yet deployed |
 | 1.4 | 20 November 2026 | Serial numbers of leaf-a and leaf-b (TEP-1-101, TEP-1-102): the values the APIC reports since its factory reset of 20 November 2026 (Sections 3.1 and 6.1, Appendix A); the source of truth already holds them. Appendix B: the agent implements the change set Configure-VRF-Route-Leaking-NIP.changeset.yaml, written with this document, and is asked in plain words; Prompts A–C withdrawn. No configuration change. | Not yet deployed |
-| 1.5 | 23 November 2026 | Statements about what the source of truth held on a given date, or what the platform could do since a date, removed (security notice, Sections 1.3, 2.3, 4.1 D3/D5/D6, 4.2, 4.4, 7); Section 4.4 renamed Changes to existing objects. The document describes the change only; the pre-check reports the current state. No configuration change. | Not yet deployed |
+| 1.5 | 23 November 2026 | Statements about what the source of truth held on a given date, or what the platform could do since a date, removed (security notice, Sections 1.3, 2.3, 4.1 D3/D5/D6, 4.2, 4.4, 7); Section 4.4 renamed Changes to existing objects. The document describes the change only; the pre-check reports the current state. No configuration change. Section 3.4: OSPF_L3Out's VLAN is 55 (transit routing NIP 1.5). | Not yet deployed |
 
 ## 5  Implementation rules
 

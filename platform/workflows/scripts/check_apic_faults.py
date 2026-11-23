@@ -51,6 +51,14 @@ _FAILING_SEVERITIES = frozenset({"critical", "major", "minor", "warning"})
 # `soaking` (new, not yet cleared) is deliberately NOT here -- it may be real.
 _CLEARING_LIFECYCLES = frozenset({"soaking-clearing", "raised-clearing", "retaining"})
 
+# Fault causes that are traffic statistics, not configuration. A threshold-crossing alert (TCA,
+# rule `tca-...`, type operational, subject counter) says a counter such as an EPG's ingress drop
+# rate went above a monitoring threshold. It is raised whenever traffic does that, whatever this
+# deployment did. Measured 2026-11-23, pipeline 245: once the leaves were registered the APIC
+# raised F110344 drop-rate TCAs on Web_EPG and BGP_L3Out right after the apply, and the check
+# failed on them next to a real configuration fault. 116 TCAs fabric-wide that day.
+_STATISTICS_CAUSES = frozenset({"threshold-crossed"})
+
 
 class ApicError(RuntimeError):
     """APIC unreachable or rejected the request."""
@@ -79,7 +87,7 @@ def _login(url: str, username: str, password: str, ctx) -> str:
 
 
 def fetch_faults(url: str, username: str, password: str, insecure: bool = True) -> dict[str, dict]:
-    """Return {fault_dn: {code, severity, descr}} for every current fault."""
+    """Return {fault_dn: {code, severity, lc, cause, descr}} for every current fault."""
     ctx = _ssl_context(insecure)
     token = _login(url, username, password, ctx)
     request = urllib.request.Request(
@@ -98,6 +106,7 @@ def fetch_faults(url: str, username: str, password: str, insecure: bool = True) 
             "code": attrs.get("code", ""),
             "severity": attrs.get("severity", ""),
             "lc": attrs.get("lc", ""),
+            "cause": attrs.get("cause", ""),
             "descr": attrs.get("descr", ""),
         }
     return faults
@@ -215,6 +224,7 @@ def new_managed_faults(
         if dn not in before
         and info.get("severity") in _FAILING_SEVERITIES
         and info.get("lc") not in _CLEARING_LIFECYCLES
+        and info.get("cause") not in _STATISTICS_CAUSES
         and is_managed(dn, tenants, global_objects)
     }
 

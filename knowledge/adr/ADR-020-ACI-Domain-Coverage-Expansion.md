@@ -1287,6 +1287,16 @@ Asked for by the change owner: before approving, the person must see what the AP
 
 **Evidence:** unit-tested (3 client tests including the refusals, 1 schema test, 1 dispatch test). Deployed on the lab VM's MCP server 2026-11-23 (fallback image `mcp-server:pre-updatecontract-20261123`); over the real MCP protocol against live Nautobot, the tool is listed with its schema and both refusals hold with nothing written (WebServices_Ct already at the scope given; a contract that does not exist). **The write path is not live-verified yet**: any write to tenant `sales` starts a pipeline, so it is left to the next rehearsal of the VRF NIP demo, where the agent's C2 step is that write. The VRF NIP's change set (C2) and its demo reset now use `update_contract` instead of the two-call pair.
 
+## Fault check: traffic-statistics alerts are not deployment faults (2026-11-23)
+
+**Why:** pipeline 245, the first apply after the leaves were registered, failed `verify_apic_faults` on two F110344 warnings: "TCA: ingress drop bytes rate ... raised above threshold" on Web_EPG and BGP_L3Out. A threshold-crossing alert (`cause: threshold-crossed`, rule `tca-...`, type `operational`, subject `counter`) reports traffic on a counter, not the validity of configuration, and is raised whenever traffic does that.
+
+**What:** `check_apic_faults.py` records each fault's `cause`; `new_managed_faults` leaves out `threshold-crossed`, as it already leaves out clearing lifecycles. Configuration faults (`configuration-failed`, `resolution-failed`, ...) count as before.
+
+**Evidence:** unit-tested (a TCA is not a failure; a configuration fault next to one still is; `cause` is recorded). Live replay on the VM of pipeline 245's comparison against the real APIC, with that job's before-snapshot and generated YAML: 11 new faults instead of 13; both TCAs gone, F0467 and the 10 known L4-L7 faults still reported.
+
+The real fault of that run, F0467 on OSPF_L3Out (VLAN 20 outside ExtL3Dom's pool), was fixed in the source of truth: OSPF_L3Out's SVI is VLAN 55 (transit routing NIP 1.5).
+
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
 The catalogue had drifted badly out of sync with the code: this ADR and the status tracker both still described 18 tools while 48 were registered, because the work that added the last 30 arrived as live-debugging commits rather than phase increments and nothing prompted a catalogue update. This section is the single consolidated index, so a reader never has to reconstruct the catalogue by grepping `tools/aci.py`. **Query the registry, not this list, if the two ever disagree** — `registry.catalogue()` is authoritative:
