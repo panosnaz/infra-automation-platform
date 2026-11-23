@@ -45,11 +45,9 @@ steps:
                 expect: {scope: context,
                          subjects: [{name: WebServices_Ct-subj, filters: [WebServices_Filter]},
                                     {name: Web_Ports_Subj, filters: [Web_Ports_Filter], priority: level1, apply_both_directions: true, reverse_filter_ports: true}]}}
-    note: create_contract rewrites the contract with one subject, so Web_Ports_Subj is written again right after.
+    note: update_contract changes the scope only; both subjects stay as they are.
     write:
-      - create_contract: {tenant: sales, name: WebServices_Ct, filter_name: WebServices_Filter, scope: context, description: Shared services route leaking contract}
-      - create_contract_subject: {tenant: sales, contract: WebServices_Ct, name: Web_Ports_Subj, filters: [Web_Ports_Filter],
-                                  apply_both_directions: true, reverse_filter_ports: true, priority: level1}
+      - update_contract: {tenant: sales, name: WebServices_Ct, scope: context}
 
 # What the NIP check must report at the starting point (the script checks it after the reset).
 expected_check:

@@ -1285,7 +1285,7 @@ Asked for by the change owner: before approving, the person must see what the AP
 
 **What:** `update_contract(tenant, name, scope?, description?)` changes only what is given; subjects and filters are written back exactly as stored. A missing scope reads as `context`, as the generator and the Ansible executor read it. Refused, with nothing written, when the contract does not exist or already has the values. One write, so one pipeline, and that pipeline carries the complete contract.
 
-**Evidence:** unit-tested (3 client tests including the refusals, 1 schema test, 1 dispatch test).
+**Evidence:** unit-tested (3 client tests including the refusals, 1 schema test, 1 dispatch test). Deployed on the lab VM's MCP server 2026-11-23 (fallback image `mcp-server:pre-updatecontract-20261123`); over the real MCP protocol against live Nautobot, the tool is listed with its schema and both refusals hold with nothing written (WebServices_Ct already at the scope given; a contract that does not exist). **The write path is not live-verified yet**: any write to tenant `sales` starts a pipeline, so it is left to the next rehearsal of the VRF NIP demo, where the agent's C2 step is that write. The VRF NIP's change set (C2) and its demo reset now use `update_contract` instead of the two-call pair.
 
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 

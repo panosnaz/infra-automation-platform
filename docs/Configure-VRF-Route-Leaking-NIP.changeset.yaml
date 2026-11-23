@@ -293,17 +293,14 @@ change_existing:
     step: 18
     question: >-
       The NIP widens the contract WebServices_Ct from its own VRF to the whole tenant, so that it
-      applies between the two VRFs. Today its scope is the VRF. Change it?
+      applies between the two VRFs. Its scope is the VRF. Change it?
     check: {source: tenant, path: "json_intent.aci_contracts.contracts[name=WebServices_Ct]",
             from: {scope: context}, expect: {scope: tenant}}
     note: >-
-      The platform has no "change contract scope" call: create_contract rewrites the contract with
-      one subject, so the second subject Web_Ports_Subj is written again right after. Both calls,
-      in this order, or the contract loses Web_Ports_Subj.
+      update_contract changes the scope only; both subjects stay as they are. Do not use
+      create_contract for this: it rewrites the contract with one subject.
     write:
-      - create_contract: {tenant: sales, name: WebServices_Ct, filter_name: WebServices_Filter, scope: tenant, description: Shared services route leaking contract}
-      - create_contract_subject: {tenant: sales, contract: WebServices_Ct, name: Web_Ports_Subj, filters: [Web_Ports_Filter],
-                                  apply_both_directions: true, reverse_filter_ports: true, priority: level1}
+      - update_contract: {tenant: sales, name: WebServices_Ct, scope: tenant}
 
 # The NIP's Section 8.1 ("Configuration on the APIC"), as read-back checks after the apply
 # (get_apic_readback, `contains` = the text that finds the object's DN).
