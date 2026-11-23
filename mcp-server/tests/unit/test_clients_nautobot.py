@@ -753,3 +753,39 @@ def test_remove_external_epg_subnet_refuses_an_unknown_subnet_and_writes_nothing
     with pytest.raises(NautobotError, match="known: 10.1.0.0/16, 10.2.0.0/16"):
         client.remove_external_epg_subnet("sales", "BGP_L3Out", "Ext", "10.9.0.0/16")
     assert record.updates == []
+
+
+# ---- update_contract (2026-11-23): scope / description without rewriting the subjects ----
+
+def test_update_contract_changes_only_the_scope_and_keeps_every_subject():
+    client, record = _tenant_client(_contracts())
+    result = client.update_contract("sales", "Web_Ct", scope="tenant")
+    stored = record.updates[0]["custom_fields"]["aci_contracts"]
+    web = stored["contracts"][0]
+    assert web["scope"] == "tenant"
+    assert web["subjects"] == [{"name": "s1", "filters": ["web"]}, {"name": "s2", "filters": ["one"]}]
+    assert stored["filters"] == _contracts()["aci_contracts"]["filters"] and stored["contracts"][1] == {"name": "Single_Ct", "subjects": [{"name": "s"}]}
+    assert result["changed"] == {"scope": {"before": "context", "after": "tenant"}}
+    assert "tenant webhook starts a pipeline" in result["deploy"]
+
+
+def test_update_contract_changes_the_description_alone():
+    client, record = _tenant_client(_contracts())
+    client.update_contract("sales", "Web_Ct", description="Web tier")
+    web = record.updates[0]["custom_fields"]["aci_contracts"]["contracts"][0]
+    assert web["description"] == "Web tier" and "scope" not in web
+
+
+def test_update_contract_refuses_and_writes_nothing():
+    import pytest
+    from mcp_server.errors import NautobotError
+    cfs = _contracts()
+    cfs["aci_contracts"]["contracts"][0]["scope"] = "tenant"
+    for call, expected in (
+        (lambda c: c.update_contract("sales", "Nope_Ct", scope="tenant"), "Contract 'Nope_Ct' not found"),
+        (lambda c: c.update_contract("sales", "Web_Ct", scope="tenant"), "already"),
+    ):
+        client, record = _tenant_client(cfs)
+        with pytest.raises(NautobotError, match=expected):
+            call(client)
+        assert record.updates == []

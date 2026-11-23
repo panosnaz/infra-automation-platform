@@ -795,6 +795,34 @@ class LifecycleMixin:
         return {"tenant": tenant, "contract": contract, "removed": subject,
                 "remaining_subjects": [s.get("name") for s in target["subjects"]], "deploy": DEPLOY_VIA_TENANT}
 
+    def update_contract(self, tenant: str, name: str, scope: str | None = None,
+                        description: str | None = None) -> dict:
+        """Change a contract's scope and/or description; subjects and filters are left exactly as stored.
+        A missing scope is 'context', as the generator and the executor read it."""
+        try:
+            tenant_obj, filters, contracts = self._contracts_or_raise(tenant)
+            target = next((c for c in contracts if c.get("name") == name), None)
+            if target is None:
+                raise NautobotError(f"Contract '{name}' not found in tenant '{tenant}'")
+            changed = {}
+            if scope is not None and (target.get("scope") or "context") != scope:
+                changed["scope"] = {"before": target.get("scope") or "context", "after": scope}
+                target["scope"] = scope
+            if description is not None and (target.get("description") or "") != description:
+                changed["description"] = {"before": target.get("description") or "", "after": description}
+                target["description"] = description
+            if not changed:
+                raise NautobotError(f"Contract '{name}' already has the values given: nothing to change")
+            tenant_obj.update({"custom_fields": {"aci_contracts": {"filters": filters, "contracts": contracts}}})
+        except pynautobot.RequestError as exc:
+            raise NautobotError(f"Nautobot rejected changing contract '{name}': {exc}") from exc
+        except NautobotError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise NautobotError(f"Nautobot unreachable or auth failed: {exc}") from exc
+        return {"tenant": tenant, "contract": name, "changed": changed,
+                "subjects": [s.get("name") for s in target.get("subjects") or []], "deploy": DEPLOY_VIA_TENANT}
+
     def remove_external_epg_subnet(self, tenant: str, l3out: str, external_epg: str, ip: str) -> dict:
         """Remove one subnet from an L3Out external EPG."""
         try:

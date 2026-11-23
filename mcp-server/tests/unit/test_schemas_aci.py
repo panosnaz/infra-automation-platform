@@ -2513,3 +2513,16 @@ def test_get_apic_readback_request_defaults_and_bounds():
     for bad in ({"pipeline_id": 0}, {"limit": 0}, {"limit": 1001}, {"contains": ""}, {"contains": "x" * 201}):
         with pytest.raises(ValidationError):
             GetApicReadbackRequest(**bad)
+
+
+def test_update_contract_request_needs_a_change_and_a_valid_scope():
+    from mcp_server.schemas.aci_lifecycle import UpdateContractRequest
+    assert UpdateContractRequest(tenant="sales", name="Web_Ct", scope="tenant").scope == "tenant"
+    assert UpdateContractRequest(tenant="sales", name="Web_Ct", description="x").scope is None
+    for bad in ({"tenant": "sales", "name": "Web_Ct"},                       # nothing to change
+                {"tenant": "sales", "name": "Web_Ct", "scope": "vrf"},       # APIC calls it 'context'
+                {"tenant": "sales", "name": "Web_Ct", "scope": "Tenant"},
+                {"tenant": "sales", "scope": "tenant"},
+                {"tenant": " ", "name": "Web_Ct", "scope": "tenant"}):
+        with pytest.raises(ValidationError):
+            UpdateContractRequest(**bad)

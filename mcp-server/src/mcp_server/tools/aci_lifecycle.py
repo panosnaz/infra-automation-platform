@@ -31,6 +31,7 @@ from mcp_server.not_settable import NOT_SETTABLE
 from mcp_server.schemas.aci_lifecycle import (
     AddBridgeDomainSubnetRequest,
     DeleteContractSubjectRequest,
+    UpdateContractRequest,
     DeleteFilterEntryRequest,
     RemoveExternalEpgSubnetRequest,
     DeleteFabricObjectRequest,
@@ -750,6 +751,24 @@ def delete_filter_entry(request: DeleteFilterEntryRequest, *, nautobot: Nautobot
 )
 def delete_contract_subject(request: DeleteContractSubjectRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.delete_contract_subject(tenant=request.tenant, contract=request.contract, subject=request.name)
+
+
+@registry.register(
+    name="update_contract",
+    domain="cisco_aci",
+    description=(
+        "Change an existing Contract's scope ('context' = the VRF, 'tenant', 'application-profile', "
+        "'global') and/or its description, in place: its subjects and filters stay exactly as they "
+        "are. Use this, not create_contract, to change the scope of a contract that has subjects: "
+        "create_contract rewrites the contract with one subject. Refused when the contract does not "
+        "exist or already has the values given. Stored on the Tenant, so the tenant webhook starts "
+        "a pipeline."
+    ),
+    schema=UpdateContractRequest,
+)
+def update_contract(request: UpdateContractRequest, *, nautobot: NautobotClient) -> dict:
+    return nautobot.update_contract(tenant=request.tenant, name=request.name, scope=request.scope,
+                                    description=request.description)
 
 
 @registry.register(

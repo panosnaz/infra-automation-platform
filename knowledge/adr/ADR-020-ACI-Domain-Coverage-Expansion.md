@@ -1279,6 +1279,14 @@ Asked for by the change owner: before approving, the person must see what the AP
 
 **Evidence:** unit-tested (`tests/unit/test_apic_backup.py`, 9 new tests including the job's shell line under bash) and **live-verified 2026-11-20** on the factory-reset lab APIC (no passphrase, only `infra`/`mgmt`/`common`), running the job's own flag line and the new script from the VM with Vault's credentials: first run set the key and took snapshot `ce2_platform-pre-apply-2026-11-20T12-19-16` (`Success`, secure fields included, `"encryption_armed": true`, 7.5 s); a second run left the key alone (`"encryption_armed": false`) and backed up again. `check_apic_faults.py --compare`: 1018 before, 1018 after, no new fault; F4674 "Need strong encryption" went to `raised-clearing`. Not yet run by a real CI job: the VM GitLab repo and its CI variable are updated separately.
 
+## Contract scope changed in place: `update_contract` (2026-11-23)
+
+**Why:** the only way to change a contract's scope was `create_contract`, which rewrites the contract with ONE subject (`<name>-subj`); every other subject had to be written again with `create_contract_subject`. Between the two writes Nautobot holds the contract without those subjects, and the tenant webhook has already started a pipeline that plans it that way: approving that pipeline would remove the subjects from the APIC. The platform agent itself pointed this out on 2026-11-21 for the VRF route-leaking NIP's change C2 (WebServices_Ct, scope VRF -> tenant, second subject Web_Ports_Subj).
+
+**What:** `update_contract(tenant, name, scope?, description?)` changes only what is given; subjects and filters are written back exactly as stored. A missing scope reads as `context`, as the generator and the Ansible executor read it. Refused, with nothing written, when the contract does not exist or already has the values. One write, so one pipeline, and that pipeline carries the complete contract.
+
+**Evidence:** unit-tested (3 client tests including the refusals, 1 schema test, 1 dispatch test).
+
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
 The catalogue had drifted badly out of sync with the code: this ADR and the status tracker both still described 18 tools while 48 were registered, because the work that added the last 30 arrived as live-debugging commits rather than phase increments and nothing prompted a catalogue update. This section is the single consolidated index, so a reader never has to reconstruct the catalogue by grepping `tools/aci.py`. **Query the registry, not this list, if the two ever disagree** — `registry.catalogue()` is authoritative:
@@ -1287,7 +1295,7 @@ The catalogue had drifted badly out of sync with the code: this ADR and the stat
 cd mcp-server && PYTHONPATH=src python -c "import mcp_server.tools.aci, mcp_server.tools.evpn, mcp_server.tools.generic; from mcp_server.tools.registry import registry; print(len(registry.catalogue()))"
 ```
 
-**151 tools: 146 `cisco_aci`, 3 `vxlan_evpn`, 2 generic** (150 until 2026-11-20, when `get_apic_readback` was added; 149 until 2026-11-17, when `create_whole_l3out` was added; 146 until later on 2026-11-13, when `delete_filter_entry`, `delete_contract_subject` and `remove_external_epg_subnet` were added; 145 until `start_pipeline` was added the same day; 143 until 2026-11-12, when the two approved-adoption tools were added; 65 until 2026-10-12; 76 after the lifecycle tools; 88 after port-channel / vPC / management; 107 after the fabric-wide policies; 111 after the BGP route reflector policy; 121 after ESG / vzAny; 135 after L3Out depth; 137 after the diagnosis reads; 138 after `get_plan_changes`; 141 after CDP / LLDP). Grouped by the phase that introduced them:
+**152 tools: 147 `cisco_aci`, 3 `vxlan_evpn`, 2 generic** (151 until 2026-11-23, when `update_contract` was added; 150 until 2026-11-20, when `get_apic_readback` was added; 149 until 2026-11-17, when `create_whole_l3out` was added; 146 until later on 2026-11-13, when `delete_filter_entry`, `delete_contract_subject` and `remove_external_epg_subnet` were added; 145 until `start_pipeline` was added the same day; 143 until 2026-11-12, when the two approved-adoption tools were added; 65 until 2026-10-12; 76 after the lifecycle tools; 88 after port-channel / vPC / management; 107 after the fabric-wide policies; 111 after the BGP route reflector policy; 121 after ESG / vzAny; 135 after L3Out depth; 137 after the diagnosis reads; 138 after `get_plan_changes`; 141 after CDP / LLDP). Grouped by the phase that introduced them:
 
 | Group | Tools |
 |---|---|

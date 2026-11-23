@@ -6,13 +6,13 @@
 |---|---|
 | Document | Network Implementation Plan (NIP) |
 | Change | VRF route leaking for a shared service (Scenario 1 of the lab guide), from the source of truth |
-| Version / date | 1.4 · 20 November 2026 (revision history: Section 4.5) |
+| Version / date | 1.5 · 23 November 2026 (revision history: Section 4.5) |
 | Prepared by | Network Platform Engineering |
 | Reference | Configure VRF Route Leaking in Shared Services Scenario — LAB, **Scenario 1 only**. Where this document differs from the guide, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
 | Not in this document | Scenario 2 of the guide (two-way consumer/provider, contract Block_Ct); credentials of any kind; configuration of the ESXi host and its virtual machines |
 
-> **Security notice — Telnet and FTP are allowed.** The contract WebServices_Ct permits **all IP traffic** between Web_EPG and SharedServices_EPG, **including Telnet (TCP 23) and FTP (TCP 20 and 21)**, in both directions. This differs from the reference lab guide, which permits only ICMP, SSH, HTTP and HTTPS and expects Telnet and FTP to fail. It is the approved design (decision D3, Section 4.1): the contract keeps the subjects the source of truth holds today. It must not be "corrected" during implementation (rule R9).
+> **Security notice — Telnet and FTP are allowed.** The contract WebServices_Ct permits **all IP traffic** between Web_EPG and SharedServices_EPG, **including Telnet (TCP 23) and FTP (TCP 20 and 21)**, in both directions. This differs from the reference lab guide, which permits only ICMP, SSH, HTTP and HTTPS and expects Telnet and FTP to fail. It is the approved design (decision D3, Section 4.1): the contract has the two subjects of Section 2.3. It must not be "corrected" during implementation (rule R9).
 
 ## 1  Introduction
 
@@ -43,7 +43,7 @@ The change is implemented through the platform. Every object below is entered as
 
 **Nothing in this document is assumed to exist on the APIC.** Every object is listed, including those the guide treats as left over from earlier labs (Presales_VRF, Presales_BD, Web_EPG and its static path, WebServices_Ct, the physical domain and the access policies).
 
-The source of truth already holds these objects from an earlier build. On 18 November 2026 every value in Section 6 matched it (Section 4.4), so the pre-check is expected to find everything Present. Section 5 defines how the implementer handles any difference found later: verify first, add only what is missing, change only the attributes this document names as changes.
+The source of truth may already hold some or all of these objects from an earlier build. Section 5 defines how the implementer handles that: verify first, add only what is missing, change only the attributes this document names as changes (Section 4.4).
 
 ## 2  Design overview
 
@@ -72,7 +72,7 @@ When they hold, the APIC installs 10.0.4.0/24 into Presales_VRF and 10.0.1.0/24 
 
 ### 2.3  How traffic is allowed
 
-The same contract is the security policy between the two EPGs. WebServices_Ct keeps the two subjects the source of truth holds today (decision D3):
+The same contract is the security policy between the two EPGs. WebServices_Ct has two subjects (decision D3):
 
 - **WebServices_Ct-subj** with the filter **WebServices_Filter** — one entry, EtherType IP, IP protocol unspecified. It matches **every IP packet**.
 - **Web_Ports_Subj** with the filter **Web_Ports_Filter** — HTTPS (TCP 443, stateful, established flag) and ICMP echo — with QoS priority level1.
@@ -141,10 +141,10 @@ The guide's Step 20 moves BACKUP_VM's first network adapter to B_VLAN13. That is
 |---|---|---|---|
 | D1 | Tenant Sales; VRFs shown on the leaves as Sales:… | Tenant **sales** (lower case); the leaves show sales:Presales_VRF and sales:SharedServices_VRF | The platform's naming policy allows lower-case letters, digits and hyphens only. Same decision as the transit NIP. |
 | D2 | Port e1/3 on both leaves | **eth1/5** on both leaves, with the interface selector **Host_Ports** under Leaf101_IntProf and Leaf102_IntProf | The guide's own Scenario 1 instruction. |
-| D3 | One subject, WebServer_Subj, with the filters Basic_Fltr and Web_Fltr (Step 17 screenshot); ICMP, SSH, HTTP and HTTPS permitted, Telnet and FTP denied (Step 21) | The **two subjects stored today**: WebServices_Ct-subj → WebServices_Filter (any IP) and Web_Ports_Subj → Web_Ports_Filter (HTTPS, ICMP echo; QoS level1) | Change-owner decision, 18 November 2026. **Consequence:** WebServices_Filter matches all IP traffic, so Telnet and FTP are permitted too (Section 8.3, T8–T9). |
+| D3 | One subject, WebServer_Subj, with the filters Basic_Fltr and Web_Fltr (Step 17 screenshot); ICMP, SSH, HTTP and HTTPS permitted, Telnet and FTP denied (Step 21) | **Two subjects**: WebServices_Ct-subj → WebServices_Filter (any IP) and Web_Ports_Subj → Web_Ports_Filter (HTTPS, ICMP echo; QoS level1) | Change-owner decision, 18 November 2026. **Consequence:** WebServices_Filter matches all IP traffic, so Telnet and FTP are permitted too (Section 8.3, T8–T9). |
 | D4 | The bridge-domain step of the Create VRF wizard shows ARP Flooding enabled | ARP flooding **disabled** — the APIC default, so it is not set explicitly | Change-owner decision: ARP requests are resolved by unicast through the spine proxy (hardware proxy, with ARP glean for unknown endpoints) instead of being flooded in the bridge domain. |
-| D5 | IP data-plane learning enabled (guide page 20) | IP data-plane learning **enabled** — the APIC default, so it is not set explicitly | Change-owner decision. The platform can now set it (enabled / disabled) if a later change needs it disabled; see Section 4.2. |
-| D6 | Add Physical Domain Association: only the domain is chosen | Domain association with resolution immediacy **Immediate** and deployment immediacy **Immediate** | Change-owner decision, as stored today. Deployment Immediate programs the EPG's policy on the leaf at once, not when the first endpoint is learnt. |
+| D5 | IP data-plane learning enabled (guide page 20) | IP data-plane learning **enabled** — the APIC default, so it is not set explicitly | Change-owner decision. The platform can set it (enabled / disabled) if a later change needs it disabled; see Section 4.2. |
+| D6 | Add Physical Domain Association: only the domain is chosen | Domain association with resolution immediacy **Immediate** and deployment immediacy **Immediate** | Change-owner decision. Deployment Immediate programs the EPG's policy on the leaf at once, not when the first endpoint is learnt. |
 | D7 | Static path: Deployment Immediacy On Demand, Mode Trunk | **Same**; immediacy not set (On Demand is the default), mode trunk (tagged) | As the guide's screenshot. |
 | D8 | Presales_VRF, Presales_BD, Web_EPG, WebServices_Ct, Sales_PhyDom and the host access policies treated as preconfigured | **Every object specified**; nothing assumed | The APIC may be rebuilt from empty. |
 
@@ -154,7 +154,7 @@ The guide's Step 20 moves BACKUP_VM's first network adapter to B_VLAN13. That is
 - **The provider subnet lives on the provider EPG** (Scenario 1). SharedServices_BD carries no subnet. Moving it to the bridge domain is Scenario 2, out of scope.
 - **Subnets are Shared between VRFs only.** Neither 10.0.1.254/24 nor 10.0.4.254/24 is Advertised Externally: no L3Out advertises them.
 - **The contract decides where routes leak.** No other contract is provided or consumed across the two VRFs. vzAny and the APIC's per-VRF "leak routes" feature are not used.
-- **IP data-plane learning of a bridge domain** is settable through the platform since 18 November 2026 (enabled / disabled; unit-tested and plan-verified, not yet live-verified). This change does not use it: the default applies.
+- **IP data-plane learning of a bridge domain** can be set through the platform (enabled / disabled). This change does not use it: the default applies.
 
 ### 4.3  Coexistence with the other labs
 
@@ -169,7 +169,7 @@ The tenant also holds the objects of the transit routing and L4-L7 PBR labs. The
 
 **Clash check:** VLANs 11 and 13 lie inside Sales_PhyPool and are used by no other lab. Port eth1/5 is used by no other lab (transit uses leaf-a eth1/4 and leaf-b eth1/1). The names of this change (SharedServices_VRF, SharedServices_BD, SharedServices_EPG, WebServices_Filter, Web_Ports_Filter, WebServices_Ct-subj, Web_Ports_Subj) do not exist in any other lab.
 
-### 4.4  Changes to existing objects and state of the source of truth
+### 4.4  Changes to existing objects
 
 The only attributes of existing objects this change may modify are listed here as **C1–C2**. Each is applied only after the change owner approves the pre-check (rule R4).
 
@@ -178,13 +178,11 @@ The only attributes of existing objects this change may modify are listed here a
 | C1 | Presales_BD, subnet 10.0.1.254/24 | Scope | Private to VRF | **Shared between VRFs** | Guide Step 10 |
 | C2 | Contract WebServices_Ct | Scope | VRF | **Tenant** | Guide Step 17 |
 
-**State of the source of truth (checked 18 November 2026).** Every object and value of Section 6 matched the source of truth: C1 and C2 were already applied, the contract subjects, the domain immediacy, ARP flooding and IP data-plane learning are as this design states (D3–D6). The pre-check is therefore expected to report every object **Present** and no difference. Any difference it does report has appeared since and is handled under rule R4.
-
 **Decisions taken by the change owner (18 November 2026)** — they replace the open questions of version 1.0:
 
 | Question | Decision |
 |---|---|
-| Subjects of WebServices_Ct | Keep the two subjects stored today (D3). Basic_Fltr is not created. |
+| Subjects of WebServices_Ct | The two subjects WebServices_Ct-subj and Web_Ports_Subj (D3). Basic_Fltr is not created. |
 | IP data-plane learning on SharedServices_BD | Enabled (D5); the platform gained the enabled / disabled option. |
 | Domain immediacy on both EPGs | Immediate / Immediate (D6). |
 | ARP flooding on SharedServices_BD | Disabled (D4). |
@@ -198,6 +196,7 @@ The only attributes of existing objects this change may modify are listed here a
 | 1.2 | 18 November 2026 | States explicitly that Telnet and FTP are allowed between the two EPGs: security notice on the first page, Sections 2.3, Step 18 and 8.3, new rule R9. No configuration change. | Not yet deployed |
 | 1.3 | 19 November 2026 | Figure 5 and Step 34 show both writers: the terraform_apply gate approves both, Ansible and Terraform; after approval the APIC backup, the Ansible prune, the Terraform apply and the Ansible apply, in that order; the read-only checks after them, and where the fault snapshot is taken. Figure 5 names the protocol of each step and shows every job that reads the APIC. No configuration change. | Not yet deployed |
 | 1.4 | 20 November 2026 | Serial numbers of leaf-a and leaf-b (TEP-1-101, TEP-1-102): the values the APIC reports since its factory reset of 20 November 2026 (Sections 3.1 and 6.1, Appendix A); the source of truth already holds them. Appendix B: the agent implements the change set Configure-VRF-Route-Leaking-NIP.changeset.yaml, written with this document, and is asked in plain words; Prompts A–C withdrawn. No configuration change. | Not yet deployed |
+| 1.5 | 23 November 2026 | Statements about what the source of truth held on a given date, or what the platform could do since a date, removed (security notice, Sections 1.3, 2.3, 4.1 D3/D5/D6, 4.2, 4.4, 7); Section 4.4 renamed Changes to existing objects. The document describes the change only; the pre-check reports the current state. No configuration change. | Not yet deployed |
 
 ## 5  Implementation rules
 
@@ -561,7 +560,7 @@ Carried out by the engineer, not the AI agent (rule R7). Commands run from the r
 
 *Figure 5 — Implementation flow: intent in Nautobot, a pipeline per write, and after approval backup, Ansible prune, Terraform apply and Ansible apply, in that order. The blue labels name the protocol of each step.*
 
-**Pipelines start by themselves.** Every platform write that changes tenant sales starts a pipeline within seconds: a change stored on the tenant fires Nautobot's webhook, and since 18 November 2026 a write to a VRF, bridge domain, subnet or EPG marks the tenant so that it fires too. Each pipeline renders the whole tenant as it is in Nautobot when the pipeline starts, so only the **newest** one carries the complete change. A session of the agent can therefore leave several pipelines waiting at their approval gate. If the pre-check finds everything Present, the agent writes nothing and no pipeline starts.
+**Pipelines start by themselves.** Every platform write that changes tenant sales starts a pipeline within seconds: a change stored on the tenant fires Nautobot's webhook, and a write to a VRF, bridge domain, subnet or EPG marks the tenant so that it fires too. Each pipeline renders the whole tenant as it is in Nautobot when the pipeline starts, so only the **newest** one carries the complete change. A session of the agent can therefore leave several pipelines waiting at their approval gate. If the pre-check finds everything Present, the agent writes nothing and no pipeline starts.
 
 #### Step 30 — Pre-change checks
 

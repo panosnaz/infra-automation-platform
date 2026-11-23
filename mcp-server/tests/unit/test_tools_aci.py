@@ -3197,3 +3197,15 @@ def test_get_apic_readback_explains_a_pipeline_without_a_readback():
 def test_get_apic_readback_reports_an_unreadable_artifact_instead_of_failing():
     result = get_apic_readback(GetApicReadbackRequest(pipeline_id=231), gitlab=_ReadbackGitLab(broken=True))
     assert result["found"] is False and "IncompleteRead" in result["reason"]
+
+
+def test_update_contract_passes_only_what_was_given():
+    from mcp_server.schemas.aci_lifecycle import UpdateContractRequest
+    from mcp_server.tools.aci_lifecycle import update_contract
+    fake = _Recorder()
+    update_contract(UpdateContractRequest(tenant="sales", name="WebServices_Ct", scope="tenant"), nautobot=fake)
+    update_contract(UpdateContractRequest(tenant="sales", name="WebServices_Ct", description="d"), nautobot=fake)
+    assert fake.calls == [
+        ("update_contract", {"tenant": "sales", "name": "WebServices_Ct", "scope": "tenant", "description": None}),
+        ("update_contract", {"tenant": "sales", "name": "WebServices_Ct", "scope": None, "description": "d"}),
+    ]

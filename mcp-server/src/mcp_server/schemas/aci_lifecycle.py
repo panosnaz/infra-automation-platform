@@ -342,6 +342,25 @@ class DeleteContractSubjectRequest(_Named):
     name: str = Field(description="Name of the Subject to remove. The contract's last subject is refused.")
 
 
+class UpdateContractRequest(_Named):
+    """Change a contract's scope and/or description in place; its subjects and filters stay.
+
+    create_contract rewrites a contract with ONE subject, so changing the scope with it drops every
+    other subject until they are written again -- and the pipeline the first write starts plans the
+    contract without them (seen 2026-11-21 with WebServices_Ct). This changes only what is given."""
+    tenant: str = Field(description="Name of the Tenant that owns the Contract.")
+    name: str = Field(description="Name of the existing Contract.")
+    scope: Literal["context", "tenant", "application-profile", "global"] | None = Field(
+        default=None, description="New scope: 'context' (the VRF), 'tenant', 'application-profile' or 'global'.")
+    description: str | None = Field(default=None, description="New description.")
+
+    @model_validator(mode="after")
+    def _something_to_change(self):
+        if self.scope is None and self.description is None:
+            raise ValueError("give scope and/or description: there is nothing to change")
+        return self
+
+
 class RemoveExternalEpgSubnetRequest(_Named):
     tenant: str = Field(description="Name of the existing Tenant.")
     l3out: str = Field(description="Name of the existing L3Out.")
