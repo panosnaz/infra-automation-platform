@@ -69,10 +69,24 @@ apic:
       - name: SharedServices_EPG
         bridge_domain: SharedServices_BD
         description: Shared services provider EPG
+        provided_contracts:
+        - WebServices_Ct
+        domains:
+        - name: Sales_PhyDom
+          domain_type: physical
+          deployment_immediacy: immediate
+          resolution_immediacy: immediate
         subnets:
         - ip: 10.0.4.254/24
           scope:
           - shared
+        static_paths:
+        - mode: regular
+          port: 5
+          encap: vlan-13
+          module: 1
+          pod_id: 1
+          node_id: 102
       - name: DB_EPG
         bridge_domain: DB_BD
         description: DB tier EPG -- PBR consumer
