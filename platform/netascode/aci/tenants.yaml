@@ -43,6 +43,9 @@ apic:
         private: false
         shared: false
       vrf: Presales_VRF
+    - name: SharedServices_BD
+      unicast_routing: true
+      vrf: SharedServices_VRF
     application_profiles:
     - name: eCommerce_AP
       endpoint_groups:
@@ -63,6 +66,13 @@ apic:
           module: 1
           pod_id: 1
           node_id: 101
+      - name: SharedServices_EPG
+        bridge_domain: SharedServices_BD
+        description: Shared services provider EPG
+        subnets:
+        - ip: 10.0.4.254/24
+          scope:
+          - shared
       - name: DB_EPG
         bridge_domain: DB_BD
         description: DB tier EPG -- PBR consumer
