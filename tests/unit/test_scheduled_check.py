@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "platform" / "workflows" / "scripts"))
 import check_plan_replace as cpr  # noqa: E402
 import scheduled_check as sc  # noqa: E402
 
-CLEAN_PLAN = {"create": 0, "update": 0, "delete": 0, "replace": 0, "changes": [], "drift": []}
+CLEAN_PLAN = {"create": 0, "update": 0, "delete": 0, "replace": 0, "changes": [], "drift": [], "drift_informational": []}
 CLEAN_PRUNE = {"prune": [], "foreign": [], "adopt": []}
 CLEAN_GUI = {"version": 1, "changes": [], "summary": {"total": 0, "hand_made": 0, "adoptable": 0}}
 
@@ -82,7 +82,7 @@ def test_plan_summary_holds_addresses_and_actions_and_no_values(tmp_path):
     assert summary == {"create": 1, "update": 1, "delete": 1, "replace": 1,
                        "changes": [{"address": "a.create", "action": "create"}, {"address": "a.update", "action": "update"},
                                    {"address": "a.delete", "action": "delete"}, {"address": "a.replace", "action": "replace"}],
-                       "drift": ["a.drifted"]}
+                       "drift": [], "drift_informational": ["a.drifted"]}
     out = tmp_path / "plan-summary.json"
     with redirect_stdout(io.StringIO()):
         code = cpr.main(["x", "--summary", str(out)], stdin=io.StringIO(json.dumps(plan)), env={})
@@ -112,6 +112,48 @@ PLANNING = {"generate_nac", "validate_nac", "policy_check", "owner_split", "terr
 def _jobs(doc):
     return {k: v for k, v in doc.items() if isinstance(v, dict) and not k.startswith(".")
             and k not in ("variables", "include", "workflow", "default")}
+
+
+
+# ---- drift the plan would revert vs. values the APIC filled in (2026-11-24) ----
+# Scheduled pipeline 256, the first nightly run after a full apply on a factory-reset APIC, went red on
+# 8 drifted addresses while the plan said "No changes": bridge-domain pc_tag / segment / scope (IDs the
+# APIC assigns after creation), relations the APIC or the Ansible owner fills in, and null read back as [].
+
+
+def _drift(address, actions=("update",)):
+    return {"address": address, "change": {"actions": list(actions), "after": {"pc_tag": "32771"}}}
+
+
+def test_drift_the_plan_leaves_alone_is_informational():
+    plan = {"format_version": "1.2",
+            "resource_changes": [{"address": 'aci_bridge_domain.this["sales/B"]', "change": {"actions": ["no-op"]}}],
+            "resource_drift": [_drift('aci_bridge_domain.this["sales/B"]')]}
+    summary = cpr.summarise(plan)
+    assert summary["drift"] == [] and summary["drift_informational"] == ['aci_bridge_domain.this["sales/B"]']
+
+
+def test_drift_the_plan_reverts_or_recreates_still_counts():
+    plan = {"format_version": "1.2",
+            "resource_changes": [{"address": "a.edited", "change": {"actions": ["update"]}},
+                                 {"address": "a.deleted_by_hand", "change": {"actions": ["create"]}}],
+            "resource_drift": [_drift("a.edited"), _drift("a.deleted_by_hand", ("delete",))]}
+    summary = cpr.summarise(plan)
+    assert summary["drift"] == ["a.edited", "a.deleted_by_hand"] and summary["drift_informational"] == []
+
+
+def test_informational_drift_alone_keeps_the_scheduled_check_green(tmp_path):
+    files = []
+    plan = {**CLEAN_PLAN, "drift_informational": ['aci_bridge_domain.this["sales/B"]']}
+    for name, body in (("p", plan), ("r", CLEAN_PRUNE), ("g", CLEAN_GUI)):
+        f = tmp_path / f"{name}.json"
+        f.write_text(json.dumps(body))
+        files.append(str(f))
+    out = io.StringIO()
+    with redirect_stdout(out):
+        assert sc.main(["x", *files]) == 0
+    assert "matches Nautobot" in out.getvalue() and 'aci_bridge_domain.this["sales/B"]' in out.getvalue()
+    assert _findings(plan) == []
 
 
 def test_the_skip_rule_keeps_a_job_out_of_scheduled_pipelines_only():

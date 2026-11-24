@@ -57,9 +57,16 @@ def summarise(plan: dict) -> dict:
             continue   # no-op, read
         changes.append({"address": rc.get("address", "?"), "action": action})
     counts = {a: sum(1 for c in changes if c["action"] == a) for a in ("create", "update", "delete", "replace")}
-    drift = [rd.get("address", "?") for rd in plan.get("resource_drift") or []
-             if ((rd.get("change") or {}).get("actions") or ["no-op"]) != ["no-op"]]
-    return {**counts, "changes": changes, "drift": drift}
+    # Drift the plan acts on (reverts an edit, re-creates a deleted object) is a real difference. Drift on an
+    # object the plan leaves alone is a value Terraform does not set: an ID the APIC assigns after creation
+    # (a BD's pc_tag / segment / scope), a relation the APIC or the Ansible owner fills in, or null read back
+    # as []. Measured 2026-11-24: 8 such addresses turned scheduled pipeline 256 red on a "No changes" plan.
+    acted_on = {c["address"] for c in changes}
+    drifted = [rd.get("address", "?") for rd in plan.get("resource_drift") or []
+               if ((rd.get("change") or {}).get("actions") or ["no-op"]) != ["no-op"]]
+    return {**counts, "changes": changes,
+            "drift": [a for a in drifted if a in acted_on],
+            "drift_informational": [a for a in drifted if a not in acted_on]}
 
 
 def decide(plan: dict, allowed: set[str]) -> tuple[list[str], list[str]]:

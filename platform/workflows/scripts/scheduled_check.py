@@ -7,8 +7,10 @@ at all, so this changes nothing: it reads what the plans found and fails the job
 when anything differs, so that someone looks. It lists:
 
   Terraform's half   resources the plan would create, change, delete or replace, and resources
-                     Terraform found changed outside it (plan-summary.json: addresses only,
-                     written by check_plan_replace.py)
+                     Terraform found changed outside it that the plan would undo (plan-summary.json:
+                     addresses only, written by check_plan_replace.py). Drift on a resource the plan
+                     leaves alone (values the APIC or the Ansible owner filled in) is printed for
+                     information and does not fail the run.
   Ansible's half     hand-made changes and intent not applied yet (gui-changes.json, drift.py),
                      objects the prune would delete, hand-made objects left unmanaged, and
                      declared objects that still lack the owner label (ansible-prune-plan.json)
@@ -20,7 +22,9 @@ Nautobot holds intent that no pipeline has applied yet (start one).
 An input that is missing or unreadable is a finding, never a pass.
 Exit 0: nothing differs. Exit 1: something differs or could not be read.
 EVIDENCE: live-verified 2026-11-13 on the lab VM (scheduled pipelines 118 green, 120 red on one
-hand-made subnet); the other kinds of finding are unit-tested only.
+hand-made subnet); the other kinds of finding are unit-tested only. Informational drift (2026-11-24):
+unit-tested, and replayed on the VM on scheduled pipeline 256's real plan and Ansible files: its 8
+drifted addresses (plan "No changes") listed for information, its one real difference still red.
 """
 from __future__ import annotations
 
@@ -37,7 +41,7 @@ def findings(plan: dict, prune: dict, gui: dict) -> list[str]:
         out.append(f"Terraform would {c['action'].upper() if c['action'] in ('delete', 'replace') else c['action']}: "
                    f"{c['address']}")
     for address in plan.get("drift") or []:
-        out.append(f"changed outside Terraform since its last apply: {address}")
+        out.append(f"changed outside Terraform since its last apply, and the plan would undo it: {address}")
     for c in gui.get("changes") or []:
         dn, text = c.get("dn") or "?", c.get("description") or ""
         out.append(f"{c.get('kind', 'differs')} ({_SIDE.get(c.get('changed_side'), 'side unknown')}): "
@@ -69,6 +73,13 @@ def main(argv: list[str]) -> int:
             loaded.append({})
             unread.append(f"{path} could not be read ({type(exc).__name__}): that half of the check is UNKNOWN")
     found = unread + findings(*loaded)
+    informational = loaded[0].get("drift_informational") or []
+    if informational:
+        print(f"[scheduled-check] For information, not a difference: {len(informational)} object(s) whose values the APIC "
+              "or the Ansible owner filled in after Terraform wrote them (IDs the APIC assigns, default relations); "
+              "the plan changes nothing on them:")
+        for address in informational:
+            print(f"  {address}")
     if not found:
         print("[scheduled-check] OK: the APIC matches Nautobot. Both plans are empty and nothing was made by hand.")
         return 0
