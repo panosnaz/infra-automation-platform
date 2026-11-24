@@ -173,6 +173,12 @@ stages:
     - unzip -q /tmp/tf.zip -d /usr/local/bin
     - . "${TERRAFORM_DIR}/scripts/load-vault-creds.sh"
   script:
+    # Superseded check before anything else (2026-11-24): when a newer pipeline
+    # that can deploy exists, this gate is outdated (only the newest carries the
+    # whole change) and the job stops with no backup, prune or apply. GitLab's
+    # "Prevent outdated deployment jobs" covers only an old gate approved after
+    # the newest deployed; this covers the other order too.
+    - python3 "${CI_PROJECT_DIR}/platform/workflows/scripts/check_superseded.py"
     # Configuration backup FIRST (2026-10-17): an APIC snapshot of the fabric as
     # it is before this apply, so a bad apply can be rolled back to exactly
     # this state (apic_backup.py --restore). Fail-closed: no completed

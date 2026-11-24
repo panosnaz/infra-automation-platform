@@ -1297,6 +1297,20 @@ Asked for by the change owner: before approving, the person must see what the AP
 
 The real fault of that run, F0467 on OSPF_L3Out (VLAN 20 outside ExtL3Dom's pool), was fixed in the source of truth: OSPF_L3Out's SVI is VLAN 55 (transit routing NIP 1.5).
 
+## Only the newest pipeline can deploy: the superseded check (2026-11-24)
+
+**Why:** each Nautobot write starts a pipeline, and each exports the whole tenant when it starts, so only the newest carries the complete change. Implementing the VRF NIP through the agent started eight. Their gates stayed approvable: GitLab cancelled some, refused to cancel 263 and 265 (403), and nothing marked which one was complete. An older gate approved by mistake deploys an older copy of Nautobot. Approved before the newest, it deploys half the change. Approved after it, it can undo part of it, and its Ansible prune runs before Terraform, whose stale-plan refusal comes too late to stop the prune.
+
+**What:** `platform/workflows/scripts/check_superseded.py` is the first step of `.terraform_apply`, before the backup, the Ansible prune and Terraform. It fails the job when any pipeline newer than this one has a `terraform_apply` job, whatever that pipeline's status or branch: it holds a newer copy of Nautobot. A pipeline without that job does not count: the nightly dry run, a push that changed no ACI file, a `[skip ci]` commit. It reads GitLab with `PIPELINE_STATUS_TOKEN` (read_api, already used by CI jobs to read pipeline status: no new credential), lists child pipelines explicitly (`source=parent_pipeline`; GitLab leaves them out otherwise), and fails closed when it cannot read GitLab. The message names the newest pipeline: approve that one, or, if it has already deployed, there is nothing to approve. Cancelling old gates becomes housekeeping.
+
+GitLab's own "Prevent outdated deployment jobs" was checked on the lab VM's project the same day: it is on (`ci_forward_deployment_enabled`), so an old `terraform_apply` (environment `lab`) started after a newer one deployed is already refused by GitLab. It does not cover an old gate approved before the newest deploys; the guard covers both. EVPN's apply job does not use the shared template and is unchanged (EVPN is dormant).
+
+**Evidence:** unit-tested (`tests/unit/test_check_superseded.py`: newest passes, older stopped and the newest named, pipelines without the job ignored, failed or declined newer ones still count, missing variables and an unreachable GitLab fail closed, the guard is the job's first step). Replayed on the VM against the real pipelines of 2026-11-24: 263 and 265 stopped, naming 279, and 279 passed. A bad token stopped the job. **Not yet run inside a pipeline**: the next approved gate is its first live run.
+
+**Watch:** `PIPELINE_STATUS_TOKEN` expires on 2026-12-31. After that every apply stops at this check (and `write_results` / `knowledge_capture` lose their pipeline status) until it is renewed.
+
+**Longer term:** one change, one pipeline (batch a change's writes and start one pipeline at the end) would remove the old gates altogether. Not started.
+
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
 The catalogue had drifted badly out of sync with the code: this ADR and the status tracker both still described 18 tools while 48 were registered, because the work that added the last 30 arrived as live-debugging commits rather than phase increments and nothing prompted a catalogue update. This section is the single consolidated index, so a reader never has to reconstruct the catalogue by grepping `tools/aci.py`. **Query the registry, not this list, if the two ever disagree** — `registry.catalogue()` is authoritative:
