@@ -6,14 +6,16 @@ apic:
     vrfs:
     - name: Presales_VRF
       description: Presales consumer VRF
+    - name: SharedServices_VRF
+      description: Shared services VRF for route leaking scenario
     bridge_domains:
     - name: Presales_BD
       unicast_routing: true
       subnets:
       - ip: 10.0.1.254/24
         public: false
-        private: true
-        shared: false
+        private: false
+        shared: true
       vrf: Presales_VRF
     - name: DB_BD
       unicast_routing: true
@@ -153,7 +155,7 @@ apic:
       description: ICMP, SSH and FTP per the lab document
     contracts:
     - name: WebServices_Ct
-      scope: context
+      scope: tenant
       subjects:
       - name: WebServices_Ct-subj
         filters:
