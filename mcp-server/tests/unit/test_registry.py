@@ -256,14 +256,19 @@ def test_live_verified_tools_match_the_documented_count():
     151 -> 152 and unit-tested 30 -> 31 on 2026-11-23: update_contract, a
     contract's scope / description changed in place (create_contract rewrote
     the contract with one subject, dropping the others until re-added).
+
+    Live 121 -> 123 and unit-tested 31 -> 29 on 2026-11-24: update_contract
+    (the VRF NIP's C2 written by the agent over MCP, applied by pipeline 279,
+    scope tenant with both subjects on the APIC) and get_apic_readback (used
+    by the agent on pipeline 279, matched by a direct APIC query).
     """
     import mcp_server.tools.aci  # noqa: F401
     import mcp_server.tools.evpn  # noqa: F401
     import mcp_server.tools.generic  # noqa: F401
     from mcp_server.tools.registry import registry
 
-    assert len(registry.by_evidence("live-verified")) == 121
-    assert len(registry.by_evidence("unit-tested")) == 31
+    assert len(registry.by_evidence("live-verified")) == 123
+    assert len(registry.by_evidence("unit-tested")) == 29
     assert len(registry.catalogue()) == 152
 
 

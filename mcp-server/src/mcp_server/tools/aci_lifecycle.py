@@ -433,6 +433,14 @@ def _readback_of(gitlab: GitLabClient, pipeline: dict) -> tuple[dict | None, str
         "or area to keep answers small; `problems_only` lists what is missing, unreadable or faulted."
     ),
     schema=GetApicReadbackRequest,
+    evidence="live-verified",
+    evidence_note=(
+        "Live over the real MCP protocol on the lab VM: 2026-11-23 it returned pipeline 245's read-back "
+        "(WebServices_Ct found), and 2026-11-24 the VS Code agent used it on pipeline 279 to check the VRF "
+        "route-leaking NIP's Section 8.1. Its answers (contract scope and subjects, EPG relations formed, "
+        "static paths unformed with encap vlan-11 / vlan-13, the learned endpoints, BD settings) matched "
+        "a direct APIC query made independently the same day. Read-only: nothing to apply or destroy."
+    ),
 )
 def get_apic_readback(request: GetApicReadbackRequest, *, gitlab: GitLabClient) -> dict:
     if request.pipeline_id is not None:
@@ -765,6 +773,15 @@ def delete_contract_subject(request: DeleteContractSubjectRequest, *, nautobot: 
         "a pipeline."
     ),
     schema=UpdateContractRequest,
+    evidence="live-verified",
+    evidence_note=(
+        "Live 2026-11-24 on the lab VM: called over the real MCP protocol by the VS Code agent as step C2 "
+        "of the VRF route-leaking NIP (WebServices_Ct scope context -> tenant, tenant sales). Nautobot "
+        "kept both subjects; pipeline 279 planned only the scope change for the contract, was approved "
+        "and applied, and the APIC then held scope tenant with WebServices_Ct-subj and Web_Ports_Subj, "
+        "filter relations formed; verify_apic_faults: no new configuration fault. Refusals (unknown "
+        "contract, value already set) checked live 2026-11-23 with nothing written."
+    ),
 )
 def update_contract(request: UpdateContractRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.update_contract(tenant=request.tenant, name=request.name, scope=request.scope,

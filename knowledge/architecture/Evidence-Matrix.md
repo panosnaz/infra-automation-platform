@@ -23,7 +23,7 @@ Three evidence levels, defined in [`mcp-server/src/mcp_server/tools/registry.py`
 | `plan-verified` | The Terraform it drives produces a clean plan against the real APIC. | That the resource is actually produced or valid — a clean plan validates against the provider schema only, never live APIC state (see the OSPF fixture note below). |
 | `live-verified` | Exercised for real — over the MCP protocol against live Nautobot, and/or a genuine Terraform apply + destroy with the APIC fault delta checked. | That it is fault-free forever, or that the current session's containers are up right now — this records a session that *happened*, not a live health check. |
 
-**Live counts** (`registry.by_evidence()`, re-confirmed 2026-11-17): 150 tools total — **121 live-verified, 0 plan-verified, 29 unit-tested**. If these numbers drift from what's below, `mcp-server/tests/unit/test_registry.py::test_live_verified_tools_match_the_documented_count` will fail — that test is the drift guard.
+**Live counts** (`registry.by_evidence()`, re-confirmed 2026-11-24): 152 tools total — **123 live-verified, 0 plan-verified, 29 unit-tested**. If these numbers drift from what's below, `mcp-server/tests/unit/test_registry.py::test_live_verified_tools_match_the_documented_count` will fail — that test is the drift guard.
 
 **What cannot be set at all** — as opposed to how far it is proven — is §6, with one ID per gap.
 
@@ -31,9 +31,9 @@ Three evidence levels, defined in [`mcp-server/src/mcp_server/tools/registry.py`
 
 ---
 
-## 1. MCP Tools — all 150
+## 1. MCP Tools — all 152
 
-### Live-verified (121)
+### Live-verified (123)
 
 | # | Tool | Domain | Evidence note |
 |---|---|---|---|
@@ -154,7 +154,7 @@ Three evidence levels, defined in [`mcp-server/src/mcp_server/tools/registry.py`
 
 ### Unit-tested only (29) — reason stated per tool, not as a group
 
-Rows 144 to 150 (`list_gui_changes`, `adopt_gui_change`, `start_pipeline`, `delete_filter_entry`, `delete_contract_subject`, `remove_external_epg_subnet`, `create_whole_l3out`) stay in this table by number but are **live-verified** (since 2026-11-13; row 150 since 2026-11-17).
+Rows 144 to 152 (`list_gui_changes`, `adopt_gui_change`, `start_pipeline`, `delete_filter_entry`, `delete_contract_subject`, `remove_external_epg_subnet`, `create_whole_l3out`, `get_apic_readback`, `update_contract`) stay in this table by number but are **live-verified** (since 2026-11-13; row 150 since 2026-11-17; rows 151 and 152 since 2026-11-24).
 
 | # | Tool | Domain | Reason |
 |---|---|---|---|
@@ -194,8 +194,8 @@ Rows 144 to 150 (`list_gui_changes`, `adopt_gui_change`, `start_pipeline`, `dele
 | 148 | `delete_contract_subject` | cisco_aci | **Live-verified 2026-11-13** over the real MCP protocol against the lab Nautobot (tenant `sales`): a throwaway object was added with the existing create tool and removed with this one, the tenant's intent byte-identical afterwards; refusals wrote nothing. Nautobot only: not applied to the APIC, and no hand-made deletion has been adopted end to end with it |
 | 149 | `remove_external_epg_subnet` | cisco_aci | **Live-verified 2026-11-13** over the real MCP protocol against the lab Nautobot (tenant `sales`): a throwaway object was added with the existing create tool and removed with this one, the tenant's intent byte-identical afterwards; refusals wrote nothing. Nautobot only: not applied to the APIC, and no hand-made deletion has been adopted end to end with it |
 | 150 | `create_whole_l3out` | cisco_aci | **Live-verified 2026-11-17** over the real MCP protocol on the lab VM, as the one write of `adopt_gui_change`: a throwaway L3Out built by hand on the APIC (tenant `sales`: BGP, one border leaf with a static route, an SVI, one peer with a password, one external EPG providing a contract) was reported by pipeline 174 as one proposal and written in one Nautobot write with the peer's password reference; pipeline 175 planned only the owner label on its 11 objects and applied it (faults 26 → 26, no password sent); pipeline 177 sent the password once on request (`ACI_BGP_PASSWORD_ROTATE`); removed with `delete_tenant_object`, pipeline 178 pruned exactly it (faults back to 25). Not called live on its own (outside an adoption); the schema's refusals are unit-tested only |
-| 151 | `get_apic_readback` | cisco_aci | **Unit-tested 2026-11-20** (6 dispatch tests, 1 schema test). Read-only, over the pipeline's `apic_readback` artifact (`apic-readback.json`, written after an approved apply). Not yet live: no pipeline had produced the artifact when it was built. |
-| 152 | `update_contract` | cisco_aci | **Unit-tested 2026-11-23** (3 client tests incl. refusals that write nothing, 1 schema test, 1 dispatch test). Changes a contract's scope / description in place, subjects untouched: replaces the create_contract + create_contract_subject pair for a scope change (NIP C2). Deployed on the VM 2026-11-23: listed and both refusals checked over the real MCP protocol (nothing written); the write path not yet live (next VRF NIP demo rehearsal). |
+| 151 | `get_apic_readback` | cisco_aci | **Live-verified 2026-11-24** over the real MCP protocol on the lab VM: it returned pipeline 245's read-back (2026-11-23), and the VS Code agent used it on pipeline 279 to check the VRF route-leaking NIP's Section 8.1; every answer (contract scope and subjects, EPG relations formed, static paths unformed, learned endpoints, BD settings) matched a direct APIC query made independently. Read-only, over the pipeline's `apic_readback` artifact (`apic-readback.json`, written after an approved apply); 6 dispatch tests, 1 schema test |
+| 152 | `update_contract` | cisco_aci | **Live-verified 2026-11-24** on the lab VM: written over the real MCP protocol by the VS Code agent as the VRF route-leaking NIP's C2 (WebServices_Ct scope context → tenant, both subjects kept in Nautobot); pipeline 279 planned only the scope change for the contract and was approved; the APIC then held scope tenant with WebServices_Ct-subj and Web_Ports_Subj, filter relations formed; verify_apic_faults: no new configuration fault. Refusals checked live 2026-11-23 with nothing written. Changes a contract's scope / description in place, subjects untouched: replaces the create_contract + create_contract_subject pair for a scope change. 3 client tests, 1 schema test, 1 dispatch test |
 
 **On row 35** (`create_fabric_device`) — the one genuinely ambiguous case. Its Nautobot write path is proven correct by direct evidence, but not through the real MCP transport, so it stays at the weaker level by design.
 
