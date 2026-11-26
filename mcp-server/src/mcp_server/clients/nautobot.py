@@ -1041,7 +1041,10 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
         try:
             location_obj = self._get_location_or_raise(location)
             existing = dict(location_obj.custom_fields or {}).get("aci_fabric_policies") or {}
-            aeps = list(existing.get("aeps") or [])
+            # Deep copy: the AEP dicts below are edited, and editing the record's own Custom
+            # Field data before update() is the pynautobot shallow-copy failure (2026-09-16) --
+            # the change to an EXISTING AEP was never sent (found 2026-11-26, PBR NIP D6).
+            aeps = copy.deepcopy(list(existing.get("aeps") or []))
             domains = domains or []
 
             aep = next((a for a in aeps if a.get("name") == name), None)

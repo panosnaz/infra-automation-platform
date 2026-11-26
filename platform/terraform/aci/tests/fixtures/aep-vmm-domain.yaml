@@ -1,0 +1,38 @@
+# A VMM domain on an AAEP (2026-11-26, PBR NIP decision D6).
+#
+# Throwaway objects only, all prefixed zz-aepvmm-: a static and a dynamic VLAN pool, a
+# physical domain, a VMware VMM domain with NO controller (this lab has no vCenter), and one
+# AAEP fronting both domains. Fabric-wide only: no tenant, no switch, no port, so applying it
+# touches nothing that exists. VLANs 3930-3939 are used by no lab.
+#
+# What it proves: the AAEP's relation to a VMM domain renders as
+# uni/vmmp-VMware/dom-zz-aepvmm-vmm next to the physical one (relation_to_domains, type vmm).
+#
+# EVIDENCE: plan-verified 2026-11-26 in an isolated local state (never the lab's own state:
+# this fixture as config would plan to destroy everything else). See ADR-020 "VMM domain on
+# an AAEP" for whether it has been applied and destroyed.
+apic:
+  tenants: []   # fabric-wide only; the module expects the key
+  fabric_policies:
+    vlan_pools:
+      - name: zz-aepvmm-static
+        alloc_mode: static
+        ranges:
+          - {from: 3930, to: 3934, role: external}
+      - name: zz-aepvmm-dynamic
+        alloc_mode: dynamic
+        ranges:
+          - {from: 3935, to: 3939, role: external, alloc_mode: dynamic}
+    vmm_domains:
+      - name: zz-aepvmm-vmm
+        vendor: VMware
+        vlan_pool: zz-aepvmm-dynamic
+  access_policies:
+    physical_domains:
+      - name: zz-aepvmm-phys
+        vlan_pool: zz-aepvmm-static
+    aeps:
+      - name: zz-aepvmm-aep
+        domains:
+          - zz-aepvmm-phys
+          - {name: zz-aepvmm-vmm, type: vmm}

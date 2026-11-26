@@ -356,3 +356,17 @@ def test_a_cdp_or_lldp_policy_in_use_cannot_be_deleted(lab, kind, create):
     lab.client.update_leaf_interface_policy_group(None, "Access_IPG", **{kind.split("_")[0] + "_policy": ""})
     lab.client.delete_fabric_object(kind, "P")
     assert kind.replace("_policy", "_policies") not in _fabric(lab)
+
+
+# --- AEP with a VMM domain (2026-11-26, PBR NIP decision D6) -------------------------------------
+
+def test_a_vmm_domain_is_added_to_an_aep_next_to_its_physical_domain(lab):
+    """The VRF NIP's HOST_AAEP fronts Sales_PhyDom; the PBR NIP adds vCenter_VMM. Nothing is dropped,
+    and a VMM domain sharing a physical domain's name stays a separate entry."""
+    lab.client.create_aep(None, "HOST_AAEP", ["Sales_PhyDom"])
+    lab.client.create_aep(None, "HOST_AAEP", [{"name": "vCenter_VMM", "type": "vmm"}, {"name": "Sales_PhyDom", "type": "vmm"}])
+    aep = next(a for a in _fabric(lab)["aeps"] if a["name"] == "HOST_AAEP")
+    assert aep["domains"] == ["Sales_PhyDom", {"name": "vCenter_VMM", "type": "vmm"}, {"name": "Sales_PhyDom", "type": "vmm"}]
+    # calling it again changes nothing
+    lab.client.create_aep(None, "HOST_AAEP", [{"name": "vCenter_VMM", "type": "vmm"}])
+    assert len(next(a for a in _fabric(lab)["aeps"] if a["name"] == "HOST_AAEP")["domains"]) == 3

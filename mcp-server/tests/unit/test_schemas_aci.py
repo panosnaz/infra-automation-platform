@@ -1727,10 +1727,17 @@ def test_aep_accepts_a_bare_string_and_a_typed_domain():
     assert req.domains[1].type == "l3"
 
 
-@pytest.mark.parametrize("bad", ["vmm", "L3", "external"])
-def test_aep_domain_type_must_be_physical_or_l3(bad):
+@pytest.mark.parametrize("bad", ["VMM", "L3", "external", "vmware"])
+def test_aep_domain_type_must_be_physical_l3_or_vmm(bad):
     with pytest.raises(ValidationError):
         CreateAepRequest(name="A", domains=[{"name": "d", "type": bad}])
+
+
+def test_aep_accepts_a_vmm_domain():
+    """2026-11-26: a VMM domain reaches the host ports only through an AAEP (PBR NIP decision D6);
+    until now the schema refused 'vmm', so vCenter_VMM was on no AAEP at all."""
+    req = CreateAepRequest(name="HOST_AAEP", domains=[{"name": "vCenter_VMM", "type": "vmm"}])
+    assert req.domains[0].type == "vmm"
 
 
 # ---------------------------------------------------------------------------

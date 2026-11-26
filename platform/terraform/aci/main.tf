@@ -2318,10 +2318,19 @@ resource "aci_attachable_access_entity_profile" "this" {
   # 2026-09-16 only physical resolved, so an AEP could never be attached to an
   # L3 domain -- which is what an L3Out's interface needs. A plain string stays
   # a physical domain for backwards compatibility; {name, type} selects.
+  # type "vmm" (2026-11-26): a VMware VMM domain, which is how its dynamic VLANs
+  # reach the host ports behind this AEP. Until then the PBR lab's vCenter_VMM
+  # sat on no AEP at all.
+  # EVIDENCE: the vmm branch is unit-tested (schema, dispatch, client) and planned
+  # against the lab APIC; see ADR-020 "VMM domain on an AAEP" for the apply.
   relation_to_domains = [
     for d in lookup(each.value, "domains", []) :
     {
-      target_dn = try(d.type, "physical") == "l3" ? aci_l3_domain_profile.this[try(d.name, d)].id : aci_physical_domain.this[try(d.name, d)].id
+      target_dn = (
+        try(d.type, "physical") == "l3" ? aci_l3_domain_profile.this[try(d.name, d)].id
+        : try(d.type, "physical") == "vmm" ? aci_vmm_domain.this[try(d.name, d)].id
+        : aci_physical_domain.this[try(d.name, d)].id
+      )
     }
   ]
 }

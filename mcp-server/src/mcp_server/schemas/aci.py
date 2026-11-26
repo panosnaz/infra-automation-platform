@@ -1292,13 +1292,13 @@ class AepDomainSpec(BaseModel):
     a name, so it cannot be inferred."""
 
     name: str = Field(description="Domain name.")
-    type: str = Field(default="physical", description="'physical' or 'l3'.")
+    type: str = Field(default="physical", description="'physical', 'l3' or 'vmm'.")
 
     @field_validator("type")
     @classmethod
     def _validate_type(cls, v: str) -> str:
-        if v not in ("physical", "l3"):
-            raise ValueError(f"domain type must be 'physical' or 'l3', got '{v}'")
+        if v not in ("physical", "l3", "vmm"):
+            raise ValueError(f"domain type must be 'physical', 'l3' or 'vmm', got '{v}'")
         return v
 
 
@@ -1319,7 +1319,9 @@ class CreateAepRequest(BaseModel):
             "Domains this AAEP fronts. A bare string is a PHYSICAL domain "
             "(kept for backwards compatibility); use {'name': ..., 'type': "
             "'l3'} for an external routed domain, which is what an L3Out's "
-            "interface attaches through."
+            "interface attaches through, and {'name': ..., 'type': 'vmm'} for a "
+            "VMware VMM domain, which is how its VLANs reach the host ports. "
+            "Domains are added to those already bound; none is removed."
         ),
     )
 

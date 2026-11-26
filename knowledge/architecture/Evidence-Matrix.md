@@ -46,7 +46,7 @@ Three evidence levels, defined in [`mcp-server/src/mcp_server/tools/registry.py`
 | 7 | `create_l3out` | cisco_aci | MCP protocol + Nautobot (ADR-020 Phase A, logical scope) |
 | 8 | `create_vlan_pool` | cisco_aci | MCP protocol session 2026-09-04 |
 | 9 | `create_physical_domain` | cisco_aci | MCP protocol session 2026-09-04 |
-| 10 | `create_aep` | cisco_aci | MCP protocol session 2026-09-04 |
+| 10 | `create_aep` | cisco_aci | MCP protocol session 2026-09-04. **2026-11-26:** accepts a VMM domain (`{name, type: vmm}`), and extending an existing AEP no longer edits the record's Custom Field in place (the shared-copy write fault): both unit-tested; the Terraform relation to the VMM domain plan-verified (fixture `aep-vmm-domain.yaml`, target `uni/vmmp-VMware/dom-…`); the VMM write over MCP and the apply not yet live |
 | 11 | `create_leaf_interface_policy_group` | cisco_aci | MCP protocol session 2026-09-04 |
 | 12 | `create_vmm_domain` | cisco_aci | MCP protocol session 2026-09-04, against this lab's real vCenter. Extended 2026-09-15: the controller is now optional, and a **controller-less** domain (`vCenter_VMM`) was created over MCP and applied — `vmmDomP` present, 0 `vmmCtrlrP`, and an L4-L7 VIRTUAL device's `vnsRsALDevToDomP` reaches `state: formed` against it, so a virtual device is visible in APIC with no vCenter at all |
 | 13 | `create_security_domain` | cisco_aci | MCP protocol session 2026-09-04 (ADR-020 Phase F) |

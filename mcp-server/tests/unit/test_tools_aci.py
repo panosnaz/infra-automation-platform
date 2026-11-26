@@ -495,6 +495,13 @@ def test_create_aep_passes_domains_through():
     assert result["aep"]["aep"] == "aep1"
 
 
+def test_create_aep_passes_a_vmm_domain_as_a_plain_dict():
+    fake = _FakeNautobotClient()
+    create_aep(CreateAepRequest(name="HOST_AAEP", domains=[{"name": "vCenter_VMM", "type": "vmm"}]), nautobot=fake)
+    assert fake.calls == [("create_aep", {"location": None, "name": "HOST_AAEP",
+                                          "domains": [{"name": "vCenter_VMM", "type": "vmm"}]})]
+
+
 def test_create_aep_defaults_to_no_domains():
     fake = _FakeNautobotClient()
     request = CreateAepRequest(name="aep1")
