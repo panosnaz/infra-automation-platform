@@ -6,7 +6,9 @@ These tests keep the two halves honest:
 
 - every tool call in a change set names a registered MCP tool and passes that tool's real
   request schema, so a typo or a wrong value fails here, not in front of the change owner;
-- a change set only creates or updates: no delete or reset call can hide in one;
+- a change set only creates or updates: no delete or reset call can hide in a step. The one
+  exception is an approved removal: a change to an existing object (C item) marked
+  `removes: true`, with its own yes/no question and a check that the object is gone afterwards;
 - every implementation step of the NIP's Section 6 is in its change set, and the change set
   states the NIP version it was written from, which must be the document's current version.
 """
@@ -79,10 +81,58 @@ def test_every_demo_reset_call_passes_the_real_tool_schema(path):
             spec.schema.model_validate(args)
 
 
+def removal_violations(cs: dict) -> list[str]:
+    """Removal calls outside an approved removal (a C item with removes: true and an absent check)."""
+    out = []
+    for entry in cs.get("steps") or []:
+        for call in entry.get("write") or []:
+            (tool, _), = call.items()
+            if FORBIDDEN.match(tool):
+                out.append(f"step {entry.get('step')}: {tool} removes something; a step only adds or changes")
+    for entry in cs.get("change_existing") or []:
+        removes = entry.get("removes") is True
+        for call in entry.get("write") or []:
+            (tool, _), = call.items()
+            if tool.startswith("reset_"):
+                out.append(f"{entry.get('id')}: {tool} is never part of a change set")
+            elif FORBIDDEN.match(tool) and not removes:
+                out.append(f"{entry.get('id')}: {tool} removes something but the item is not marked removes: true")
+        if removes and not (entry.get("check") or {}).get("absent"):
+            out.append(f"{entry.get('id')}: a removal must check that the object is absent afterwards")
+    return out
+
+
 @pytest.mark.parametrize("path", CHANGESETS, ids=lambda p: p.name)
 def test_a_change_set_never_deletes(path):
-    for step, tool, _ in _calls(_load(path)):
-        assert not FORBIDDEN.match(tool), f"step {step}: {tool} removes something; a change set only adds or changes"
+    assert removal_violations(_load(path)) == []
+
+
+_REMOVE = {"remove_bridge_domain_subnet": {"tenant": "t", "bridge_domain": "b", "gateway_ip": "10.0.0.254/24"}}
+
+
+def test_a_removal_hidden_in_a_step_is_refused():
+    assert removal_violations({"steps": [{"step": 1, "write": [_REMOVE]}]})
+
+
+def test_an_unmarked_removal_in_a_change_is_refused():
+    cs = {"change_existing": [{"id": "C1", "check": {"absent": True}, "write": [_REMOVE]}]}
+    assert removal_violations(cs)
+
+
+def test_a_marked_removal_needs_an_absent_check():
+    cs = {"change_existing": [{"id": "C1", "removes": True, "check": {"expect": {}}, "write": [_REMOVE]}]}
+    assert removal_violations(cs)
+
+
+def test_a_marked_removal_with_an_absent_check_is_allowed():
+    cs = {"change_existing": [{"id": "C1", "removes": True, "check": {"absent": True}, "write": [_REMOVE]}]}
+    assert removal_violations(cs) == []
+
+
+def test_a_reset_call_is_never_allowed():
+    cs = {"change_existing": [{"id": "C1", "removes": True, "check": {"absent": True},
+                               "write": [{"reset_fabric_policy": {}}]}]}
+    assert removal_violations(cs)
 
 
 @pytest.mark.parametrize("path", CHANGESETS, ids=lambda p: p.name)
@@ -102,7 +152,7 @@ def test_every_entry_is_complete(path):
         assert "path" in check and check.get("expect"), s["step"]
     for c in cs.get("change_existing") or []:
         assert c.get("question") and c.get("write"), c.get("id")
-        assert "from" in c["check"] and c["check"].get("expect"), c.get("id")
+        assert "from" in c["check"] and (c["check"].get("expect") or c["check"].get("absent")), c.get("id")
     for row in cs.get("verify_on_apic") or []:
         assert row.get("row") and row.get("contains"), row
 
@@ -124,3 +174,63 @@ def test_the_change_set_follows_the_current_nip(path):
     assert in_nip, "no steps found in Section 6"
     assert in_nip - covered == set(), f"NIP steps not in {path.name}: {sorted(in_nip - covered)}"
     assert covered - in_nip == set(), f"{path.name} names steps the NIP does not have: {sorted(covered - in_nip)}"
+
+
+# ---- the NIP document's own structure (2026-11-26) ----------------------------------------
+# A NIP is a fixed form so that any author -- an engineer or an agent -- produces the same
+# document, and any reader finds the same thing in the same place (knowledge/runbooks/NIP-Authoring.md).
+REQUIRED_SECTIONS = [
+    "## 1  Introduction", "### 1.2  Scope", "### 1.3  Starting point", "## 2  Design overview",
+    "## 3  Addressing, naming and parameters", "## 4  Design decisions",
+    "### 4.1  Deviations from the reference lab guide", "### 4.2  Design rules",
+    "### 4.3  Coexistence with the other labs", "### 4.4  Changes to existing objects",
+    "### 4.5  Revision history", "## 5  Implementation rules", "## 6  Implementation procedure",
+    "## 7  Deployment (engineer)", "## 8  Verification", "### 8.1  Configuration on the APIC",
+    "## 9  Rollback", "## Appendix A", "## Appendix B",
+]
+
+
+def nip_structure_problems(doc: str, cs: dict) -> list[str]:
+    out = [f"missing section: {h}" for h in REQUIRED_SECTIONS if h not in doc]
+    sec41 = doc.split("### 4.1", 1)[-1].split("### 4.2", 1)[0]
+    defined_d = set(re.findall(r"^\| (D\d+) \|", sec41, re.M))
+    # "its decision D10" names another NIP's decision (a cross-reference), not one of this NIP's.
+    cited_d = set(re.findall(r"(?<!its decision )\b(D\d+)\b", doc))
+    out += [f"decision {d} is cited but not defined in Section 4.1" for d in sorted(cited_d - defined_d)]
+    sec44 = doc.split("### 4.4", 1)[-1].split("### 4.5", 1)[0]
+    doc_c = set(re.findall(r"^\| (C\d+) \|", sec44, re.M))
+    cs_c = {c["id"] for c in cs.get("change_existing") or []}
+    out += [f"{c} is in Section 4.4 but not in the change set" for c in sorted(doc_c - cs_c)]
+    out += [f"{c} is in the change set but not in Section 4.4" for c in sorted(cs_c - doc_c)]
+    for c in cs.get("change_existing") or []:
+        row = next((line for line in sec44.splitlines() if line.startswith(f"| {c['id']} |")), "")
+        if c.get("removes") and "Removed" not in row:
+            out.append(f"{c['id']} removes something; Section 4.4 must say Removed")
+    return out
+
+
+# Written before the fixed form; brought to it at their next version. Only the decision check
+# applies to them meanwhile. Never add a new NIP here.
+EARLIER_FORM = {
+    "Enable-Transit-Routing-NIP": "Section 4 ordered 4.2 coexistence / 4.3 rules and revisions; "
+                                  "its one change to an existing object uses the decision id D10",
+}
+
+
+@pytest.mark.parametrize("path", CHANGESETS, ids=lambda p: p.name)
+def test_the_nip_document_has_the_fixed_form(path):
+    cs = _load(path)
+    doc = (DOCS.parent / cs["nip_document"]).read_text(encoding="utf-8")
+    problems = nip_structure_problems(doc, cs)
+    if cs["nip"] in EARLIER_FORM:
+        problems = [p for p in problems if p.startswith("decision ")]
+    assert problems == []
+
+
+def test_the_structure_check_finds_an_undefined_decision_and_a_missing_change():
+    cs = {"change_existing": [{"id": "C1", "removes": True}, {"id": "C2"}]}
+    doc = "\n".join(REQUIRED_SECTIONS) + "\n### 4.1\n| D1 | a |\n### 4.2\nsee D7\n### 4.4\n| C1 | x | y | Present | gone |\n### 4.5\n"
+    problems = nip_structure_problems(doc, cs)
+    assert any("D7" in p for p in problems)
+    assert any("C2 is in the change set" in p for p in problems)
+    assert any("C1 removes" in p for p in problems)

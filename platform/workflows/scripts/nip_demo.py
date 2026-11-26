@@ -5,7 +5,8 @@
 
 check: reads get_fabric_intent / get_tenant_intent once and reports every step of the change
 set as Present / Missing / Different / Not checkable / Derived, and each change to an existing
-setting as already applied or still to apply. The same comparison the Network Platform Operator
+setting as already applied or still to apply; then the subnet clash check (a subnet the NIP writes
+that overlaps a subnet another object of the tenant owns). The same comparison the Network Platform Operator
 agent makes, done deterministically -- use it to confirm what the agent should report.
 
 reset: for each step of the reset file, skips it when `done_when` already holds, otherwise makes
@@ -105,7 +106,11 @@ def evaluate(changeset: dict, sources: dict) -> dict:
     for c in changeset.get("change_existing") or []:
         ch = c["check"]
         got = walk(sources[ch["source"]], ch["path"])
-        if got is not None and matches(ch["expect"], got, same):
+        if ch.get("absent"):   # an approved removal: done once the object is gone
+            done = got is None
+        else:
+            done = got is not None and matches(ch["expect"], got, same)
+        if done:
             state = "already applied"
         elif got is not None and matches(ch["from"], got, same):
             state = "still to apply"
@@ -113,6 +118,46 @@ def evaluate(changeset: dict, sources: dict) -> dict:
             state = "object missing or another value"
         changes.append({"id": c["id"], "step": str(c["step"]), "state": state})
     return {"steps": steps, "changes": changes, "totals": totals}
+
+
+def _planned_subnets(changeset: dict) -> list[tuple[str, str, str]]:
+    """(step, owner object, gateway) for every subnet the change set's steps would write."""
+    out = []
+    for s in changeset.get("steps") or []:
+        for call in s.get("write") or []:
+            (tool, a), = call.items()
+            if tool == "create_bridge_domain" and a.get("gateway_ip"):
+                out.append((str(s["step"]), a["name"], a["gateway_ip"]))
+            elif tool == "add_bridge_domain_subnet":
+                out.append((str(s["step"]), a["bridge_domain"], a["gateway_ip"]))
+            elif tool == "create_epg" and a.get("subnet"):
+                out.append((str(s["step"]), a["name"], a["subnet"]))
+    return out
+
+
+def _existing_subnets(tenant: dict) -> list[tuple[str, str]]:
+    """(owner object, gateway) for every bridge-domain and EPG subnet the tenant holds now."""
+    out = [(bd.get("name"), sn.get("gateway_ip")) for bd in tenant.get("bridge_domains") or []
+           for sn in bd.get("subnets") or [] if sn.get("gateway_ip")]
+    for ap in tenant.get("application_profiles") or []:
+        for epg in ap.get("epgs") or []:
+            out += [(epg.get("name"), sn.get("ip")) for sn in ((epg.get("subnets") or {}).get("subnets") or []) if sn.get("ip")]
+    return out
+
+
+def subnet_clashes(changeset: dict, sources: dict) -> list[str]:
+    """Subnets the NIP writes that overlap a subnet another object of the tenant already owns.
+    A subnet on its own object (the NIP already implemented) is not a clash. Covers one tenant:
+    route leaking can bring another VRF's subnet in, so every VRF of the tenant is compared."""
+    import ipaddress
+    found = []
+    existing = _existing_subnets(sources.get("tenant") or {})
+    for step, owner, gw in _planned_subnets(changeset):
+        net = ipaddress.ip_interface(gw).network
+        for other, ogw in existing:
+            if other != owner and net.overlaps(ipaddress.ip_interface(ogw).network):
+                found.append(f"step {step}: {gw} on {owner} overlaps {ogw} on {other}")
+    return found
 
 
 def print_report(report: dict) -> None:
@@ -173,9 +218,14 @@ def _load(path: str) -> dict:
 
 
 async def run_check(p: Platform, changeset: dict) -> dict:
-    report = evaluate(changeset, await p.sources(changeset["tenant"]))
+    sources = await p.sources(changeset["tenant"])
+    report = evaluate(changeset, sources)
     print(f"NIP check: {changeset['nip']} {changeset['nip_version']} against the source of truth")
     print_report(report)
+    clashes = subnet_clashes(changeset, sources)
+    print("  subnet clash check:", "none" if not clashes else "")
+    for line in clashes:
+        print(f"    CLASH {line}")
     return report
 
 

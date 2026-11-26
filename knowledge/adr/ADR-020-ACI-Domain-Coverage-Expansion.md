@@ -1311,6 +1311,23 @@ GitLab's own "Prevent outdated deployment jobs" was checked on the lab VM's proj
 
 **Longer term:** one change, one pipeline (batch a change's writes and start one pipeline at the end) would remove the old gates altogether. Not started.
 
+## VMM domain on an AAEP, and the third NIP (2026-11-26)
+
+**Why:** authoring the PBR NIP, the change owner decided to attach the VMM domain vCenter_VMM to HOST_AAEP, as the guide's lab has it: a VMM domain's VLANs reach the host ports only through an AAEP. The platform could not express it. `AepDomainSpec` accepted `physical` and `l3` only, and Terraform resolved only those two, so the PBR lab's vCenter_VMM had never been on any AAEP.
+
+**What:**
+- `create_aep` accepts `{name, type: "vmm"}`.
+- Terraform's `relation_to_domains` resolves a `vmm` entry to `aci_vmm_domain.this[name].id`.
+- The reference checker already treated a VMM entry on an AEP as a reference.
+- Fixed with it: extending an *existing* AEP edited the record's Custom Field data in place before `update()`, the pynautobot shallow-copy fault of 2026-09-16. The client test double refuses that pattern. `create_aep` now deep-copies the AEP list first. Whether a real write was ever lost this way is not confirmed. No earlier NIP extended an existing AEP.
+
+**Evidence:** unit-tested (schema accepts `vmm` and refuses other types; dispatch passes it as a plain dict; client adds it next to Sales_PhyDom and keeps both). **Plan-verified** against the lab APIC in an isolated local state with `tests/fixtures/aep-vmm-domain.yaml` (throwaway `zz-aepvmm-*` objects, fabric-wide only): `Plan: 7 to add`, the AAEP's relation `target_dn = "uni/vmmp-VMware/dom-zz-aepvmm-vmm"`. **Not yet applied:** apply + destroy of the fixture, with the fault check, waits for the change owner's go. The MCP server on the VM and the pipeline's Terraform still run the previous code until deployed.
+
+**The NIP:** `docs/Configure-PBR-NIP.md` 1.0 with `Configure-PBR-NIP.changeset.yaml`, written from the PBR lab guide by the method now in `knowledge/runbooks/NIP-Authoring.md`. Checked against live Nautobot: 17 steps present, 8 missing (the AAEP's VMM domain, the vPC to the ESXi host, Basic_Fltr, SSH_Subj), C1 and C2 to ask.
+- The change-set format gained the **approved removal**: a `change_existing` item with `removes: true`, its own question and an `absent` check. It is the only place a removal call is allowed. The PBR NIP's C1 removes the left-over subnet 10.0.19.254/24 from Backup_BD.
+- `nip_demo.py check` now also runs a subnet clash check.
+- The change-set tests now check the NIP document's fixed form; the transit NIP is exempt by name until its next version.
+
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
 The catalogue had drifted badly out of sync with the code: this ADR and the status tracker both still described 18 tools while 48 were registered, because the work that added the last 30 arrived as live-debugging commits rather than phase increments and nothing prompted a catalogue update. This section is the single consolidated index, so a reader never has to reconstruct the catalogue by grepping `tools/aci.py`. **Query the registry, not this list, if the two ever disagree** — `registry.catalogue()` is authoritative:

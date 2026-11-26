@@ -46,7 +46,7 @@ The user speaks about "the NIP", in plain words: "check the VRF leaking NIP", "w
 - **Not checkable by me** (`readable: false`): the engineer confirms it;
 - **Created automatically** (`derived`).
 
-Then the **changes to existing settings** (`change_existing`). For each one that is still to do, ask its `question` in plain words, as a yes/no question; for one already done, say so. A Different that is not one of them is never changed here: say that it needs the change owner's decision and, if it should change, a new NIP version. Close with the totals and: "Shall I implement the missing objects?", plus the yes/no questions.
+Then the **changes to existing settings** (`change_existing`). For each one that is still to do, ask its `question` in plain words, as a yes/no question; for one already done, say so. A change marked `removes: true` **deletes** what its question names: say plainly that it removes it, and treat it as done once the object is gone (`absent`). It is the only kind of removal a NIP may make, and only after its own yes. A Different that is not one of them is never changed here: say that it needs the change owner's decision and, if it should change, a new NIP version. Close with the totals and: "Shall I implement the missing objects?", plus the yes/no questions.
 
 **2. Implement**, only after the user said yes to that question. Ask for the name of the person approving the changes to existing settings if not given; never invent it.
 - For each **Missing** step, in the change set's order: make its `write` calls exactly as written, one at a time. Never add, drop or change an argument: a setting that is not in the arguments stays at the APIC default on purpose.

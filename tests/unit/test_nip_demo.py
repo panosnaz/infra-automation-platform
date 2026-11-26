@@ -148,3 +148,70 @@ def test_after_the_demo_every_reset_step_still_has_work_to_do():
     sources = {"fabric": _fabric(), "tenant": _full_sales()}
     for step in VRF_RESET["steps"]:
         assert not nip_demo.holds(step["done_when"], sources, {}), step["what"]
+
+
+# ---- an approved removal (format 1, 2026-11-26): a C item with `removes: true` -------------
+REMOVAL_CS = {
+    "steps": [],
+    "change_existing": [{
+        "id": "C1", "step": 15, "removes": True,
+        "question": "Remove the subnet 10.0.19.254/24 from Backup_BD?",
+        "check": {"source": "tenant", "path": "bridge_domains[name=Backup_BD].subnets[gateway_ip=10.0.19.254/24]",
+                  "from": {"scope": "public"}, "absent": True},
+        "write": [{"remove_bridge_domain_subnet": {"tenant": "sales", "bridge_domain": "Backup_BD",
+                                                   "gateway_ip": "10.0.19.254/24"}}]}],
+}
+
+
+def _backup_bd(*subnets) -> dict:
+    return {"tenant": {"bridge_domains": [{"name": "Backup_BD", "subnets": [
+        {"gateway_ip": ip, "scope": scope} for ip, scope in subnets]}]}, "fabric": {}}
+
+
+def test_a_removal_is_still_to_apply_while_the_object_is_there():
+    report = nip_demo.evaluate(REMOVAL_CS, _backup_bd(("10.0.9.254/24", "private"), ("10.0.19.254/24", "public")))
+    assert report["changes"] == [{"id": "C1", "step": "15", "state": "still to apply"}]
+
+
+def test_a_removal_is_applied_once_the_object_is_gone():
+    report = nip_demo.evaluate(REMOVAL_CS, _backup_bd(("10.0.9.254/24", "private")))
+    assert report["changes"][0]["state"] == "already applied"
+
+
+def test_a_removal_target_with_another_value_is_not_asked():
+    """The question names a value; if the object now holds another one, it is not the object asked about."""
+    report = nip_demo.evaluate(REMOVAL_CS, _backup_bd(("10.0.19.254/24", "private")))
+    assert report["changes"][0]["state"] == "object missing or another value"
+
+
+# ---- the subnet clash check (2026-11-26) ---------------------------------------------------
+PBR_CS = yaml.safe_load((ROOT / "docs" / "Configure-PBR-NIP.changeset.yaml").read_text(encoding="utf-8"))
+
+
+def _tenant_with_shared_services() -> dict:
+    """The tenant as the VRF leaking NIP leaves it: SharedServices_EPG owns 10.0.4.254/24."""
+    return {"tenant": {
+        "bridge_domains": [{"name": "Backup_BD", "subnets": [{"gateway_ip": "10.0.9.254/24"}]},
+                           {"name": "Presales_BD", "subnets": [{"gateway_ip": "10.0.1.254/24"}]}],
+        "application_profiles": [{"name": "eCommerce_AP", "epgs": [
+            {"name": "SharedServices_EPG", "subnets": {"subnets": [{"ip": "10.0.4.254/24", "scope": ["shared"]}]}}]}]},
+        "fabric": {}}
+
+
+def test_the_guides_backup_subnet_would_clash_with_shared_services():
+    cs = copy.deepcopy(PBR_CS)
+    step15 = next(s for s in cs["steps"] if s["step"] == 15)
+    step15["write"][0]["create_bridge_domain"]["gateway_ip"] = "10.0.4.254/24"   # the guide's value
+    found = nip_demo.subnet_clashes(cs, _tenant_with_shared_services())
+    assert found and "10.0.4.254/24" in found[0] and "SharedServices_EPG" in found[0]
+
+
+def test_the_pbr_nip_as_written_has_no_subnet_clash():
+    assert nip_demo.subnet_clashes(PBR_CS, _tenant_with_shared_services()) == []
+
+
+def test_a_subnet_already_on_its_own_object_is_not_a_clash():
+    """Re-checking a NIP after it was implemented must not report the NIP against itself."""
+    src = _tenant_with_shared_services()
+    src["tenant"]["bridge_domains"].append({"name": "DB_BD", "subnets": [{"gateway_ip": "10.0.2.254/24"}]})
+    assert nip_demo.subnet_clashes(PBR_CS, src) == []
