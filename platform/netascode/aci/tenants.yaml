@@ -173,6 +173,23 @@ apic:
         dest_from_port: '20'
         apply_to_fragments: false
       description: ICMP, SSH and FTP per the lab document
+    - name: Basic_Fltr
+      entries:
+      - name: ssh
+        stateful: false
+        ether_type: ip
+        description: ''
+        ip_protocol: tcp
+        dest_to_port: '22'
+        dest_from_port: '22'
+        apply_to_fragments: false
+      - name: icmp
+        stateful: false
+        ether_type: ip
+        description: ''
+        ip_protocol: icmp
+        apply_to_fragments: false
+      description: SSH and ICMP -- permitted directly by ACI
     contracts:
     - name: WebServices_Ct
       scope: tenant
@@ -188,12 +205,17 @@ apic:
         apply_both_directions: true
       description: Shared services route leaking contract
     - name: FW_Ct
-      scope: context
+      scope: tenant
       subjects:
       - name: FW_Ct-subj
         filters:
         - Web_Fltr
         service_graph: FW_SGT
+      - name: SSH_Subj
+        filters:
+        - Basic_Fltr
+        reverse_filter_ports: true
+        apply_both_directions: true
       description: Redirect only HTTP/HTTPS DB and Backup via ASAv
     - name: FileServices_Ct
       scope: context
@@ -352,10 +374,30 @@ apic:
         context_aware: single-Context
         function_type: GoTo
         physical_domain: FW_PhyDom
+        concrete_devices:
+        - name: FW_concrete
+          interfaces:
+          - name: concrete_db_int
+            pod_id: 1
+            node_id: 101
+            node_id2: 102
+            path_type: vpc
+            policy_group: FW_DB_vPC
+          - name: concrete_backup_int
+            pod_id: 1
+            node_id: 101
+            node_id2: 102
+            path_type: vpc
+            policy_group: FW_Backup_vPC
+          description: ASA, Po1 on vPC FW_DB_vPC, Po2 on vPC FW_Backup_vPC
         promiscuous_mode: false
         logical_interfaces:
         - name: db_int
+          concrete_interfaces:
+          - FW_concrete/concrete_db_int
         - name: backup_int
+          concrete_interfaces:
+          - FW_concrete/concrete_backup_int
       service_graphs:
       - name: FW_SGT
         device: FW
