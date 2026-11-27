@@ -10,8 +10,9 @@
 # Run:  mcp-server/.venv/Scripts/python platform/workflows/scripts/nip_demo.py reset <this file>
 # It calls the platform's MCP tools (the same ones the agent uses), skips what is already at the
 # starting point, and reads every step back. Tenant writes start pipelines by themselves: approve
-# the NEWEST one, which removes the demo's objects from the APIC; cancel the terraform_apply job
-# of the older ones. Runbook: knowledge/runbooks/Demo-VRF-Route-Leaking-NIP.md.
+# the NEWEST one, which removes the demo's objects from the APIC. The older ones need nothing: an
+# older gate approved by mistake stops at its first step (check_superseded.py) and changes nothing.
+# Runbook: knowledge/runbooks/Demo-VRF-Route-Leaking-NIP.md.
 #
 # done_when uses the change set's check format; `absent: true` = the path finds nothing.
 
