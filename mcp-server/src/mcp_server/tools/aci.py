@@ -59,6 +59,7 @@ from mcp_server.schemas.aci import (
     CreateNdInterfacePolicyRequest,
     CreatePimInterfacePolicyRequest,
     CreateL4L7DeviceRequest,
+    UpdateL4L7DeviceRequest,
     CreateLeafInterfacePolicyGroupRequest,
     CreateLeafInterfaceProfileRequest,
     CreatePodPolicyGroupRequest,
@@ -844,6 +845,26 @@ def create_local_user(request: CreateLocalUserRequest, *, nautobot: NautobotClie
 def create_l4l7_device(request: CreateL4L7DeviceRequest, *, nautobot: NautobotClient) -> dict:
     result = nautobot.create_l4l7_device(**request.model_dump())
     return {"l4l7_device": result, "note": f"L4-L7 device '{request.name}' written to tenant '{request.tenant}'."}
+
+
+@registry.register(
+    name="update_l4l7_device",
+    domain="cisco_aci",
+    description=(
+        "Change an existing logical L4-L7 device's type in place, VIRTUAL <-> PHYSICAL, with the domain "
+        "the new type needs (physical_domain for PHYSICAL, vmm_domain for VIRTUAL; the other domain is "
+        "dropped), and/or its description. Its name, logical interfaces and every service graph using it "
+        "stay as they are. Refused, writing nothing, for an unknown device, values already set, or a type "
+        "change while the device has concrete devices (remove them first). Stored on the Tenant, so the "
+        "tenant webhook starts a pipeline; a type change can make Terraform replace the device, which the "
+        "plan job stops until TF_ALLOW_REPLACE names it."
+    ),
+    schema=UpdateL4L7DeviceRequest,
+)
+def update_l4l7_device(request: UpdateL4L7DeviceRequest, *, nautobot: NautobotClient) -> dict:
+    return nautobot.update_l4l7_device(tenant=request.tenant, name=request.name, device_type=request.device_type,
+                                       physical_domain=request.physical_domain, vmm_domain=request.vmm_domain,
+                                       description=request.description)
 
 
 @registry.register(

@@ -23,7 +23,7 @@ Three evidence levels, defined in [`mcp-server/src/mcp_server/tools/registry.py`
 | `plan-verified` | The Terraform it drives produces a clean plan against the real APIC. | That the resource is actually produced or valid — a clean plan validates against the provider schema only, never live APIC state (see the OSPF fixture note below). |
 | `live-verified` | Exercised for real — over the MCP protocol against live Nautobot, and/or a genuine Terraform apply + destroy with the APIC fault delta checked. | That it is fault-free forever, or that the current session's containers are up right now — this records a session that *happened*, not a live health check. |
 
-**Live counts** (`registry.by_evidence()`, re-confirmed 2026-11-24): 152 tools total — **123 live-verified, 0 plan-verified, 29 unit-tested**. If these numbers drift from what's below, `mcp-server/tests/unit/test_registry.py::test_live_verified_tools_match_the_documented_count` will fail — that test is the drift guard.
+**Live counts** (`registry.by_evidence()`, re-confirmed 2026-11-27): 153 tools total — **123 live-verified, 0 plan-verified, 30 unit-tested**. If these numbers drift from what's below, `mcp-server/tests/unit/test_registry.py::test_live_verified_tools_match_the_documented_count` will fail — that test is the drift guard.
 
 **What cannot be set at all** — as opposed to how far it is proven — is §6, with one ID per gap.
 
@@ -31,7 +31,7 @@ Three evidence levels, defined in [`mcp-server/src/mcp_server/tools/registry.py`
 
 ---
 
-## 1. MCP Tools — all 152
+## 1. MCP Tools — all 153
 
 ### Live-verified (123)
 
@@ -152,7 +152,7 @@ Three evidence levels, defined in [`mcp-server/src/mcp_server/tools/registry.py`
 | 142 | `add_bridge_domain_subnet` | cisco_aci | 2026-10-30, over the real MCP protocol against live Nautobot: unknown BD (`dummy_bd`), overlap in the VRF, network address as gateway, absent gateway, last subnet and a no-subnet BD all refused with prefixes, VLANs and VRF assignments byte-identical; `10.0.5.254/24` added to `DB_BD`, read back via `get_tenant_intent`, REST and the generator (one `DB_BD`, three subnets, VRF and L3Out unchanged), removed, Nautobot and generator output byte-identical to before. Carry-over of BD-level settings unit-tested only. Not applied to the APIC: no generator or Terraform change; multi-subnet BDs applied by pipeline 78 |
 | 143 | `remove_bridge_domain_subnet` | cisco_aci | 2026-10-30, over the real MCP protocol against live Nautobot: unknown BD (`dummy_bd`), overlap in the VRF, network address as gateway, absent gateway, last subnet and a no-subnet BD all refused with prefixes, VLANs and VRF assignments byte-identical; `10.0.5.254/24` added to `DB_BD`, read back via `get_tenant_intent`, REST and the generator (one `DB_BD`, three subnets, VRF and L3Out unchanged), removed, Nautobot and generator output byte-identical to before. Carry-over of BD-level settings unit-tested only. Not applied to the APIC: no generator or Terraform change; multi-subnet BDs applied by pipeline 78 |
 
-### Unit-tested only (29) — reason stated per tool, not as a group
+### Unit-tested only (30) — reason stated per tool, not as a group
 
 Rows 144 to 152 (`list_gui_changes`, `adopt_gui_change`, `start_pipeline`, `delete_filter_entry`, `delete_contract_subject`, `remove_external_epg_subnet`, `create_whole_l3out`, `get_apic_readback`, `update_contract`) stay in this table by number but are **live-verified** (since 2026-11-13; row 150 since 2026-11-17; rows 151 and 152 since 2026-11-24).
 
@@ -196,6 +196,7 @@ Rows 144 to 152 (`list_gui_changes`, `adopt_gui_change`, `start_pipeline`, `dele
 | 150 | `create_whole_l3out` | cisco_aci | **Live-verified 2026-11-17** over the real MCP protocol on the lab VM, as the one write of `adopt_gui_change`: a throwaway L3Out built by hand on the APIC (tenant `sales`: BGP, one border leaf with a static route, an SVI, one peer with a password, one external EPG providing a contract) was reported by pipeline 174 as one proposal and written in one Nautobot write with the peer's password reference; pipeline 175 planned only the owner label on its 11 objects and applied it (faults 26 → 26, no password sent); pipeline 177 sent the password once on request (`ACI_BGP_PASSWORD_ROTATE`); removed with `delete_tenant_object`, pipeline 178 pruned exactly it (faults back to 25). Not called live on its own (outside an adoption); the schema's refusals are unit-tested only |
 | 151 | `get_apic_readback` | cisco_aci | **Live-verified 2026-11-24** over the real MCP protocol on the lab VM: it returned pipeline 245's read-back (2026-11-23), and the VS Code agent used it on pipeline 279 to check the VRF route-leaking NIP's Section 8.1; every answer (contract scope and subjects, EPG relations formed, static paths unformed, learned endpoints, BD settings) matched a direct APIC query made independently. Read-only, over the pipeline's `apic_readback` artifact (`apic-readback.json`, written after an approved apply); 6 dispatch tests, 1 schema test |
 | 152 | `update_contract` | cisco_aci | **Live-verified 2026-11-24** on the lab VM: written over the real MCP protocol by the VS Code agent as the VRF route-leaking NIP's C2 (WebServices_Ct scope context → tenant, both subjects kept in Nautobot); pipeline 279 planned only the scope change for the contract and was approved; the APIC then held scope tenant with WebServices_Ct-subj and Web_Ports_Subj, filter relations formed; verify_apic_faults: no new configuration fault. Refusals checked live 2026-11-23 with nothing written. Changes a contract's scope / description in place, subjects untouched: replaces the create_contract + create_contract_subject pair for a scope change. 3 client tests, 1 schema test, 1 dispatch test |
+| 153 | `update_l4l7_device` | cisco_aci | **Unit-tested 2026-11-27** (2 client tests incl. refusals that write nothing, 2 schema tests, 1 dispatch test). Changes a logical L4-L7 device's type (virtual ↔ physical) with its domain, in place; the graph and interfaces stay. The Terraform consequence is live-measured: on a throwaway device, `device_type` forces a replacement of the device and its two logical interfaces, the APIC accepts the physical device (apply + destroy, faults back to the baseline). The write over MCP is not live yet: it is the PBR NIP FW_Physical's C3 |
 
 **On row 35** (`create_fabric_device`) — the one genuinely ambiguous case. Its Nautobot write path is proven correct by direct evidence, but not through the real MCP transport, so it stays at the weaker level by design.
 

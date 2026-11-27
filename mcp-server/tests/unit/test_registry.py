@@ -261,6 +261,10 @@ def test_live_verified_tools_match_the_documented_count():
     (the VRF NIP's C2 written by the agent over MCP, applied by pipeline 279,
     scope tenant with both subjects on the APIC) and get_apic_readback (used
     by the agent on pipeline 279, matched by a direct APIC query).
+
+    152 -> 153 and unit-tested 29 -> 30 on 2026-11-27: update_l4l7_device, a
+    device's type (virtual <-> physical) and domain changed in place (the PBR
+    NIP's FW_Physical version).
     """
     import mcp_server.tools.aci  # noqa: F401
     import mcp_server.tools.evpn  # noqa: F401
@@ -268,8 +272,8 @@ def test_live_verified_tools_match_the_documented_count():
     from mcp_server.tools.registry import registry
 
     assert len(registry.by_evidence("live-verified")) == 123
-    assert len(registry.by_evidence("unit-tested")) == 29
-    assert len(registry.catalogue()) == 152
+    assert len(registry.by_evidence("unit-tested")) == 30
+    assert len(registry.catalogue()) == 153
 
 
 def test_live_verified_tools_carry_a_note_saying_how():

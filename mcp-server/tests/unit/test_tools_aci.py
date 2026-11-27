@@ -3216,3 +3216,12 @@ def test_update_contract_passes_only_what_was_given():
         ("update_contract", {"tenant": "sales", "name": "WebServices_Ct", "scope": "tenant", "description": None}),
         ("update_contract", {"tenant": "sales", "name": "WebServices_Ct", "scope": None, "description": "d"}),
     ]
+
+
+def test_update_l4l7_device_passes_only_what_was_given():
+    from mcp_server.schemas.aci import UpdateL4L7DeviceRequest
+    from mcp_server.tools.aci import update_l4l7_device
+    fake = _Recorder()
+    update_l4l7_device(UpdateL4L7DeviceRequest(tenant="sales", name="FW", device_type="PHYSICAL", physical_domain="FW_PhyDom"), nautobot=fake)
+    assert fake.calls == [("update_l4l7_device", {"tenant": "sales", "name": "FW", "device_type": "PHYSICAL",
+                                                  "physical_domain": "FW_PhyDom", "vmm_domain": None, "description": None})]

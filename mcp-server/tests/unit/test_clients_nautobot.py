@@ -789,3 +789,38 @@ def test_update_contract_refuses_and_writes_nothing():
         with pytest.raises(NautobotError, match=expected):
             call(client)
         assert record.updates == []
+
+
+# ---- update_l4l7_device (2026-11-27): a device's type and domain in place ----------------
+
+def _fw(**extra):
+    return {"aci_l4l7_services": {"devices": [{
+        "name": "FW", "device_type": "VIRTUAL", "vmm_domain": "vCenter_VMM", "trunking": False,
+        "promiscuous_mode": False, "logical_interfaces": [{"name": "db_int"}, {"name": "backup_int"}], **extra}],
+        "service_graphs": [{"name": "FW_SGT", "device": "FW"}]}}
+
+
+def test_a_virtual_device_becomes_physical_and_keeps_its_interfaces():
+    client, record = _tenant_client(_fw())
+    result = client.update_l4l7_device("sales", "FW", device_type="PHYSICAL", physical_domain="FW_PhyDom")
+    stored = record.updates[0]["custom_fields"]["aci_l4l7_services"]
+    fw = stored["devices"][0]
+    assert fw["device_type"] == "PHYSICAL" and fw["physical_domain"] == "FW_PhyDom" and "vmm_domain" not in fw
+    assert fw["logical_interfaces"] == [{"name": "db_int"}, {"name": "backup_int"}] and fw["trunking"] is False
+    assert stored["service_graphs"] == [{"name": "FW_SGT", "device": "FW"}]
+    assert result["changed"]["device_type"] == {"before": "VIRTUAL", "after": "PHYSICAL"}
+
+
+def test_update_l4l7_device_refuses_and_writes_nothing():
+    import pytest
+    from mcp_server.errors import NautobotError
+    for cf, call, msg in (
+        (_fw(), lambda c: c.update_l4l7_device("sales", "Nope", device_type="PHYSICAL", physical_domain="d"), "not found"),
+        (_fw(concrete_devices=[{"name": "FW_concrete"}]),
+         lambda c: c.update_l4l7_device("sales", "FW", device_type="PHYSICAL", physical_domain="d"), "concrete device"),
+        (_fw(), lambda c: c.update_l4l7_device("sales", "FW", device_type="VIRTUAL", vmm_domain="vCenter_VMM"), "already"),
+    ):
+        client, record = _tenant_client(cf)
+        with pytest.raises(NautobotError, match=msg):
+            call(client)
+        assert record.updates == []

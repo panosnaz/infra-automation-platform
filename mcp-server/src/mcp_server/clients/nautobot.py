@@ -1512,6 +1512,57 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
         tenant_obj.update({"custom_fields": custom_fields})
         return entries
 
+    def update_l4l7_device(self, tenant: str, name: str, device_type: str | None = None,
+                           physical_domain: str | None = None, vmm_domain: str | None = None,
+                           description: str | None = None) -> dict:
+        """Change a logical L4-L7 device's type with its domain, and/or its description, in place.
+        Refused (nothing written) for an unknown device, values already set, or a type change while
+        concrete devices exist: they identify their ports the other type's way (vNIC or leaf port)."""
+        try:
+            tenant_obj = self._get_tenant_or_raise(tenant)
+            custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))
+            services = dict(custom_fields.get("aci_l4l7_services") or {})
+            devices = list(services.get("devices") or [])
+            dev = next((d for d in devices if d.get("name") == name), None)
+            if dev is None:
+                known = ", ".join(d.get("name", "") for d in devices) or "none"
+                raise NautobotError(f"L4-L7 device '{name}' not found in tenant '{tenant}' (known: {known})")
+            changed = {}
+            before_type = str(dev.get("device_type") or "VIRTUAL").upper()
+            if device_type is not None:
+                domain_key, domain = (("physical_domain", physical_domain) if device_type == "PHYSICAL"
+                                      else ("vmm_domain", vmm_domain))
+                if before_type != device_type or dev.get(domain_key) != domain:
+                    if before_type != device_type and dev.get("concrete_devices"):
+                        names = ", ".join(c.get("name", "") for c in dev["concrete_devices"])
+                        raise NautobotError(
+                            f"L4-L7 device '{name}' has concrete device(s) {names}: they identify ports the "
+                            f"{before_type.lower()} way. Remove them before changing the type.")
+                    changed["device_type"] = {"before": before_type, "after": device_type}
+                    changed[domain_key] = {"before": dev.get(domain_key), "after": domain}
+                    dev["device_type"] = device_type
+                    dev[domain_key] = domain
+                    dev.pop("vmm_domain" if device_type == "PHYSICAL" else "physical_domain", None)
+                    if device_type == "PHYSICAL":
+                        dev["trunking"] = False   # a VMM port-group option, invalid on a physical device
+            if description is not None and (dev.get("description") or "") != description:
+                changed["description"] = {"before": dev.get("description") or "", "after": description}
+                dev["description"] = description
+            if not changed:
+                raise NautobotError(f"L4-L7 device '{name}' already has the values given: nothing to change")
+            services["devices"] = devices
+            custom_fields["aci_l4l7_services"] = services
+            tenant_obj.update({"custom_fields": custom_fields})
+        except pynautobot.RequestError as exc:
+            raise NautobotError(f"Nautobot rejected changing L4-L7 device '{name}': {exc}") from exc
+        except NautobotError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise NautobotError(f"Nautobot unreachable or auth failed: {exc}") from exc
+        return {"tenant": tenant, "l4l7_device": name, "changed": changed,
+                "deploy": "Stored on the Tenant: the tenant webhook starts a pipeline. A type change may make "
+                          "Terraform REPLACE the device; the plan job then stops until TF_ALLOW_REPLACE names it."}
+
     def create_l4l7_device(
         self,
         tenant: str,

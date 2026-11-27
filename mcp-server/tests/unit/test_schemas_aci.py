@@ -2533,3 +2533,23 @@ def test_update_contract_request_needs_a_change_and_a_valid_scope():
                 {"tenant": " ", "name": "Web_Ct", "scope": "tenant"}):
         with pytest.raises(ValidationError):
             UpdateContractRequest(**bad)
+
+
+# --- update_l4l7_device (2026-11-27, PBR NIP FW_Physical C3) ------------------------------
+from mcp_server.schemas.aci import UpdateL4L7DeviceRequest  # noqa: E402
+
+
+def test_update_l4l7_device_to_physical_needs_a_physical_domain():
+    with pytest.raises(ValidationError):
+        UpdateL4L7DeviceRequest(tenant="sales", name="FW", device_type="PHYSICAL")
+    req = UpdateL4L7DeviceRequest(tenant="sales", name="FW", device_type="physical", physical_domain="FW_PhyDom")
+    assert req.device_type == "PHYSICAL"
+
+
+def test_update_l4l7_device_to_virtual_needs_a_vmm_domain_and_some_change_is_required():
+    with pytest.raises(ValidationError):
+        UpdateL4L7DeviceRequest(tenant="sales", name="FW", device_type="VIRTUAL")
+    with pytest.raises(ValidationError):
+        UpdateL4L7DeviceRequest(tenant="sales", name="FW")
+    with pytest.raises(ValidationError):
+        UpdateL4L7DeviceRequest(tenant="sales", name="FW", device_type="CLOUD", physical_domain="d")

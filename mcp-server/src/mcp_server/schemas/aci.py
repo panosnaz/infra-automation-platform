@@ -1490,6 +1490,39 @@ class CreateL4L7DeviceRequest(BaseModel):
         return self
 
 
+class UpdateL4L7DeviceRequest(BaseModel):
+    """Change an existing logical L4-L7 device's type (VIRTUAL <-> PHYSICAL) with the domain the new
+    type needs, and/or its description, in place (2026-11-27). Its name, logical interfaces and
+    every service graph that uses it stay as they are: deleting and re-creating the device would
+    first need the graph, the contract and both EPG bindings removed."""
+
+    tenant: str = Field(description="Name of the Tenant that owns the L4-L7 device.")
+    name: str = Field(description="Name of the existing logical L4-L7 device.")
+    device_type: str | None = Field(default=None, description="New type: 'VIRTUAL' or 'PHYSICAL'.")
+    physical_domain: str | None = Field(default=None, description="Existing Physical Domain. Required when the new type is PHYSICAL.")
+    vmm_domain: str | None = Field(default=None, description="Existing VMM Domain. Required when the new type is VIRTUAL.")
+    description: str | None = Field(default=None, description="New description.")
+
+    @field_validator("device_type")
+    @classmethod
+    def _upper(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        if v.upper() not in ("VIRTUAL", "PHYSICAL"):
+            raise ValueError(f"device_type must be VIRTUAL or PHYSICAL, got '{v}'")
+        return v.upper()
+
+    @model_validator(mode="after")
+    def _a_change_with_its_domain(self):
+        if self.device_type is None and self.description is None:
+            raise ValueError("give device_type (with its domain) and/or description: nothing to change")
+        if self.device_type == "PHYSICAL" and not self.physical_domain:
+            raise ValueError("physical_domain is required when the new device_type is PHYSICAL")
+        if self.device_type == "VIRTUAL" and not self.vmm_domain:
+            raise ValueError("vmm_domain is required when the new device_type is VIRTUAL")
+        return self
+
+
 class ConcreteInterfaceSpec(BaseModel):
     """One port on the service appliance (``vnsCIf``), and the logical
     interface it backs.
