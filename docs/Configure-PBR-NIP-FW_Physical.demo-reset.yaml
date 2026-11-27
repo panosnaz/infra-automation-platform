@@ -1,0 +1,123 @@
+# Demo reset for the NIP "Configure PBR -- FW_Physical": returns the source of truth to the demo's
+# starting point, so the demo can be given again and again.
+#
+# Starting point = the state before FW_Physical was first implemented (2026-11-27 morning): the
+# PBR lab with the firewall FW as a VIRTUAL device (no concrete device), the service graph FW_SGT,
+# the redirect policies, FW_Ct with scope VRF and its one subject FW_Ct-subj, Backup_BD still
+# carrying the left-over 10.0.19.254/24 (public); none of the vPC chain to the ESXi host and none
+# of the firewall's own vPCs. The NIP check then reports those objects Missing and asks C1, C2, C3.
+#
+# Kept as it is, because no tool removes one domain from an AAEP: vCenter_VMM on HOST_AAEP
+# (step 7 shows Present at the starting point). The VMM pool and domain, the bridge domains, the
+# EPGs, the redirect policies and Web_Fltr belong to the starting point and are not touched.
+#
+# Run:  mcp-server/.venv/Scripts/python platform/workflows/scripts/nip_demo.py reset <this file>
+# --dry-run first. It calls the platform's MCP tools (the agent's), skips what is already at the
+# starting point, and reads every step back. Tenant writes start pipelines by themselves; approve
+# only the NEWEST one: its plan turns FW back into a virtual device, which Terraform does by
+# REPLACING it (the plan stops until TF_ALLOW_REPLACE names aci_l4_l7_device.this["sales/FW"] and its
+# two aci_l4_l7_logical_interface addresses), and destroys the vPCs and the firewall's access
+# policies. Runbook: knowledge/runbooks/Demo-PBR-NIP-FW_Physical.md.
+#
+# done_when uses the change set's check format; `absent: true` = the path finds nothing.
+
+format: 1
+nip_changeset: docs/Configure-PBR-NIP-FW_Physical.changeset.yaml
+tenant: sales
+
+steps:
+  # ---- tenant: the firewall back to virtual, with the graph and the contract as they were ------
+  - what: >-
+      FW virtual again (no concrete device), FW_SGT and FW_Ct re-created as before the NIP
+      (FW_Ct scope VRF, one subject FW_Ct-subj through FW_SGT, both EPGs bound)
+    done_when: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=FW]",
+                expect: {device_type: VIRTUAL, vmm_domain: vCenter_VMM, concrete_devices: []}}
+    note: >-
+      FW_Ct and FW_SGT refer to each other, so neither can be deleted first: the subject that
+      carries the graph goes first (SSH_Subj keeps the contract non-empty), then the graph, the
+      contract and the device. Starts from the state FW_Physical leaves; from another state the
+      first refusal stops the reset, and the lines it prints say which object is in the way.
+    write:
+      - delete_contract_subject: {tenant: sales, contract: FW_Ct, name: FW_Ct-subj}
+      - delete_tenant_object: {tenant: sales, kind: service_graph, name: FW_SGT}
+      - unbind_epg_contract: {tenant: sales, application_profile: eCommerce_AP, epg: DB_EPG, contract: FW_Ct, relation: consumed}
+      - unbind_epg_contract: {tenant: sales, application_profile: eCommerce_AP, epg: Backup_EPG, contract: FW_Ct, relation: provided}
+      - delete_tenant_object: {tenant: sales, kind: contract, name: FW_Ct}
+      - delete_tenant_object: {tenant: sales, kind: l4l7_device, name: FW}
+      - create_l4l7_device: {tenant: sales, name: FW, consumer_interface: db_int, provider_interface: backup_int,
+                             service_type: FW, device_type: VIRTUAL, function_type: GoTo, context_aware: single-Context,
+                             vmm_domain: vCenter_VMM, description: "ASAv logical firewall (Steps 21-25)"}
+      - create_service_graph: {tenant: sales, name: FW_SGT, contract: FW_Ct, device: FW, node_name: N1, template_type: FW_ROUTED,
+                               consumer_logical_interface: db_int, consumer_redirect_policy: DB_PBR,
+                               provider_logical_interface: backup_int, provider_redirect_policy: Backup_PBR,
+                               description: Single-node FW service graph with PBR}
+      - create_pbr_contract: {tenant: sales, name: FW_Ct, filter_name: Web_Fltr, service_graph: FW_SGT,
+                              consumer_epg: DB_EPG, provider_epg: Backup_EPG,
+                              description: Redirect only HTTP/HTTPS DB and Backup via ASAv}
+
+  - what: Filter Basic_Fltr removed
+    done_when: {source: tenant, path: "json_intent.aci_contracts.filters[name=Basic_Fltr]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: filter, name: Basic_Fltr}
+
+  - what: Backup_BD carries the left-over subnet 10.0.19.254/24 (public) again (C1 not applied yet)
+    done_when: {source: tenant, path: "bridge_domains[name=Backup_BD].subnets[gateway_ip=10.0.19.254/24]",
+                expect: {scope: public}}
+    write:
+      - add_bridge_domain_subnet: {tenant: sales, bridge_domain: Backup_BD, gateway_ip: 10.0.19.254/24, subnet_scope: public}
+
+  # ---- fabric: the vPC chain and the firewall's access policies removed -------------------------
+  - what: Switch profile Leaf101-102_SwProf removed
+    done_when: {source: fabric, path: "fabric_policies.leaf_profiles[name=Leaf101-102_SwProf]", absent: true}
+    write:
+      - delete_fabric_object: {kind: leaf_profile, name: Leaf101-102_SwProf}
+
+  - what: Interface profile Leaf101-102_IntProf removed (with its selectors Server, FW_DB, FW_Backup)
+    done_when: {source: fabric, path: "fabric_policies.access_port_profiles[name=Leaf101-102_IntProf]", absent: true}
+    write:
+      - delete_fabric_object: {kind: access_port_profile, name: Leaf101-102_IntProf}
+
+  - what: vPC policy group FW_DB_vPC removed
+    done_when: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=FW_DB_vPC]", absent: true}
+    write:
+      - delete_fabric_object: {kind: pc_vpc_policy_group, name: FW_DB_vPC}
+
+  - what: vPC policy group FW_Backup_vPC removed
+    done_when: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=FW_Backup_vPC]", absent: true}
+    write:
+      - delete_fabric_object: {kind: pc_vpc_policy_group, name: FW_Backup_vPC}
+
+  - what: vPC policy group Server_IPG removed
+    done_when: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=Server_IPG]", absent: true}
+    write:
+      - delete_fabric_object: {kind: pc_vpc_policy_group, name: Server_IPG}
+
+  - what: vPC protection group Leaf101-102_vPC removed
+    done_when: {source: fabric, path: "fabric_policies.vpc_domains[name=Leaf101-102_vPC]", absent: true}
+    write:
+      - delete_fabric_object: {kind: vpc_domain, name: Leaf101-102_vPC}
+
+  - what: LACP policy LACP_Active removed
+    done_when: {source: fabric, path: "fabric_policies.lacp_policies[name=LACP_Active]", absent: true}
+    write:
+      - delete_fabric_object: {kind: lacp_policy, name: LACP_Active}
+
+  - what: AAEP FW_AAEP removed
+    done_when: {source: fabric, path: "fabric_policies.aeps[name=FW_AAEP]", absent: true}
+    write:
+      - delete_fabric_object: {kind: aep, name: FW_AAEP}
+
+  - what: Physical domain FW_PhyDom removed
+    done_when: {source: fabric, path: "fabric_policies.physical_domains[name=FW_PhyDom]", absent: true}
+    write:
+      - delete_fabric_object: {kind: physical_domain, name: FW_PhyDom}
+
+  - what: VLAN pool FW_PhyPool removed
+    done_when: {source: fabric, path: "fabric_policies.vlan_pools[name=FW_PhyPool]", absent: true}
+    write:
+      - delete_fabric_object: {kind: vlan_pool, name: FW_PhyPool}
+
+# What the NIP check must report at the starting point (the script checks it after the reset).
+expected_check:
+  missing_steps: ["8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "29", "34", "38"]
+  changes_to_ask: [C1, C2, C3]
