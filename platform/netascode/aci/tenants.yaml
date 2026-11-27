@@ -38,10 +38,6 @@ apic:
         public: false
         private: true
         shared: false
-      - ip: 10.0.19.254/24
-        public: true
-        private: false
-        shared: false
       vrf: Presales_VRF
     - name: SharedServices_BD
       unicast_routing: true
@@ -350,12 +346,12 @@ apic:
       - name: FW
         managed: false
         trunking: false
-        vmm_domain: vCenter_VMM
         description: ASAv logical firewall (Steps 21-25)
-        device_type: VIRTUAL
+        device_type: PHYSICAL
         service_type: FW
         context_aware: single-Context
         function_type: GoTo
+        physical_domain: FW_PhyDom
         promiscuous_mode: false
         logical_interfaces:
         - name: db_int
@@ -367,11 +363,13 @@ apic:
           l3_destination: false
           redirect_policy: DB_PBR
           logical_interface: db_int
+          bridge_domain: DB_BD
         contract: FW_Ct
         provider:
           l3_destination: false
           redirect_policy: Backup_PBR
           logical_interface: backup_int
+          bridge_domain: Backup_BD
         node_name: N1
         description: Single-node FW service graph with PBR
         template_type: FW_ROUTED
@@ -419,6 +417,13 @@ apic:
         from: 51
         role: external
       alloc_mode: static
+    - name: FW_PhyPool
+      ranges:
+      - to: 219
+        from: 200
+        role: external
+        alloc_mode: dynamic
+      alloc_mode: dynamic
     vmm_domains:
     - name: vCenter_VMM
       vendor: VMware
@@ -439,6 +444,8 @@ apic:
     physical_domains:
     - name: Sales_PhyDom
       vlan_pool: Sales_PhyPool
+    - name: FW_PhyDom
+      vlan_pool: FW_PhyPool
     l3_domains:
     - name: ExtL3Dom
       vlan_pool: ExtL3_Pool
@@ -446,10 +453,15 @@ apic:
     - name: HOST_AAEP
       domains:
       - Sales_PhyDom
+      - name: vCenter_VMM
+        type: vmm
     - name: EXTERNAL_SWITCH_AAEP
       domains:
       - name: ExtL3Dom
         type: l3
+    - name: FW_AAEP
+      domains:
+      - FW_PhyDom
     leaf_interface_policy_groups:
     - aep: HOST_AAEP
       name: Host_Access_IPG
@@ -457,6 +469,30 @@ apic:
     - aep: EXTERNAL_SWITCH_AAEP
       name: ExtL3_IPG
       lldp_policy: Enable_LLDP
+    lacp_policies:
+    - mode: active
+      name: LACP_Active
+    vpc_domains:
+    - name: Leaf101-102_vPC
+      node1: 101
+      node2: 102
+      domain_id: 100
+    pc_vpc_policy_groups:
+    - aep: HOST_AAEP
+      name: Server_IPG
+      bundle_type: vpc
+      description: vPC to the ESXi host, leaf-a and leaf-b eth1/3
+      lacp_policy: LACP_Active
+    - aep: FW_AAEP
+      name: FW_DB_vPC
+      bundle_type: vpc
+      description: Firewall DB leg, leaf-a and leaf-b eth1/6
+      lacp_policy: LACP_Active
+    - aep: FW_AAEP
+      name: FW_Backup_vPC
+      bundle_type: vpc
+      description: Firewall Backup leg, leaf-a and leaf-b eth1/7
+      lacp_policy: LACP_Active
     cdp_interface_policies:
     - name: Enable_CDP
       admin_state: enabled
@@ -505,6 +541,35 @@ apic:
           from_port: 1
         policy_group: ExtL3_IPG
         selector_type: range
+    - name: Leaf101-102_IntProf
+      selectors:
+      - name: Server
+        blocks:
+        - name: blk1
+          to_card: 1
+          to_port: 3
+          from_card: 1
+          from_port: 3
+        policy_group: Server_IPG
+        selector_type: range
+      - name: FW_DB
+        blocks:
+        - name: blk1
+          to_card: 1
+          to_port: 6
+          from_card: 1
+          from_port: 6
+        policy_group: FW_DB_vPC
+        selector_type: range
+      - name: FW_Backup
+        blocks:
+        - name: blk1
+          to_card: 1
+          to_port: 7
+          from_card: 1
+          from_port: 7
+        policy_group: FW_Backup_vPC
+        selector_type: range
     leaf_profiles:
     - name: Leaf101_SwProf
       selectors:
@@ -526,6 +591,16 @@ apic:
         selector_type: range
       access_port_profiles:
       - Leaf102_IntProf
+    - name: Leaf101-102_SwProf
+      selectors:
+      - name: Leaf101-102_Sel
+        node_blocks:
+        - name: blk1
+          to_node: 102
+          from_node: 101
+        selector_type: range
+      access_port_profiles:
+      - Leaf101-102_IntProf
   fabric_inventory:
     nodes:
     - name: leaf-a
