@@ -158,7 +158,7 @@ The ASAv's access list web_ssh permits SSH, HTTP and HTTPS inbound on the DB int
 | D2 | Backup_BD 10.0.4.254/24; ASAv Gi0/1 10.0.4.253; BACKUP_VM 10.0.4.1 | Backup_BD **10.0.9.254/24**; Backup_PBR to **10.0.9.253**; ASAv Gi0/1 10.0.9.253 and BACKUP_VM 10.0.9.1 (outside ACI) | 10.0.4.254/24 is SharedServices_EPG's subnet in the VRF route-leaking NIP, leaked into Presales_VRF. Change-owner decision, 26 November 2026. |
 | D3 | Interface profiles LEAF101_IFP, LEAF102_IFP, LEAF101-102_IFP; protection group LEAF101-102_ProtectionGroup; Steps 6–7 delete the selector Server from the single-leaf profiles; Steps 9–11 delete the static paths of APP_EPG, DB_EPG and Web_EPG (leaf-a e1/3) | **Leaf101-102_IntProf**, **Leaf101-102_SwProf**, **Leaf101-102_vPC**, following the naming of the other NIPs. Steps 6–7 and 9–11 are not needed | The objects those steps delete do not exist in this design: the single-leaf profiles carry no Server selector, there is no APP_EPG, DB_EPG has no static path, and Web_EPG uses eth1/5 (VRF route-leaking NIP). |
 | D4 | Server_IPG exists already; its port-channel policy is not shown | Server_IPG: vPC with the LACP policy **LACP_Active** (mode active) | Change-owner decision, 26 November 2026. The platform cannot select CDP or LLDP policies on a vPC policy group (NS-02): the APIC defaults apply (LLDP on, CDP off), which is enough for VMM host discovery through LLDP. |
-| D5 | FW is a virtual device with the concrete device FW_concrete on the VM ASAv (adapters 2 and 3) | FW is a **virtual** device **without a concrete device** | The lab has no vCenter; a virtual concrete device cannot exist without one (the platform refuses it). The APIC marks FW and FW_SGT invalid (`missing-cdev`, ten faults). A physical device was considered and rejected: it departs from the guide and still leaves six faults without the hardware. Change-owner decision, 26 November 2026. |
+| D5 | FW is a virtual device with the concrete device FW_concrete on the VM ASAv (adapters 2 and 3) | FW is a **virtual** device **without a concrete device** | The lab has no vCenter; a virtual concrete device cannot exist without one (the platform refuses it). The APIC marks FW and FW_SGT invalid (`missing-cdev`, ten faults). A physical device was considered and rejected: it departs from the guide, and needs a real ASA on real leaf ports. Change-owner decision, 26 November 2026. |
 | D6 | The VMM domain vCenter_VMM is connected to vCenter (VDS, credentials) | vCenter_VMM with its dynamic VLAN pool, **no controller and no credentials**; attached to **HOST_AAEP** | No vCenter in the lab. Attaching the VMM domain to the AAEP is what lets its VLANs reach the vPC on a real fabric (change-owner decision, 26 November 2026). |
 | D7 | Add VMM Domain Association (Backup_EPG): Deploy On Demand, Resolution Pre-provision (the defaults) | **Immediate / Immediate** on DB_EPG and Backup_EPG | Change-owner decision, 26 November 2026: keep the values the source of truth holds. |
 | D8 | FW_Ct first with one subject and no filter (all traffic redirected, Steps 34–35); later that subject is deleted (Step 54) and Web_Subj (Web_Fltr, FW_SGT) and SSH_Subj (Basic_Fltr, no graph) are added (Steps 55, 60) | The final state only: subject **FW_Ct-subj** (Web_Fltr, FW_SGT) and **SSH_Subj** (Basic_Fltr, no graph); scope **Tenant** (C2) | FW_Ct-subj keeps its existing name: renaming a subject means deleting and re-creating it (change-owner decision, 26 November 2026). The intermediate state is a lab exercise, not a target. |
@@ -624,7 +624,9 @@ Repeat with --object for DB_EPG, Backup_EPG, Backup_BD, FW_Ct and FW. See Sectio
 Each diagnose run shows [ok] on layers 1 to 3 (intent, rendered YAML, deployment plan). The pipeline's verify_apic_faults job compares the faults before and after the apply: **no new fault** beyond the known lab families:
 
 - **The ten L4-L7 faults of FW and FW_SGT** (`vnsConfIssue-missing-cdev`): no concrete device without vCenter (D5). They exist already if the PBR objects were deployed before; they are new only on an empty APIC.
-- F1298 / F0699 / F1299 / F0749 — leaves 101 and 102 are not registered in the simulator, so relations to nodes and ports stay unformed. The vPC pair and the selector on eth1/3 belong to this family.
+- Port-down faults (F0546) on leaf ports with nothing connected: not configuration faults.
+
+leaf-a and leaf-b are registered and active, and their ports exist. This simulator nevertheless shows relations to switch objects (static paths, L3Out paths and nodes) as `unformed`, with no fault; relations to policy objects are `formed`. That is the simulator's display, not a missing switch.
 
 On a fabric with vCenter, a fault on DB_EPG, Backup_EPG, FW or FW_SGT other than these is a real problem and must be investigated.
 
@@ -646,7 +648,7 @@ These tests need real switches, vCenter with the VDS, the ESXi host and the conc
 
 ### 8.4  Limits of the lab simulator
 
-The demo APIC is a simulator without vCenter, and leaves 101 and 102 are not registered. It stores and validates every object above; the firewall stays invalid (D5) and relations to switch ports remain unformed. No traffic flows, so Section 8.3 cannot be run in this lab. That is a property of the lab, not of the design or the platform.
+The demo APIC is a simulator without vCenter. leaf-a, leaf-b and both spines are registered, but no traffic passes through them. It stores and validates every object above; the firewall stays invalid (D5) and relations to switch objects are shown unformed (Section 8.2). No traffic flows, so Section 8.3 cannot be run in this lab. That is a property of the lab, not of the design or the platform.
 
 ## 9  Rollback
 
