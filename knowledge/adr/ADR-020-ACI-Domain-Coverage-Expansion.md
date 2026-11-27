@@ -1370,6 +1370,10 @@ So the first FW_Physical pipeline stops at the replace check until `TF_ALLOW_REP
 
 The first try on eth1/40–41 found that **leaf-a eth1/41 is the APIC's own port** in this lab (F0849 `port-configured-for-apic`). The fixture and the NIP use eth1/6–7.
 
+## owner_split refused an unchanged VMM domain on an AEP (2026-11-27)
+
+**Found live:** after the PBR NIP attached vCenter_VMM to HOST_AAEP, every pipeline (298, 301, 306, 308) failed at `owner_split` with "AEP HOST_AAEP: domain vCenter_VMM of type vmm". The VMM-on-AAEP verification of 2026-11-26 had applied its fixture through Terraform directly, so it never passed through the executor's split. That was a gap in the verification. AEPs are Terraform's. `desired.py` diffs two documents with the same fabric part, and `yaml_delta`'s AEP loop judged the type of every domain, unchanged ones included. **Fix:** only a domain that would be added is judged; an added `vmm` domain on the Day-2 delta path stays refused (no task). Tests: positive (split passes) and negative (delta still refuses). Replayed on the VM's real tenants.yaml: split passes.
+
 ## Tenant writes lost silently: the shallow copy, again (2026-11-27)
 
 **Found live:** implementing PBR NIP FW_Physical, the agent's `create_concrete_device` on FW reported success, but the tenant read back without FW_concrete. The agent stopped and reported it rather than retrying. Cause: the client copied the tenant's Custom Field one level deep and then edited FW's own dict inside it. pynautobot diffs the record against its cached state, which that edit also changed, so it sent nothing. This is the fault of 2026-09-16, already fixed on the fabric (Location) side.

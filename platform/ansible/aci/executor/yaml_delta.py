@@ -263,9 +263,11 @@ def access_policies(delta, unsupported, old_apic, new_apic):
             delta["aep_set"].append({"aep": name, "new": True})
         od, nd = aep_domains(oaep.get(name, {})), aep_domains(a)
         for dn in sorted(nd):
+            if od.get(dn) == nd[dn]:
+                continue   # unchanged: nothing to apply, so its type is not judged (2026-11-27, vmm on HOST_AAEP)
             if nd[dn] not in ("phys", "l3dom"):
                 unsupported.append(f"AEP {name}: domain {dn} of type {nd[dn]}")
-            elif od.get(dn) != nd[dn]:
+            else:
                 delta["aep_domain_add"].append({"aep": name, "domain": dn, "domain_type": nd[dn]})
         for dn in sorted(set(od) - set(nd)):
             delta["aep_domain_remove"].append({"aep": name, "domain": dn, "domain_type": od[dn]})

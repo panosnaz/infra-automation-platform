@@ -314,3 +314,32 @@ def test_address_lister_prints_nothing_when_nothing_is_left():
                                       capture_output=True, text=True, check=True).stdout
     assert run('aci_tenant.this["sales"]\naci_vrf.this["sales/V1"]\n') == ""
     assert run('aci_tenant.this["sales"]\naci_filter.this["sales/F1"]\n') == 'aci_filter.this["sales/F1"]\n'
+
+
+# --- an AEP with a VMM domain (2026-11-27) --------------------------------------------------
+# Live: every pipeline after the PBR NIP attached vCenter_VMM to HOST_AAEP failed at owner_split
+# ("AEP HOST_AAEP: domain vCenter_VMM of type vmm"). AEPs are Terraform's; the executor only diffs
+# two documents holding the same fabric part, so an unchanged domain must not be judged at all.
+
+def _nac_with_vmm_on_aep():
+    return {"apic": {
+        "fabric_policies": {"vlan_pools": [{"name": "dyn", "alloc_mode": "dynamic",
+                                            "ranges": [{"from": 100, "to": 199, "role": "external"}]}],
+                            "vmm_domains": [{"name": "vCenter_VMM", "vendor": "VMware", "vlan_pool": "dyn"}]},
+        "access_policies": {"physical_domains": [{"name": "Sales_PhyDom"}],
+                            "aeps": [{"name": "HOST_AAEP", "domains": ["Sales_PhyDom", {"name": "vCenter_VMM", "type": "vmm"}]}]},
+        "tenants": [{"name": "sales", "vrfs": [{"name": "v"}]}]}}
+
+
+def test_a_vmm_domain_on_an_aep_does_not_stop_the_split():
+    _, _, unsupported = desired.build(_nac_with_vmm_on_aep())
+    assert unsupported == []
+
+
+def test_adding_a_vmm_domain_to_an_aep_by_delta_is_still_refused():
+    """The Day-2 delta path has no task for it: an ADDED vmm domain stays refused there."""
+    import yaml_delta
+    old = _nac_with_vmm_on_aep()
+    old["apic"]["access_policies"]["aeps"][0]["domains"] = ["Sales_PhyDom"]
+    _, unsupported = yaml_delta.compute(old, _nac_with_vmm_on_aep())
+    assert any("vCenter_VMM of type vmm" in u for u in unsupported)
