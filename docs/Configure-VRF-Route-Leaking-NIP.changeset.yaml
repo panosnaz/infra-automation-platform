@@ -23,7 +23,7 @@
 
 format: 1
 nip: Configure-VRF-Route-Leaking-NIP
-nip_version: "1.5"
+nip_version: "1.6"
 nip_document: docs/Configure-VRF-Route-Leaking-NIP.md
 title: VRF route leaking (shared services), tenant sales
 tenant: sales

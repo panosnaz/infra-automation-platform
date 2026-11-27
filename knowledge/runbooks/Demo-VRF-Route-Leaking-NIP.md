@@ -6,7 +6,7 @@ asks for approval of the settings it changes, implements it, shows the plan, and
 approved apply verifies the APIC against the NIP's own verification table.
 
 - **NIP:** [`docs/Configure-VRF-Route-Leaking-NIP.md`](../../docs/Configure-VRF-Route-Leaking-NIP.md)
-  (Word and PDF copies next to it), version 1.5.
+  (Word and PDF copies next to it), version 1.6.
 - **What the agent implements:** its change set,
   [`docs/Configure-VRF-Route-Leaking-NIP.changeset.yaml`](../../docs/Configure-VRF-Route-Leaking-NIP.changeset.yaml).
 - **Starting point, and how to return to it:**

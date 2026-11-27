@@ -6,7 +6,7 @@
 |---|---|
 | Document | Network Implementation Plan (NIP) |
 | Change | Implementation of transit routing on the reloaded APIC, from the source of truth |
-| Version / date | 1.5 · 23 November 2026 (revision history: Section 4.3) |
+| Version / date | 1.6 · 27 November 2026 (revision history: Section 4.3) |
 | Prepared by | Network Platform Engineering |
 | Reference | Enable Transit Routing (DCACIA lab guide). Where this document differs from the guide, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -176,7 +176,8 @@ Two design rules apply throughout:
 | 1.2 | 30 October 2026 | LLDP interface policy Enable_LLDP on ExtL3_IPG (as in the lab guide); CDP interface policy Enable_CDP on Host_Access_IPG (D10); the BGP Protocol Profile under L101 removed (default timers). Document renamed Network Implementation Plan (NIP); figures redrawn. | Pipeline 82: 2 created, 2 changed, 1 removed, no new faults |
 | 1.3 | 19 November 2026 | Step 47: the terraform_apply gate approves both writers, Ansible and Terraform (ADR-023), and the order after approval: backup, Ansible prune, Terraform apply, Ansible apply. No configuration change. | Not deployed (text only) |
 | 1.4 | 20 November 2026 | Serial numbers of leaf-a, leaf-b and spine-1 (TEP-1-101, TEP-1-102, TEP-1-103): the values the APIC reports since its factory reset of 20 November 2026 (Sections 3.1 and 6.1, Appendix A); the source of truth already holds them. Appendix B: the agent implements the change set Enable-Transit-Routing-NIP.changeset.yaml, written with this document, and is asked in plain words; Prompts A–C withdrawn. No configuration change. | Not deployed (text only) |
-| 1.5 | 23 November 2026 | OSPF_L3Out encapsulation vlan-20 → vlan-55 (D8; Sections 2.1, 3.2, 3.4, 4.2, 6.6 Step 28, 8, Appendix A; Figures 1, 3 and 4): VLAN 20 lies outside ExtL3_Pool, the pool of ExtL3Dom, and the APIC refused the interface (fault F0467) once the leaves were registered. Configuration change: the VLAN of OSPF_L3Out's SVI on leaf-b eth1/1; the Catalyst's SVI tags VLAN 55. | Not yet deployed |
+| 1.5 | 23 November 2026 | OSPF_L3Out encapsulation vlan-20 → vlan-55 (D8; Sections 2.1, 3.2, 3.4, 4.2, 6.6 Step 28, 8, Appendix A; Figures 1, 3 and 4): VLAN 20 lies outside ExtL3_Pool, the pool of ExtL3Dom, and the APIC refused the interface (fault F0467) once the leaves were registered. Configuration change: the VLAN of OSPF_L3Out's SVI on leaf-b eth1/1; the Catalyst's SVI tags VLAN 55. | Pipeline 254 |
+| 1.6 | 27 November 2026 | Section 8.2 and 8.4: leaf-a, leaf-b and both spines are registered in the simulator; F1298 / F0699 / F1299 / F1893 no longer occur; relations to switch objects are shown unformed with no fault. No configuration change. | Not yet deployed |
 
 ## 5  Implementation rules
 
@@ -762,10 +763,10 @@ Repeat with --object for OSPF_L3Out, BGP_L3Out, Cat_ExtNet, Nexus_ExtNet, Uni-Ro
 
 Each diagnose run shows [ok] on layers 1 to 3 (intent, rendered YAML, Terraform). Layer 4 (the APIC) shows either no fault or only one of the known simulator families:
 
-- F1298 “Node Cannot Deploy” and F0699 “Node Not Leaf For Infra Policies” — the switches are not registered in the simulator.
-- F1299 “Interface profile configuration … has not been deployed on node 101/102 because: Node Not Leaf For Infra Policies”, one per switch profile (Leaf101_SwProf, Leaf102_SwProf), for the same reason. F0699 is the same cause reported against an interface policy group; F1299 reports it against the switch profile's interface profile.
-- F1893 “Only spine nodes can be BGP Route-Reflectors” on the route-reflector node, for the same reason.
+- F0546 “port down” on leaf ports with nothing connected: not configuration faults (the fault check ignores them).
 - The ten L4-L7 faults (missing-cdev, no vCenter) from the PBR lab's objects, which the same pipeline deploys.
+
+leaf-a and leaf-b are registered and active. This simulator nevertheless shows relations to switch objects (static paths, L3Out paths and nodes) as `unformed`, with no fault; relations to policy objects are `formed`. That is the simulator's display, not a missing switch.
 
 On a physical fabric none of the switch faults is expected: there, F1299 or F0699 means a wrong node ID, a leaf that is not registered, or a spine used as a leaf, and must be investigated.
 
@@ -793,7 +794,7 @@ These tests need real switches and external peers. They reproduce the lab guide'
 
 ### 8.4  Limits of the lab simulator
 
-The demo APIC is a simulator with no switches. It stores and validates every object above, and relations to switch ports remain unformed. No OSPF or BGP session forms, no route is exchanged and no ping works, so the functional tests in Section 8.3 cannot be run in this lab. That is a property of the lab, not of the design or the platform.
+The demo APIC is a simulator. leaf-a, leaf-b and both spines are registered, but they are simulated and pass no traffic. It stores and validates every object above, and shows relations to switch ports as unformed (Section 8.2). No OSPF or BGP session forms, no route is exchanged and no ping works, so the functional tests in Section 8.3 cannot be run in this lab. That is a property of the lab, not of the design or the platform.
 
 ## 9  Rollback
 

@@ -6,7 +6,7 @@
 |---|---|
 | Document | Network Implementation Plan (NIP) |
 | Change | VRF route leaking for a shared service (Scenario 1 of the lab guide), from the source of truth |
-| Version / date | 1.5 · 23 November 2026 (revision history: Section 4.5) |
+| Version / date | 1.6 · 27 November 2026 (revision history: Section 4.5) |
 | Prepared by | Network Platform Engineering |
 | Reference | Configure VRF Route Leaking in Shared Services Scenario — LAB, **Scenario 1 only**. Where this document differs from the guide, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -196,7 +196,8 @@ The only attributes of existing objects this change may modify are listed here a
 | 1.2 | 18 November 2026 | States explicitly that Telnet and FTP are allowed between the two EPGs: security notice on the first page, Sections 2.3, Step 18 and 8.3, new rule R9. No configuration change. | Not yet deployed |
 | 1.3 | 19 November 2026 | Figure 5 and Step 34 show both writers: the terraform_apply gate approves both, Ansible and Terraform; after approval the APIC backup, the Ansible prune, the Terraform apply and the Ansible apply, in that order; the read-only checks after them, and where the fault snapshot is taken. Figure 5 names the protocol of each step and shows every job that reads the APIC. No configuration change. | Not yet deployed |
 | 1.4 | 20 November 2026 | Serial numbers of leaf-a and leaf-b (TEP-1-101, TEP-1-102): the values the APIC reports since its factory reset of 20 November 2026 (Sections 3.1 and 6.1, Appendix A); the source of truth already holds them. Appendix B: the agent implements the change set Configure-VRF-Route-Leaking-NIP.changeset.yaml, written with this document, and is asked in plain words; Prompts A–C withdrawn. No configuration change. | Not yet deployed |
-| 1.5 | 23 November 2026 | Statements about what the source of truth held on a given date, or what the platform could do since a date, removed (security notice, Sections 1.3, 2.3, 4.1 D3/D5/D6, 4.2, 4.4, 7); Section 4.4 renamed Changes to existing objects. The document describes the change only; the pre-check reports the current state. No configuration change. Section 3.4: OSPF_L3Out's VLAN is 55 (transit routing NIP 1.5). | Not yet deployed |
+| 1.5 | 23 November 2026 | Statements about what the source of truth held on a given date, or what the platform could do since a date, removed (security notice, Sections 1.3, 2.3, 4.1 D3/D5/D6, 4.2, 4.4, 7); Section 4.4 renamed Changes to existing objects. The document describes the change only; the pre-check reports the current state. No configuration change. Section 3.4: OSPF_L3Out's VLAN is 55 (transit routing NIP 1.5). | Pipeline 279 |
+| 1.6 | 27 November 2026 | Sections 8.2 and 8.4: leaf-a, leaf-b and both spines are registered in the simulator; the fault families of unregistered switches (F1298 / F0699 / F1299 / F0749) no longer occur; relations to switch objects are shown unformed with no fault. No configuration change. | Not yet deployed |
 
 ## 5  Implementation rules
 
@@ -638,8 +639,10 @@ Repeat with --object for SharedServices_VRF, SharedServices_BD, SharedServices_E
 
 Each diagnose run shows [ok] on layers 1 to 3 (intent, rendered YAML, deployment plan). The pipeline's verify_apic_faults job compares the faults before and after the apply: **no new fault** beyond the known simulator families:
 
-- F1298 / F0699 / F1299 / F0749 — the switches are not registered in the simulator, so relations to nodes and ports stay unformed.
+- F0546 “port down” on leaf ports with nothing connected: not configuration faults (the fault check ignores them).
 - The ten L4-L7 faults (missing-cdev, no vCenter) of the PBR lab, which the same pipeline deploys.
+
+leaf-a and leaf-b are registered and active. This simulator nevertheless shows relations to switch objects (static paths, L3Out paths and nodes) as `unformed`, with no fault; relations to policy objects are `formed`. That is the simulator's display, not a missing switch.
 
 On a physical fabric, a fault on Web_EPG or SharedServices_EPG such as F0467 (invalid path or VLAN) means a broken link in the chain of Figure 4 and must be investigated.
 
@@ -661,7 +664,7 @@ These tests need real switches and the ESXi host, with BACKUP_VM's first adapter
 
 ### 8.4  Limits of the lab simulator
 
-The demo APIC is a simulator with no switches. It stores and validates every object above, and relations to switch ports remain unformed. No VRF is deployed to a leaf, no route is leaked to a leaf's routing table and no ping works, so the functional tests in Section 8.3 cannot be run in this lab. That is a property of the lab, not of the design or the platform.
+The demo APIC is a simulator. leaf-a, leaf-b and both spines are registered, but they are simulated and pass no traffic. It stores and validates every object above, and shows relations to switch ports as unformed (Section 8.2). No leaked route can be checked on a leaf and no ping works, so the functional tests in Section 8.3 cannot be run in this lab. That is a property of the lab, not of the design or the platform.
 
 ## 9  Rollback
 
