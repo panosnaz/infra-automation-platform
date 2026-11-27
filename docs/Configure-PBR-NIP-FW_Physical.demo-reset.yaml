@@ -1,23 +1,21 @@
 # Demo reset for the NIP "Configure PBR -- FW_Physical": returns the source of truth to the demo's
 # starting point, so the demo can be given again and again.
 #
-# Starting point = the state before FW_Physical was first implemented (2026-11-27 morning): the
-# PBR lab with the firewall FW as a VIRTUAL device (no concrete device), the service graph FW_SGT,
-# the redirect policies, FW_Ct with scope VRF and its one subject FW_Ct-subj, Backup_BD still
-# carrying the left-over 10.0.19.254/24 (public); none of the vPC chain to the ESXi host and none
-# of the firewall's own vPCs. The NIP check then reports those objects Missing and asks C1, C2, C3.
+# Starting point = the PBR lab WITHOUT its L4-L7 service: no firewall FW, no service graph FW_SGT,
+# no redirect policies, no contract FW_Ct, no Basic_Fltr; none of the vPC chain to the ESXi host and
+# none of the firewall's vPCs and access policies. Backup_BD carries the left-over 10.0.19.254/24
+# (public) again, so that C1 has something to remove. The NIP check then reports those objects
+# Missing and asks only C1: C2 (FW_Ct scope) and C3 (FW physical) change objects that do not exist
+# yet, so FW_Ct is created with scope Tenant and FW directly as a physical device.
 #
-# Kept as it is, because no tool removes one domain from an AAEP: vCenter_VMM on HOST_AAEP
-# (step 7 shows Present at the starting point). The VMM pool and domain, the bridge domains, the
-# EPGs, the redirect policies and Web_Fltr belong to the starting point and are not touched.
+# Kept: the VMM pool and domain, DB_BD, Backup_BD, DB_EPG and Backup_EPG with their VMM domain,
+# Web_Fltr, and vCenter_VMM on HOST_AAEP (no tool removes one domain from an AAEP).
 #
 # Run:  mcp-server/.venv/Scripts/python platform/workflows/scripts/nip_demo.py reset <this file>
 # --dry-run first. It calls the platform's MCP tools (the agent's), skips what is already at the
 # starting point, and reads every step back. Tenant writes start pipelines by themselves; approve
-# only the NEWEST one: its plan turns FW back into a virtual device, which Terraform does by
-# REPLACING it (the plan stops until TF_ALLOW_REPLACE names aci_l4_l7_device.this["sales/FW"] and its
-# two aci_l4_l7_logical_interface addresses), and destroys the vPCs and the firewall's access
-# policies. Runbook: knowledge/runbooks/Demo-PBR-NIP-FW_Physical.md.
+# only the NEWEST one: its plan only deletes (the L4-L7 service, the vPCs, the firewall's access
+# policies) and re-adds the subnet 10.0.19.254/24. Runbook: knowledge/runbooks/Demo-PBR-NIP-FW_Physical.md.
 #
 # done_when uses the change set's check format; `absent: true` = the path finds nothing.
 
@@ -26,34 +24,38 @@ nip_changeset: docs/Configure-PBR-NIP-FW_Physical.changeset.yaml
 tenant: sales
 
 steps:
-  # ---- tenant: the firewall back to virtual, with the graph and the contract as they were ------
-  - what: >-
-      FW virtual again (no concrete device), FW_SGT and FW_Ct re-created as before the NIP
-      (FW_Ct scope VRF, one subject FW_Ct-subj through FW_SGT, both EPGs bound)
-    done_when: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=FW]",
-                expect: {device_type: VIRTUAL, vmm_domain: vCenter_VMM, concrete_devices: []}}
+  # ---- tenant: the L4-L7 service removed -----------------------------------------------------------
+  - what: Service graph FW_SGT removed (and with it FW_Ct's subject FW_Ct-subj, which uses it)
+    done_when: {source: tenant, path: "json_intent.aci_l4l7_services.service_graphs[name=FW_SGT]", absent: true}
     note: >-
       FW_Ct and FW_SGT refer to each other, so neither can be deleted first: the subject that
-      carries the graph goes first (SSH_Subj keeps the contract non-empty), then the graph, the
-      contract and the device. Starts from the state FW_Physical leaves; from another state the
-      first refusal stops the reset, and the lines it prints say which object is in the way.
+      carries the graph goes first (SSH_Subj keeps the contract non-empty), then the graph. Expects
+      the state FW_Physical leaves; from another state the refusal says which object is in the way.
     write:
       - delete_contract_subject: {tenant: sales, contract: FW_Ct, name: FW_Ct-subj}
       - delete_tenant_object: {tenant: sales, kind: service_graph, name: FW_SGT}
+
+  - what: Contract FW_Ct removed (both EPG bindings first)
+    done_when: {source: tenant, path: "json_intent.aci_contracts.contracts[name=FW_Ct]", absent: true}
+    write:
       - unbind_epg_contract: {tenant: sales, application_profile: eCommerce_AP, epg: DB_EPG, contract: FW_Ct, relation: consumed}
       - unbind_epg_contract: {tenant: sales, application_profile: eCommerce_AP, epg: Backup_EPG, contract: FW_Ct, relation: provided}
       - delete_tenant_object: {tenant: sales, kind: contract, name: FW_Ct}
+
+  - what: L4-L7 device FW removed (with its concrete device FW_concrete)
+    done_when: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=FW]", absent: true}
+    write:
       - delete_tenant_object: {tenant: sales, kind: l4l7_device, name: FW}
-      - create_l4l7_device: {tenant: sales, name: FW, consumer_interface: db_int, provider_interface: backup_int,
-                             service_type: FW, device_type: VIRTUAL, function_type: GoTo, context_aware: single-Context,
-                             vmm_domain: vCenter_VMM, description: "ASAv logical firewall (Steps 21-25)"}
-      - create_service_graph: {tenant: sales, name: FW_SGT, contract: FW_Ct, device: FW, node_name: N1, template_type: FW_ROUTED,
-                               consumer_logical_interface: db_int, consumer_redirect_policy: DB_PBR,
-                               provider_logical_interface: backup_int, provider_redirect_policy: Backup_PBR,
-                               description: Single-node FW service graph with PBR}
-      - create_pbr_contract: {tenant: sales, name: FW_Ct, filter_name: Web_Fltr, service_graph: FW_SGT,
-                              consumer_epg: DB_EPG, provider_epg: Backup_EPG,
-                              description: Redirect only HTTP/HTTPS DB and Backup via ASAv}
+
+  - what: Redirect policy DB_PBR removed
+    done_when: {source: tenant, path: "json_intent.aci_l4l7_services.redirect_policies[name=DB_PBR]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: pbr_policy, name: DB_PBR}
+
+  - what: Redirect policy Backup_PBR removed
+    done_when: {source: tenant, path: "json_intent.aci_l4l7_services.redirect_policies[name=Backup_PBR]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: pbr_policy, name: Backup_PBR}
 
   - what: Filter Basic_Fltr removed
     done_when: {source: tenant, path: "json_intent.aci_contracts.filters[name=Basic_Fltr]", absent: true}
@@ -119,5 +121,6 @@ steps:
 
 # What the NIP check must report at the starting point (the script checks it after the reset).
 expected_check:
-  missing_steps: ["8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "29", "34", "38"]
-  changes_to_ask: [C1, C2, C3]
+  missing_steps: ["8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19",
+                  "28", "29", "30", "31", "32", "34", "35", "38"]
+  changes_to_ask: [C1]
