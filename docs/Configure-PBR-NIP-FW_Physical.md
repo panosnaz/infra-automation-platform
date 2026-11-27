@@ -1,19 +1,19 @@
 # Configure Policy-Based Redirect to an L4-L7 Service Node — FW_Physical — Network Implementation Plan (NIP)
 
-*Cisco ACI · tenant sales · DB_EPG ↔ Backup_EPG through the physical firewall FW on leaf-a, service graph FW_SGT with PBR*
+*Cisco ACI · tenant sales · DB_EPG ↔ Backup_EPG through the physical firewall FW on two vPCs, service graph FW_SGT with PBR*
 
 |  |  |
 |---|---|
 | Document | Network Implementation Plan (NIP) |
 | Change | Policy-based redirect (PBR) of the web traffic between the DB and Backup tiers through an L4-L7 firewall, from the source of truth |
-| Variant | **FW_Physical**: the firewall as a physical device on leaf-a eth1/6 and eth1/7. The variant with the guide's virtual ASAv is Configure-PBR-NIP-FW_Virtual (it needs vCenter). |
-| Version / date | 1.1 · 27 November 2026 (revision history: Section 4.5) |
+| Variant | **FW_Physical**: the firewall as a physical device on two vPCs across leaf-a and leaf-b (eth1/6 and eth1/7 on both). The variant with the guide's virtual ASAv is Configure-PBR-NIP-FW_Virtual (it needs vCenter). |
+| Version / date | 1.2 · 27 November 2026 (revision history: Section 4.5) |
 | Prepared by | Network Platform Engineering |
 | Reference | Configure Policy-Based Redirect to Layer 4–Layer 7 Service Node — LAB (guide Steps 1–61). Where this document differs from the guide, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
 | Not in this document | vSphere, the VDS and the virtual machines; the firewall's own configuration; credentials of any kind; the guide's intermediate "all traffic" contract subject |
 
-> **The firewall is a physical device (decision D5).** The guide runs the firewall as a virtual ASAv, which this lab cannot support without vCenter. This plan attaches a physical ASA to leaf-a, eth1/6 (DB leg) and eth1/7 (Backup leg), with its concrete device and access policies. Measured on the lab APIC with the same design: the configuration is complete and valid, and the APIC deploys the service graph to the leaf. Traffic needs the real ASA cabled to those ports (Section 8.3).
+> **The firewall is a physical device (decision D5).** The guide runs the firewall as a virtual ASAv, which this lab cannot support without vCenter. This plan attaches a physical ASA through two vPCs, one per leg, each across leaf-a and leaf-b (DB leg on eth1/6, Backup leg on eth1/7), with its concrete device and access policies. Measured on the lab APIC with the same design: the configuration is complete and valid, and the APIC deploys the service graph to the leaf. Traffic needs the real ASA cabled to those four ports (Section 8.3).
 
 ## 1  Introduction
 
@@ -27,8 +27,8 @@ The change is implemented through the platform. Every object below is entered as
 
 **In scope** — everything the redirect needs on the ACI side, in dependency order:
 
-- Fabric inventory: the two leaves, their port eth1/3 (the ESXi host uplinks) and leaf-a eth1/6 and eth1/7 (the firewall).
-- Access policies: the dynamic VLAN pool and the VMM domain vCenter_VMM, attached to the AAEP HOST_AAEP; the vPC to the ESXi host (LACP policy, vPC protection group, vPC policy group Server_IPG, interface profile and switch profile for leaves 101–102); the firewall's ports (dynamic VLAN pool FW_PhyPool, physical domain FW_PhyDom, AAEP FW_AAEP, policy group FW_Access_IPG, selector FW_Ports on leaf-a).
+- Fabric inventory: the two leaves, their port eth1/3 (the ESXi host uplinks) and eth1/6 and eth1/7 on both leaves (the firewall's two vPCs).
+- Access policies: the dynamic VLAN pool and the VMM domain vCenter_VMM, attached to the AAEP HOST_AAEP; the vPC to the ESXi host (LACP policy, vPC protection group, vPC policy group Server_IPG, interface profile and switch profile for leaves 101–102); the firewall's two vPCs (dynamic VLAN pool FW_PhyPool, physical domain FW_PhyDom, AAEP FW_AAEP, vPC policy groups FW_DB_vPC and FW_Backup_vPC, selectors FW_DB and FW_Backup on both leaves).
 - Tenant networking: the bridge domains DB_BD and Backup_BD, the EPGs DB_EPG and Backup_EPG with their VMM domain association.
 - The L4-L7 service: the logical device FW as a physical device with its concrete device FW_concrete, the redirect policies DB_PBR and Backup_PBR, the service graph template FW_SGT.
 - The contract FW_Ct with two subjects: FW_Ct-subj (web traffic, through FW_SGT) and SSH_Subj (SSH and ICMP, direct), and the filters Web_Fltr and Basic_Fltr.
@@ -54,7 +54,7 @@ The source of truth may already hold some or all of these objects from an earlie
 
 ### 2.1  Topology
 
-One ESXi host is attached to **both leaves on eth1/3 through a vPC** (Server_IPG, LACP active). Its distributed switch is the VMM domain **vCenter_VMM**: on a fabric with vCenter, the APIC creates a port group per EPG and assigns each a VLAN from the dynamic pool 100–199. The database server DB_VM (10.0.2.1/24) is in **DB_EPG**, the backup server BACKUP_VM (10.0.9.1/24) in **Backup_EPG**. The firewall has one leg in each tier: GigabitEthernet0/0 (10.0.2.253) towards DB and GigabitEthernet0/1 (10.0.9.253) towards Backup. Both tiers keep the fabric as their default gateway (10.0.2.254 and 10.0.9.254). In this variant the firewall is a **physical ASA on leaf-a**: Gi0/0 on eth1/6 and Gi0/1 on eth1/7 (decision D5).
+One ESXi host is attached to **both leaves on eth1/3 through a vPC** (Server_IPG, LACP active). Its distributed switch is the VMM domain **vCenter_VMM**: on a fabric with vCenter, the APIC creates a port group per EPG and assigns each a VLAN from the dynamic pool 100–199. The database server DB_VM (10.0.2.1/24) is in **DB_EPG**, the backup server BACKUP_VM (10.0.9.1/24) in **Backup_EPG**. The firewall has one leg in each tier: GigabitEthernet0/0 (10.0.2.253) towards DB and GigabitEthernet0/1 (10.0.9.253) towards Backup. Both tiers keep the fabric as their default gateway (10.0.2.254 and 10.0.9.254). In this variant the firewall is a **physical ASA on two vPCs** (decision D5): its DB leg (port-channel Po1) on eth1/6 of both leaves, its Backup leg (Po2) on eth1/7 of both leaves. Either leaf, or any one link, can fail without cutting a leg.
 
 ![Figure 1 — Topology: leaves, the vPC to the ESXi host, the two tiers and the firewall](Configure-PBR-NIP-FW_Physical-diagrams/NIP-01-topology.png)
 
@@ -67,7 +67,7 @@ DB_EPG **consumes** the contract FW_Ct and Backup_EPG **provides** it. The subje
 - **DB → Backup.** A web packet from DB_VM to BACKUP_VM matches FW_Ct-subj. The leaf does not route it to Backup_BD; the redirect policy **DB_PBR** sends it to 10.0.2.253 (MAC 00:50:56:00:00:AA), the firewall's DB leg, on the consumer connector db_int. The firewall inspects it and routes it out of its Backup leg to BACKUP_VM.
 - **Backup → DB.** The return traffic is redirected by **Backup_PBR** to 10.0.9.253 (MAC 00:50:56:00:00:BB) on the provider connector backup_int, so both directions pass the same firewall and its connection table stays symmetric.
 
-For the two connectors the APIC creates *shadow EPGs* in DB_BD and Backup_BD and deploys them on the firewall's ports, leaf-a eth1/6 and eth1/7, with VLANs it allocates from FW_PhyPool. The guide's L3 Destination (VIP) is cleared on both connectors: with PBR it has no effect, and the redirect works either way.
+For the two connectors the APIC creates *shadow EPGs* in DB_BD and Backup_BD and deploys them on the firewall's two vPCs, with VLANs it allocates from FW_PhyPool: each leg's VLAN on its own vPC, so each bridge domain has its own physical links. The guide's L3 Destination (VIP) is cleared on both connectors: with PBR it has no effect, and the redirect works either way.
 
 ![Figure 2 — The redirect: web traffic through the firewall, SSH and ICMP direct](Configure-PBR-NIP-FW_Physical-diagrams/NIP-02-pbr-flow.png)
 
@@ -95,8 +95,8 @@ Both subjects apply in both directions with reverse filter ports, the defaults. 
 
 | Name | Role | Node ID | Pod | Serial | Model | Port used by this change |
 |---|---|---|---|---|---|---|
-| leaf-a | Leaf | 101 | 1 | TEP-1-101 | Nexus 9000v | eth1/3 → ESXi host, vPC member; eth1/6 → firewall Gi0/0; eth1/7 → firewall Gi0/1 |
-| leaf-b | Leaf | 102 | 1 | TEP-1-102 | Nexus 9000v | eth1/3 → ESXi host, vPC member |
+| leaf-a | Leaf | 101 | 1 | TEP-1-101 | Nexus 9000v | eth1/3 → ESXi host, vPC member; eth1/6 → firewall Po1 (DB leg); eth1/7 → firewall Po2 (Backup leg) |
+| leaf-b | Leaf | 102 | 1 | TEP-1-102 | Nexus 9000v | eth1/3 → ESXi host, vPC member; eth1/6 → firewall Po1 (DB leg); eth1/7 → firewall Po2 (Backup leg) |
 
 ### 3.2  Endpoint groups
 
@@ -116,12 +116,12 @@ The source-of-truth VLAN ID is how the platform stores an EPG (as a VLAN record)
 
 The firewall is a physical ASA and an unmanaged device: ACI programs the fabric around it and never configures it. It must have these values before the functional tests (Section 8.3).
 
-| ASA interface | nameif | Address | MAC (used by the PBR policy) | Leaf port | Concrete interface | Cluster interface | Connector |
-|---|---|---|---|---|---|---|---|
-| GigabitEthernet0/0 | DB | 10.0.2.253/24 | 0050.5600.00aa (D12) | leaf-a eth1/6 | concrete_db_int | db_int | consumer (DB_EPG) |
-| GigabitEthernet0/1 | Backup | **10.0.9.253/24** (guide: 10.0.4.253, D2) | 0050.5600.00bb (D12) | leaf-a eth1/7 | concrete_backup_int | backup_int | provider (Backup_EPG) |
+| ASA interface | Members | nameif | Address | MAC (used by the PBR policy) | ACI vPC (both leaves) | Concrete interface | Cluster interface | Connector |
+|---|---|---|---|---|---|---|---|---|
+| Port-channel1 (LACP active) | two ports: one to leaf-a eth1/6, one to leaf-b eth1/6 | DB | 10.0.2.253/24 | 0050.5600.00aa (D12) | FW_DB_vPC | concrete_db_int | db_int | consumer (DB_EPG) |
+| Port-channel2 (LACP active) | two ports: one to leaf-a eth1/7, one to leaf-b eth1/7 | Backup | **10.0.9.253/24** (guide: 10.0.4.253, D2) | 0050.5600.00bb (D12) | FW_Backup_vPC | concrete_backup_int | backup_int | provider (Backup_EPG) |
 
-The ports carry the shadow EPGs' VLANs, which the APIC allocates from FW_PhyPool; configure the ASA's interfaces to accept them (or as the ASA's documentation describes for an unmanaged PBR node). The ASA's access list web_ssh permits SSH, HTTP and HTTPS inbound on the DB interface (guide Step 20). With this design only HTTP and HTTPS reach it.
+Each port-channel carries its shadow EPG's VLAN, which the APIC allocates from FW_PhyPool; configure the ASA's port-channel to accept it (or as the ASA's documentation describes for an unmanaged PBR node). The ASA's access list web_ssh permits SSH, HTTP and HTTPS inbound on the DB interface (guide Step 20). With this design only HTTP and HTTPS reach it.
 
 ### 3.4  Virtual machines (reference only)
 
@@ -135,7 +135,7 @@ The ports carry the shadow EPGs' VLANs, which the APIC allocates from FW_PhyPool
 | VLAN | Use | Pool / domain | Lab |
 |---|---|---|---|
 | 100–199 | Dynamic: the EPGs DB_EPG and Backup_EPG | vCenter_VMM_Pool, dynamic / vCenter_VMM | L4-L7 PBR (this document) |
-| 200–219 | Dynamic: the firewall's two connectors (shadow EPGs) on leaf-a eth1/6, eth1/7 | FW_PhyPool, dynamic / FW_PhyDom | L4-L7 PBR (this document, D11) |
+| 200–219 | Dynamic: the firewall's two connectors (shadow EPGs) on the vPCs FW_DB_vPC and FW_Backup_vPC | FW_PhyPool, dynamic / FW_PhyDom | L4-L7 PBR (this document, D11) |
 | 11, 13 | Web_EPG and SharedServices_EPG static paths, eth1/5 | Sales_PhyPool 10–30 / Sales_PhyDom | VRF route leaking |
 | 51, 55 | BGP_L3Out and OSPF_L3Out SVIs | ExtL3_Pool 51–60 / ExtL3Dom | Transit routing |
 
@@ -158,13 +158,13 @@ The ports carry the shadow EPGs' VLANs, which the APIC allocates from FW_PhyPool
 | D2 | Backup_BD 10.0.4.254/24; ASAv Gi0/1 10.0.4.253; BACKUP_VM 10.0.4.1 | Backup_BD **10.0.9.254/24**; Backup_PBR to **10.0.9.253**; ASAv Gi0/1 10.0.9.253 and BACKUP_VM 10.0.9.1 (outside ACI) | 10.0.4.254/24 is SharedServices_EPG's subnet in the VRF route-leaking NIP, leaked into Presales_VRF. Change-owner decision, 26 November 2026. |
 | D3 | Interface profiles LEAF101_IFP, LEAF102_IFP, LEAF101-102_IFP; protection group LEAF101-102_ProtectionGroup; Steps 6–7 delete the selector Server from the single-leaf profiles; Steps 9–11 delete the static paths of APP_EPG, DB_EPG and Web_EPG (leaf-a e1/3) | **Leaf101-102_IntProf**, **Leaf101-102_SwProf**, **Leaf101-102_vPC**, following the naming of the other NIPs. Steps 6–7 and 9–11 are not needed | The objects those steps delete do not exist in this design: the single-leaf profiles carry no Server selector, there is no APP_EPG, DB_EPG has no static path, and Web_EPG uses eth1/5 (VRF route-leaking NIP). |
 | D4 | Server_IPG exists already; its port-channel policy is not shown | Server_IPG: vPC with the LACP policy **LACP_Active** (mode active) | Change-owner decision, 26 November 2026. The platform cannot select CDP or LLDP policies on a vPC policy group (NS-02): the APIC defaults apply (LLDP on, CDP off), which is enough for VMM host discovery through LLDP. |
-| D5 | FW is a virtual device with the concrete device FW_concrete on the VM ASAv (adapters 2 and 3) | FW is a **physical** device on FW_PhyDom with the concrete device **FW_concrete**: concrete_db_int on **leaf-a eth1/6** → db_int, concrete_backup_int on **leaf-a eth1/7** → backup_int | The lab has no vCenter, so a virtual device can never become valid. A physical device on the registered leaves can: measured on the lab APIC, a complete physical chain is valid and its service graph is deployed to the leaf. Change-owner decision, 27 November 2026 (FW_Virtual keeps the guide's virtual ASAv). |
+| D5 | FW is a virtual device with the concrete device FW_concrete on the VM ASAv (adapters 2 and 3) | FW is a **physical** device on FW_PhyDom with the concrete device **FW_concrete**: concrete_db_int on the vPC **FW_DB_vPC** (eth1/6 on both leaves) → db_int, concrete_backup_int on the vPC **FW_Backup_vPC** (eth1/7 on both leaves) → backup_int | The lab has no vCenter, so a virtual device can never become valid; a physical device on the registered leaves can (measured). One vPC per leg (Option B): each bridge domain on its own links, no leaf a single point of failure, no sub-interfaces on the ASA. Change-owner decisions, 27 November 2026 (FW_Virtual keeps the guide's virtual ASAv). |
 | D6 | The VMM domain vCenter_VMM is connected to vCenter (VDS, credentials) | vCenter_VMM with its dynamic VLAN pool, **no controller and no credentials**; attached to **HOST_AAEP** | No vCenter in the lab. Attaching the VMM domain to the AAEP is what lets its VLANs reach the vPC on a real fabric (change-owner decision, 26 November 2026). |
 | D7 | Add VMM Domain Association (Backup_EPG): Deploy On Demand, Resolution Pre-provision (the defaults) | **Immediate / Immediate** on DB_EPG and Backup_EPG | Change-owner decision, 26 November 2026: keep the values the source of truth holds. |
 | D8 | FW_Ct first with one subject and no filter (all traffic redirected, Steps 34–35); later that subject is deleted (Step 54) and Web_Subj (Web_Fltr, FW_SGT) and SSH_Subj (Basic_Fltr, no graph) are added (Steps 55, 60) | The final state only: subject **FW_Ct-subj** (Web_Fltr, FW_SGT) and **SSH_Subj** (Basic_Fltr, no graph); scope **Tenant** (C2) | FW_Ct-subj keeps its existing name: renaming a subject means deleting and re-creating it (change-owner decision, 26 November 2026). The intermediate state is a lab exercise, not a target. |
 | D9 | DB_BD, DB_EPG, the VMM domain, Server_IPG and the filters treated as preconfigured | **Every object specified**; nothing assumed | The APIC may be rebuilt from empty. |
 | D10 | Basic_Fltr and Web_Fltr exist from earlier labs; their entries are not shown | Web_Fltr: HTTP (80) and HTTPS (443). Basic_Fltr: SSH (TCP 22) and ICMP | Taken from the guide's described results (Steps 57 and 61). |
-| D11 | — (the guide's virtual device uses the VMM domain) | The firewall's ports: dynamic VLAN pool **FW_PhyPool** 200–219, physical domain **FW_PhyDom**, AAEP **FW_AAEP**, access policy group **FW_Access_IPG**, selector **FW_Ports** (eth1/6–7) in Leaf101_IntProf | A physical device needs a domain on its ports; the pool is dynamic because the APIC allocates each connector's VLAN from it. Change-owner decision, 27 November 2026. |
+| D11 | — (the guide's virtual device uses the VMM domain) | The firewall's vPCs: dynamic VLAN pool **FW_PhyPool** 200–219, physical domain **FW_PhyDom**, AAEP **FW_AAEP**, vPC policy groups **FW_DB_vPC** and **FW_Backup_vPC** (LACP_Active), selectors **FW_DB** (eth1/6) and **FW_Backup** (eth1/7) in Leaf101-102_IntProf | A physical device needs a domain on its ports; the pool is dynamic because the APIC allocates each connector's VLAN from it. The vPC pair and the interface profile are the ESXi host's (Steps 9, 11, 12). Change-owner decision, 27 November 2026. |
 | D12 | Redirect MACs 00:50:56:00:00:AA / BB, the ASAv's adapters | **Kept** | The guide's values. A real ASA has its own interface MACs: on a physical fabric they replace these before deployment (rule R8). |
 
 ### 4.2  Design rules
@@ -183,11 +183,11 @@ The tenant also holds the objects of the transit routing and VRF route-leaking l
 | Transit routing | OSPF_L3Out, BGP_L3Out and everything under them; DB_BD's second subnet 10.0.3.254/24 and its L3Out association; FileServices_Fltr, FileServices_Ct; the route map and match rules; ExtL3_Pool, ExtL3Dom, EXTERNAL_SWITCH_AAEP, ExtL3_IPG, Enable_LLDP; selectors Ext_Nexus (leaf-a eth1/4) and Ext_Catalyst (leaf-b eth1/1); the BGP route reflector, Pod_PG. |
 | VRF route leaking | SharedServices_VRF, SharedServices_BD, SharedServices_EPG, Web_EPG, Presales_BD; WebServices_Ct and its filters; Sales_PhyPool, Sales_PhyDom, Host_Access_IPG, Enable_CDP; selectors Host_Ports (eth1/5) on Leaf101_IntProf and Leaf102_IntProf. |
 
-**Shared** — created by whichever change runs first, then left exactly as they are: tenant sales, Presales_VRF, leaf-a and leaf-b, DB_BD with its subnet 10.0.2.254/24 (with the transit lab), and the interface profile Leaf101_IntProf with its switch profile Leaf101_SwProf, to which this change adds only the selector FW_Ports. **HOST_AAEP** belongs to the VRF route-leaking lab; this change only adds the VMM domain vCenter_VMM to it and keeps Sales_PhyDom.
+**Shared** — created by whichever change runs first, then left exactly as they are: tenant sales, Presales_VRF, leaf-a and leaf-b, and DB_BD with its subnet 10.0.2.254/24 (with the transit lab). The firewall's selectors go into this NIP's own Leaf101-102_IntProf; Leaf101_IntProf and Leaf102_IntProf are not touched. **HOST_AAEP** belongs to the VRF route-leaking lab; this change only adds the VMM domain vCenter_VMM to it and keeps Sales_PhyDom.
 
 **Clash check:**
 
-- Ports eth1/3 (both leaves) and eth1/6–7 (leaf-a) are used by no other lab (transit: leaf-a eth1/4, leaf-b eth1/1; VRF leaking: eth1/5).
+- Ports eth1/3 and eth1/6–7 (both leaves) are used by no other lab (transit: leaf-a eth1/4, leaf-b eth1/1; VRF leaking: eth1/5).
 - VLANs 200–219 are used by no other pool.
 - VLANs 100–199 are dynamic, used only by vCenter_VMM_Pool.
 - 10.0.2.0/24 and 10.0.9.0/24 overlap no other prefix in Presales_VRF, including the leaked 10.0.4.0/24 (D2).
@@ -212,7 +212,8 @@ C3 keeps FW's name, its two cluster interfaces and the service graph. On the API
 | Version | Date | Change | Deployed by |
 |---|---|---|---|
 | 1.0 | 26 November 2026 | First edition, firewall virtual (now the variant Configure-PBR-NIP-FW_Virtual). Change-owner decisions D2, D4–D8 and C1–C2. | Not deployed |
-| 1.1 | 27 November 2026 | Variant FW_Physical: the firewall FW as a physical device on leaf-a eth1/6 and eth1/7, with its concrete device FW_concrete and the access policies of its ports (D5, D11, D12); change C3. Steps 4 and 13–18, 28 added; later steps renumbered. | Not yet deployed |
+| 1.1 | 27 November 2026 | Variant FW_Physical: the firewall FW as a physical device on leaf-a eth1/6 and eth1/7, with its concrete device FW_concrete and the access policies of its ports (D5, D11, D12); change C3. Steps 4 and 13–18, 28 added; later steps renumbered. | Not deployed |
+| 1.2 | 27 November 2026 | The firewall on two vPCs, one per leg, across leaf-a and leaf-b (D5, D11; change-owner decision, Option B): vPC policy groups FW_DB_vPC and FW_Backup_vPC with selectors FW_DB and FW_Backup in Leaf101-102_IntProf replace FW_Access_IPG and the selector FW_Ports on leaf-a; the concrete interfaces sit on the two vPCs. Step 19 added; later steps renumbered. | Not yet deployed |
 
 ## 5  Implementation rules
 
@@ -236,11 +237,11 @@ The steps follow the ACI dependency order: an object is configured only after ev
 
 | Phase | Objects | Depends on |
 |---|---|---|
-| 6.1 Fabric inventory | leaf-a, leaf-b; port eth1/3 on both; leaf-a eth1/6, eth1/7 | — |
+| 6.1 Fabric inventory | leaf-a, leaf-b; ports eth1/3, eth1/6 and eth1/7 on both | — |
 | 6.2 Access policies | VLAN pool → VMM domain → AAEP → LACP policy → vPC protection group → vPC policy group → interface profile → switch profile | 6.1 |
-| 6.3 Firewall ports | VLAN pool → physical domain → AAEP → policy group → selector FW_Ports → switch profile | 6.1 |
+| 6.3 Firewall vPCs | VLAN pool → physical domain → AAEP → vPC policy groups → selectors FW_DB, FW_Backup | 6.1, 6.2 |
 | 6.4 Tenant networking and EPGs | Tenant → Presales_VRF → DB_BD, Backup_BD → DB_EPG, Backup_EPG with their VMM domain | 6.2 |
-| 6.5 L4-L7 service | Device FW (physical) → concrete device FW_concrete → DB_PBR, Backup_PBR → service graph FW_SGT | 6.3, 6.4 |
+| 6.5 L4-L7 service | Device FW (physical) → concrete device FW_concrete on the two vPCs → DB_PBR, Backup_PBR → service graph FW_SGT | 6.3, 6.4 |
 | 6.6 Contract | Web_Fltr, Basic_Fltr → FW_Ct with FW_Ct-subj and both EPGs → SSH_Subj | 6.4, 6.5 |
 
 ### 6.1  Fabric inventory
@@ -282,8 +283,10 @@ The other ports of these leaves (eth1/1, eth1/4, eth1/5) belong to the other lab
 
 | Switch | Port | State | Connects to |
 |---|---|---|---|
-| leaf-a | eth1/6 | Enabled | Firewall FW Gi0/0 (DB leg) |
-| leaf-a | eth1/7 | Enabled | Firewall FW Gi0/1 (Backup leg) |
+| leaf-a | eth1/6 | Enabled | Firewall Po1 (DB leg), vPC FW_DB_vPC |
+| leaf-b | eth1/6 | Enabled | Firewall Po1 (DB leg), vPC FW_DB_vPC |
+| leaf-a | eth1/7 | Enabled | Firewall Po2 (Backup leg), vPC FW_Backup_vPC |
+| leaf-b | eth1/7 | Enabled | Firewall Po2 (Backup leg), vPC FW_Backup_vPC |
 
 ### 6.2  Access policies
 
@@ -368,9 +371,9 @@ This makes leaves 101 and 102 a vPC pair (guide Step 5).
 | Node block | blk1: node 101 to node 102 |
 | Interface profile | Leaf101-102_IntProf |
 
-### 6.3  Access policies for the firewall's ports
+### 6.3  Access policies for the firewall's two vPCs
 
-APIC location: Fabric > Access Policies. The firewall's connectors are deployed on its two ports with VLANs from this pool (Figure 4).
+APIC location: Fabric > Access Policies. Each leg of the firewall is its own vPC across leaf-a and leaf-b, on the vPC pair of Step 9; the connectors are deployed on them with VLANs from FW_PhyPool (Figure 4).
 
 #### Step 13 — Create the VLAN pool FW_PhyPool
 
@@ -395,48 +398,60 @@ APIC location: Fabric > Access Policies. The firewall's connectors are deployed 
 | Name | FW_AAEP |
 | Domain | FW_PhyDom (physical domain) |
 
-#### Step 16 — Create the leaf access-port policy group FW_Access_IPG
+#### Step 16 — Create the vPC policy group FW_DB_vPC
 
 | Setting | Value |
 |---|---|
-| Name | FW_Access_IPG |
-| Type | Leaf Access Port |
+| Name | FW_DB_vPC |
+| Type | vPC |
 | AAEP | FW_AAEP |
-| Interface policies | not set (APIC defaults) |
+| Port channel policy | LACP_Active (Step 8) |
+| CDP, LLDP and other interface policies | not set (APIC defaults; NS-02) |
+| Description | Firewall DB leg, leaf-a and leaf-b eth1/6 |
 
-#### Step 17 — Create the selector FW_Ports in the interface profile Leaf101_IntProf
+#### Step 17 — Create the vPC policy group FW_Backup_vPC
 
 | Setting | Value |
 |---|---|
-| Interface profile | Leaf101_IntProf (shared: create only if missing) |
-| Interface selector | FW_Ports |
+| Name | FW_Backup_vPC |
+| Type | vPC |
+| AAEP | FW_AAEP |
+| Port channel policy | LACP_Active (Step 8) |
+| CDP, LLDP and other interface policies | not set (APIC defaults; NS-02) |
+| Description | Firewall Backup leg, leaf-a and leaf-b eth1/7 |
+
+#### Step 18 — Create the selector FW_DB in the interface profile Leaf101-102_IntProf
+
+| Setting | Value |
+|---|---|
+| Interface profile | Leaf101-102_IntProf (Step 11; on leaves 101 and 102 through Leaf101-102_SwProf) |
+| Interface selector | FW_DB |
 | Selector type | Range |
-| Port block | blk1: card 1, port 6 to card 1, port 7 (eth1/6–7) |
-| Policy group | FW_Access_IPG |
+| Port block | blk1: card 1, port 6 to card 1, port 6 (eth1/6) |
+| Policy group | FW_DB_vPC |
 
-The profile already holds the selectors Ext_Nexus (transit) and Host_Ports (VRF leaking). Do not change them.
-
-#### Step 18 — Switch profile Leaf101_SwProf (shared)
+#### Step 19 — Create the selector FW_Backup in the interface profile Leaf101-102_IntProf
 
 | Setting | Value |
 |---|---|
-| Switch profile | Leaf101_SwProf |
-| Leaf selector | Leaf101_Sel, type Range |
-| Node block | blk1: node 101 to node 101 |
-| Interface profile | Leaf101_IntProf |
+| Interface profile | Leaf101-102_IntProf |
+| Interface selector | FW_Backup |
+| Selector type | Range |
+| Port block | blk1: card 1, port 7 to card 1, port 7 (eth1/7) |
+| Policy group | FW_Backup_vPC |
 
 ### 6.4  Tenant networking and EPGs
 
 APIC location: Tenants > sales.
 
-#### Step 19 — Tenant sales (shared)
+#### Step 20 — Tenant sales (shared)
 
 | Setting | Value |
 |---|---|
 | Name | sales |
 | Description | Workbook PBR/L3Out inventory imported; ready for fresh Terraform plan |
 
-#### Step 20 — VRF Presales_VRF (shared)
+#### Step 21 — VRF Presales_VRF (shared)
 
 | Setting | Value |
 |---|---|
@@ -445,7 +460,7 @@ APIC location: Tenants > sales.
 | Description | Presales consumer VRF |
 | Other settings | not set (APIC defaults: policy control enforced, ingress) |
 
-#### Step 21 — Bridge domain DB_BD (shared with the transit lab)
+#### Step 22 — Bridge domain DB_BD (shared with the transit lab)
 
 | Setting | Value |
 |---|---|
@@ -457,7 +472,7 @@ APIC location: Tenants > sales.
 
 The transit lab adds the subnet 10.0.3.254/24 and the L3Out association to DB_BD. Create DB_BD only if it is missing; never change it.
 
-#### Step 22 — Bridge domain Backup_BD (C1)
+#### Step 23 — Bridge domain Backup_BD (C1)
 
 | Setting | Value |
 |---|---|
@@ -470,7 +485,7 @@ The transit lab adds the subnet 10.0.3.254/24 and the L3Out association to DB_BD
 
 If Backup_BD also has the subnet 10.0.19.254/24, removing it is C1 (Section 4.4).
 
-#### Step 23 — EPG DB_EPG
+#### Step 24 — EPG DB_EPG
 
 | Setting | Value |
 |---|---|
@@ -481,7 +496,7 @@ If Backup_BD also has the subnet 10.0.19.254/24, removing it is C1 (Section 4.4)
 | Description | DB tier EPG -- PBR consumer |
 | Other settings | not set (APIC defaults) |
 
-#### Step 24 — Associate DB_EPG with the VMM domain vCenter_VMM
+#### Step 25 — Associate DB_EPG with the VMM domain vCenter_VMM
 
 | Setting | Value |
 |---|---|
@@ -490,7 +505,7 @@ If Backup_BD also has the subnet 10.0.19.254/24, removing it is C1 (Section 4.4)
 | Resolution immediacy | **Immediate** (D7) |
 | Deployment immediacy | **Immediate** (D7) |
 
-#### Step 25 — EPG Backup_EPG
+#### Step 26 — EPG Backup_EPG
 
 | Setting | Value |
 |---|---|
@@ -501,7 +516,7 @@ If Backup_BD also has the subnet 10.0.19.254/24, removing it is C1 (Section 4.4)
 | Description | Backup tier EPG -- PBR provider |
 | Other settings | not set (APIC defaults) |
 
-#### Step 26 — Associate Backup_EPG with the VMM domain vCenter_VMM
+#### Step 27 — Associate Backup_EPG with the VMM domain vCenter_VMM
 
 | Setting | Value |
 |---|---|
@@ -514,7 +529,7 @@ If Backup_BD also has the subnet 10.0.19.254/24, removing it is C1 (Section 4.4)
 
 APIC location: Tenants > sales > Services > L4-L7, and Policies > Protocol > L4-L7 Policy-Based Redirect.
 
-#### Step 27 — Create the L4-L7 device FW (C3)
+#### Step 28 — Create the L4-L7 device FW (C3)
 
 | Setting | Value |
 |---|---|
@@ -527,20 +542,20 @@ APIC location: Tenants > sales > Services > L4-L7, and Policies > Protocol > L4-
 | Function type | GoTo |
 | Trunking port, promiscuous mode | not set (off) |
 | Cluster interfaces | db_int (consumer side), backup_int (provider side) |
-| Description | ASA physical firewall on leaf-a eth1/6-7 |
+| Description | ASA physical firewall on two vPCs (FW_DB_vPC, FW_Backup_vPC) |
 
-#### Step 28 — Create the concrete device FW_concrete
+#### Step 29 — Create the concrete device FW_concrete
 
 | Setting | Value |
 |---|---|
 | Device | FW |
 | Concrete device | FW_concrete |
-| Interface concrete_db_int | leaf-a (node 101) eth1/6 → cluster interface db_int |
-| Interface concrete_backup_int | leaf-a (node 101) eth1/7 → cluster interface backup_int |
+| Interface concrete_db_int | vPC FW_DB_vPC (leaf-a and leaf-b, eth1/6) → cluster interface db_int |
+| Interface concrete_backup_int | vPC FW_Backup_vPC (leaf-a and leaf-b, eth1/7) → cluster interface backup_int |
 | Encapsulation | not set: allocated by the APIC from FW_PhyPool |
-| Description | ASA, Gi0/0 on leaf-a eth1/6, Gi0/1 on leaf-a eth1/7 |
+| Description | ASA, Po1 on vPC FW_DB_vPC, Po2 on vPC FW_Backup_vPC |
 
-#### Step 29 — Create the redirect policy DB_PBR
+#### Step 30 — Create the redirect policy DB_PBR
 
 | Setting | Value |
 |---|---|
@@ -550,7 +565,7 @@ APIC location: Tenants > sales > Services > L4-L7, and Policies > Protocol > L4-
 | Description | Redirect DB to Backup to ASAv |
 | Hashing, anycast, resilient hashing, Pod-aware redirection, rewrite source MAC, IP SLA | not set (APIC defaults, as the guide's screenshot) |
 
-#### Step 30 — Create the redirect policy Backup_PBR
+#### Step 31 — Create the redirect policy Backup_PBR
 
 | Setting | Value |
 |---|---|
@@ -560,7 +575,7 @@ APIC location: Tenants > sales > Services > L4-L7, and Policies > Protocol > L4-
 | Description | Redirect Backup to DB to ASAv |
 | Other options | not set (APIC defaults) |
 
-#### Step 31 — Create the service graph template FW_SGT
+#### Step 32 — Create the service graph template FW_SGT
 
 | Setting | Value |
 |---|---|
@@ -569,12 +584,12 @@ APIC location: Tenants > sales > Services > L4-L7, and Policies > Protocol > L4-
 | Firewall | Routed, route redirect enabled (template FW_ROUTED) |
 | Consumer connector | cluster interface db_int, redirect policy DB_PBR, L3 destination (VIP) cleared |
 | Provider connector | cluster interface backup_int, redirect policy Backup_PBR, L3 destination (VIP) cleared |
-| Contract | FW_Ct (Step 34) |
+| Contract | FW_Ct (Step 35) |
 | Description | Single-node FW service graph with PBR |
 
 ### 6.6  Contract
 
-#### Step 32 — Filter Web_Fltr
+#### Step 33 — Filter Web_Fltr
 
 | Setting | Value |
 |---|---|
@@ -586,7 +601,7 @@ APIC location: Tenants > sales > Services > L4-L7, and Policies > Protocol > L4-
 | http | IP | TCP | 80 – 80 | No |
 | https | IP | TCP | 443 – 443 | No |
 
-#### Step 33 — Filter Basic_Fltr
+#### Step 34 — Filter Basic_Fltr
 
 | Setting | Value |
 |---|---|
@@ -598,14 +613,14 @@ APIC location: Tenants > sales > Services > L4-L7, and Policies > Protocol > L4-
 | ssh | IP | TCP | 22 – 22 | No |
 | icmp | IP | ICMP | — | No |
 
-#### Step 34 — Contract FW_Ct with the subject FW_Ct-subj (C2)
+#### Step 35 — Contract FW_Ct with the subject FW_Ct-subj (C2)
 
 | Setting | Value |
 |---|---|
 | Name | FW_Ct |
 | Scope | **Tenant** (C2, guide Step 60) |
 | Description | Redirect only HTTP/HTTPS DB and Backup via ASAv |
-| Consumer / provider | DB_EPG consumes, Backup_EPG provides (Steps 35–36) |
+| Consumer / provider | DB_EPG consumes, Backup_EPG provides (Steps 36–37) |
 
 | Subject | Filter | Service graph | Apply both directions | Reverse filter ports |
 |---|---|---|---|---|
@@ -613,15 +628,15 @@ APIC location: Tenants > sales > Services > L4-L7, and Policies > Protocol > L4-
 
 The platform creates the contract, its subject with the service graph and both EPG associations in one call; the scope is then set to Tenant.
 
-#### Step 35 — DB_EPG consumes FW_Ct
+#### Step 36 — DB_EPG consumes FW_Ct
 
-Created by Step 34.
+Created by Step 35.
 
-#### Step 36 — Backup_EPG provides FW_Ct
+#### Step 37 — Backup_EPG provides FW_Ct
 
-Created by Step 34.
+Created by Step 35.
 
-#### Step 37 — Subject SSH_Subj of FW_Ct
+#### Step 38 — Subject SSH_Subj of FW_Ct
 
 | Setting | Value |
 |---|---|
@@ -639,19 +654,19 @@ Carried out by the engineer, not the AI agent (rule R7). Commands run from the r
 
 *Figure 5 — Implementation flow: intent in Nautobot, a pipeline per write, and after approval backup, Ansible prune, Terraform apply and Ansible apply, in that order.*
 
-**Pipelines start by themselves.** Every platform write that changes tenant sales starts a pipeline within seconds; a fabric-wide write (Steps 5–18) does not. Each pipeline renders the whole source of truth as it is when the pipeline starts, so only the **newest** one carries the complete change. An older pipeline approved by mistake stops at its first step and changes nothing (superseded check). If the pre-check finds everything Present and C1–C2 already applied, the agent writes nothing and no pipeline starts.
+**Pipelines start by themselves.** Every platform write that changes tenant sales starts a pipeline within seconds; a fabric-wide write (Steps 5–19) does not. Each pipeline renders the whole source of truth as it is when the pipeline starts, so only the **newest** one carries the complete change. An older pipeline approved by mistake stops at its first step and changes nothing (superseded check). If the pre-check finds everything Present and C1–C2 already applied, the agent writes nothing and no pipeline starts.
 
-#### Step 38 — Pre-change checks
+#### Step 39 — Pre-change checks
 
 - The lab containers are running: Nautobot with its worker, GitLab and its runner, Vault, OPA, MinIO and the MCP server.
 - The source-of-truth schema is complete: `python platform/workflows/scripts/bootstrap_nautobot.py --verify` prints OK.
 - The APIC is reachable and its login, read from Vault, still works.
 
-#### Step 39 — Identify the pipeline to review
+#### Step 40 — Identify the pipeline to review
 
-Wait until the agent reports that it has finished. The newest pipeline with source *trigger* is the one to review; its jobs and approval gate are in its ACI child pipeline. If the agent wrote only fabric-wide objects (Steps 5–18), no pipeline started: the agent asks before starting one.
+Wait until the agent reports that it has finished. The newest pipeline with source *trigger* is the one to review; its jobs and approval gate are in its ACI child pipeline. If the agent wrote only fabric-wide objects (Steps 5–19), no pipeline started: the agent asks before starting one.
 
-#### Step 40 — Review the plan
+#### Step 41 — Review the plan
 
 ```
 cd reasoning
@@ -665,13 +680,13 @@ Read also the Terraform plan and the artifacts `ansible-check.txt` and `ansible-
 
 **The plan job stops at the replace check** (C3): it lists the addresses Terraform would replace. If they are exactly `aci_l4_l7_device.this["sales/FW"]` and its two `aci_l4_l7_logical_interface` entries (plus, if listed, objects that reference them inside FW_SGT), run the pipeline again with the CI variable `TF_ALLOW_REPLACE` set to exactly those addresses, comma-separated. Anything else replaced: decline. No change to any object of Section 4.3. Anything else: decline.
 
-#### Step 41 — Approve the newest pipeline
+#### Step 42 — Approve the newest pipeline
 
 Approve the manual terraform_apply job of the newest pipeline. It approves both writers. After approval the APIC is changed in this order: configuration backup, Ansible prune (C1), Terraform apply, Ansible apply. Then the pipeline only reads: the tenant check, pyATS, the fault comparison and the APIC read-back.
 
 Cancel the terraform_apply job of every older pipeline of the session (housekeeping; they would stop by themselves).
 
-#### Step 42 — Post-change checks
+#### Step 43 — Post-change checks
 
 ```
 $env:PLATFORM_ENVIRONMENT = 'simulator'
@@ -700,9 +715,9 @@ Repeat with --object for DB_EPG, Backup_EPG, Backup_BD, FW_Ct and FW. See Sectio
 | Fabric > Access Policies > Pools > VLAN | FW_PhyPool, dynamic, 200–219 |
 | Fabric > Access Policies > Physical and External Domains > Physical Domains | FW_PhyDom with FW_PhyPool |
 | Fabric > Access Policies > Policies > Global > AAEP | FW_AAEP with FW_PhyDom |
-| Fabric > Access Policies > Interfaces > Leaf Interfaces > Policy Groups > Leaf Access Port | FW_Access_IPG with FW_AAEP |
-| Fabric > Access Policies > Interfaces > Leaf Interfaces > Profiles > Leaf101_IntProf | selector FW_Ports (1/6–1/7) → FW_Access_IPG, next to the other labs' selectors |
-| Tenants > sales > Services > L4-L7 > Devices > FW | Physical, FW_PhyDom, GoTo, single context; cluster interfaces db_int and backup_int; concrete device FW_concrete on leaf-a eth1/6 and eth1/7; **no configuration issue** |
+| Fabric > Access Policies > Interfaces > Leaf Interfaces > Policy Groups > VPC Interface | FW_DB_vPC and FW_Backup_vPC, each with FW_AAEP and LACP_Active |
+| Fabric > Access Policies > Interfaces > Leaf Interfaces > Profiles > Leaf101-102_IntProf | selectors FW_DB (1/6) → FW_DB_vPC and FW_Backup (1/7) → FW_Backup_vPC, next to Server |
+| Tenants > sales > Services > L4-L7 > Devices > FW | Physical, FW_PhyDom, GoTo, single context; cluster interfaces db_int and backup_int; concrete device FW_concrete on the vPCs FW_DB_vPC and FW_Backup_vPC; **no configuration issue** |
 | Tenants > sales > Services > L4-L7 > Deployed Graph Instances | FW_Ct / FW_SGT, state **applied** |
 | Tenants > sales > Policies > Protocol > L4-L7 Policy-Based Redirect | DB_PBR → 10.0.2.253 / 00:50:56:00:00:AA; Backup_PBR → 10.0.9.253 / 00:50:56:00:00:BB |
 | Tenants > sales > Services > L4-L7 > Service Graph Templates > FW_SGT | Node N1 on FW, routed, redirect; consumer db_int / DB_PBR, provider backup_int / Backup_PBR |
@@ -718,11 +733,11 @@ Each diagnose run shows [ok] on layers 1 to 3 (intent, rendered YAML, deployment
 
 leaf-a and leaf-b are registered and active, and their ports exist. This simulator nevertheless shows relations to switch objects (static paths, L3Out paths and nodes) as `unformed`, with no fault; relations to policy objects are `formed`. That is the simulator's display, not a missing switch.
 
-A configuration fault on FW, FW_concrete, FW_SGT, DB_EPG or Backup_EPG is a real problem and must be investigated: F0467 on a shadow EPG, for example, means the selector FW_Ports or the domain FW_PhyDom is missing from the firewall's ports.
+A configuration fault on FW, FW_concrete, FW_SGT, DB_EPG or Backup_EPG is a real problem and must be investigated: F0467 on a shadow EPG, for example, means a selector (FW_DB, FW_Backup) or the domain FW_PhyDom is missing from the firewall's vPCs. Do not move the firewall to leaf-a eth1/41: in this lab it is the APIC's own port (measured: F0849 port-configured-for-apic).
 
 ### 8.3  Functional tests (with the real firewall and hosts)
 
-These tests need real switches, vCenter with the VDS and the ESXi host for the virtual machines, and the ASA cabled to leaf-a eth1/6 and eth1/7 with its interface MACs in the redirect policies (D12). The ASA and BACKUP_VM must use the addresses of Sections 3.3 and 3.4. They reproduce the guide's final verification (Steps 57–61) with this plan's addresses.
+These tests need real switches, vCenter with the VDS and the ESXi host for the virtual machines, and the ASA cabled with two LACP port-channels, Po1 to eth1/6 and Po2 to eth1/7 of both leaves, with its interface MACs in the redirect policies (D12). The ASA and BACKUP_VM must use the addresses of Sections 3.3 and 3.4. They reproduce the guide's final verification (Steps 57–61) with this plan's addresses.
 
 | # | On | Command | Expected result |
 |---|---|---|---|
@@ -738,7 +753,7 @@ These tests need real switches, vCenter with the VDS and the ESXi host for the v
 
 ### 8.4  Limits of the lab simulator
 
-The demo APIC is a simulator without vCenter. leaf-a, leaf-b and both spines are registered, but no traffic passes through them. It stores and validates every object above and deploys the service graph to leaf-a; relations to switch objects are shown unformed (Section 8.2). No traffic flows, so Section 8.3 cannot be run in this lab. That is a property of the lab, not of the design or the platform.
+The demo APIC is a simulator without vCenter. leaf-a, leaf-b and both spines are registered, but no traffic passes through them. It stores and validates every object above and deploys the service graph and the firewall's two vPCs to both leaves; relations to switch objects are shown unformed (Section 8.2). No traffic flows, so Section 8.3 cannot be run in this lab. That is a property of the lab, not of the design or the platform.
 
 ## 9  Rollback
 
@@ -754,7 +769,7 @@ One row per object, in the order of Section 6. Use it for the pre-check of rule 
 | leaf-a | Fabric node | 101, pod 1, leaf, TEP-1-101 — shared | 1 |
 | leaf-b | Fabric node | 102, pod 1, leaf, TEP-1-102 — shared | 2 |
 | leaf-a eth1/3, leaf-b eth1/3 | Fabric ports | enabled | 3 |
-| leaf-a eth1/6, eth1/7 | Fabric ports | enabled, firewall | 4 |
+| leaf-a and leaf-b eth1/6, eth1/7 | Fabric ports | enabled, firewall vPCs | 4 |
 | vCenter_VMM_Pool | VLAN pool | dynamic, 100–199, external | 5 |
 | vCenter_VMM | VMM domain | VMware, vCenter_VMM_Pool, no controller | 6 |
 | HOST_AAEP → vCenter_VMM | AAEP domain | VMM; Sales_PhyDom kept | 7 |
@@ -766,28 +781,29 @@ One row per object, in the order of Section 6. Use it for the pre-check of rule 
 | FW_PhyPool | VLAN pool | dynamic, 200–219, external | 13 |
 | FW_PhyDom | Physical domain | FW_PhyPool | 14 |
 | FW_AAEP | AAEP | FW_PhyDom | 15 |
-| FW_Access_IPG | Leaf access-port policy group | FW_AAEP | 16 |
-| Leaf101_IntProf / FW_Ports | Interface profile / selector | 1/6–1/7, FW_Access_IPG — profile shared | 17 |
-| Leaf101_SwProf | Switch profile | node 101, Leaf101_IntProf — shared | 18 |
-| sales | Tenant | — shared | 19 |
-| Presales_VRF | VRF | — shared | 20 |
-| DB_BD | Bridge domain + subnet | 10.0.2.254/24 private — shared | 21 |
-| Backup_BD | Bridge domain + subnet | 10.0.9.254/24 private; 10.0.19.254/24 removed (C1) | 22 |
-| DB_EPG | EPG | eCommerce_AP, DB_BD, VLAN ID 14 | 23 |
-| DB_EPG → vCenter_VMM | Domain association | VMM, Immediate / Immediate | 24 |
-| Backup_EPG | EPG | eCommerce_AP, Backup_BD, VLAN ID 15 | 25 |
-| Backup_EPG → vCenter_VMM | Domain association | VMM, Immediate / Immediate | 26 |
-| FW | L4-L7 device | physical, FW_PhyDom, GoTo, single; db_int, backup_int (C3) | 27 |
-| FW_concrete | Concrete device | concrete_db_int leaf-a eth1/6 → db_int; concrete_backup_int leaf-a eth1/7 → backup_int | 28 |
-| DB_PBR | Redirect policy | 10.0.2.253, 00:50:56:00:00:AA | 29 |
-| Backup_PBR | Redirect policy | 10.0.9.253, 00:50:56:00:00:BB | 30 |
-| FW_SGT | Service graph template | N1 on FW, routed; db_int / DB_PBR; backup_int / Backup_PBR | 31 |
-| Web_Fltr | Filter | http 80; https 443 | 32 |
-| Basic_Fltr | Filter | ssh 22; icmp | 33 |
-| FW_Ct | Contract | scope Tenant (C2); FW_Ct-subj → Web_Fltr, FW_SGT | 34 |
-| DB_EPG → FW_Ct | Consumed contract | — | 35 |
-| Backup_EPG → FW_Ct | Provided contract | — | 36 |
-| FW_Ct / SSH_Subj | Contract subject | Basic_Fltr, no service graph | 37 |
+| FW_DB_vPC | vPC policy group | FW_AAEP, LACP_Active | 16 |
+| FW_Backup_vPC | vPC policy group | FW_AAEP, LACP_Active | 17 |
+| Leaf101-102_IntProf / FW_DB | Selector | 1/6, FW_DB_vPC | 18 |
+| Leaf101-102_IntProf / FW_Backup | Selector | 1/7, FW_Backup_vPC | 19 |
+| sales | Tenant | — shared | 20 |
+| Presales_VRF | VRF | — shared | 21 |
+| DB_BD | Bridge domain + subnet | 10.0.2.254/24 private — shared | 22 |
+| Backup_BD | Bridge domain + subnet | 10.0.9.254/24 private; 10.0.19.254/24 removed (C1) | 23 |
+| DB_EPG | EPG | eCommerce_AP, DB_BD, VLAN ID 14 | 24 |
+| DB_EPG → vCenter_VMM | Domain association | VMM, Immediate / Immediate | 25 |
+| Backup_EPG | EPG | eCommerce_AP, Backup_BD, VLAN ID 15 | 26 |
+| Backup_EPG → vCenter_VMM | Domain association | VMM, Immediate / Immediate | 27 |
+| FW | L4-L7 device | physical, FW_PhyDom, GoTo, single; db_int, backup_int (C3) | 28 |
+| FW_concrete | Concrete device | concrete_db_int on vPC FW_DB_vPC → db_int; concrete_backup_int on vPC FW_Backup_vPC → backup_int | 29 |
+| DB_PBR | Redirect policy | 10.0.2.253, 00:50:56:00:00:AA | 30 |
+| Backup_PBR | Redirect policy | 10.0.9.253, 00:50:56:00:00:BB | 31 |
+| FW_SGT | Service graph template | N1 on FW, routed; db_int / DB_PBR; backup_int / Backup_PBR | 32 |
+| Web_Fltr | Filter | http 80; https 443 | 33 |
+| Basic_Fltr | Filter | ssh 22; icmp | 34 |
+| FW_Ct | Contract | scope Tenant (C2); FW_Ct-subj → Web_Fltr, FW_SGT | 35 |
+| DB_EPG → FW_Ct | Consumed contract | — | 36 |
+| Backup_EPG → FW_Ct | Provided contract | — | 37 |
+| FW_Ct / SSH_Subj | Contract subject | Basic_Fltr, no service graph | 38 |
 
 ## Appendix B — Using this document with the platform's AI agent
 
