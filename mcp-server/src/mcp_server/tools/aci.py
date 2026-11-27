@@ -860,6 +860,13 @@ def create_l4l7_device(request: CreateL4L7DeviceRequest, *, nautobot: NautobotCl
         "plan job stops until TF_ALLOW_REPLACE names it."
     ),
     schema=UpdateL4L7DeviceRequest,
+    evidence="live-verified",
+    evidence_note=(
+        "Live 2026-11-27 on the lab VM: called over the real MCP protocol by the VS Code agent as the PBR NIP "
+        "FW_Physical's C3 (FW virtual -> physical on FW_PhyDom). Pipeline 319 replaced the device and its two "
+        "logical interfaces (allowed by TF_ALLOW_REPLACE); the APIC then held FW as PHYSICAL with its physical "
+        "domain formed, no configuration issue, and the service graph instance applied. Refusals unit-tested."
+    ),
 )
 def update_l4l7_device(request: UpdateL4L7DeviceRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.update_l4l7_device(tenant=request.tenant, name=request.name, device_type=request.device_type,

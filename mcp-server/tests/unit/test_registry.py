@@ -265,14 +265,17 @@ def test_live_verified_tools_match_the_documented_count():
     152 -> 153 and unit-tested 29 -> 30 on 2026-11-27: update_l4l7_device, a
     device's type (virtual <-> physical) and domain changed in place (the PBR
     NIP's FW_Physical version).
+
+    Live 123 -> 124, unit-tested 30 -> 29 the same day: update_l4l7_device,
+    written by the agent as FW_Physical's C3 and applied by pipeline 319.
     """
     import mcp_server.tools.aci  # noqa: F401
     import mcp_server.tools.evpn  # noqa: F401
     import mcp_server.tools.generic  # noqa: F401
     from mcp_server.tools.registry import registry
 
-    assert len(registry.by_evidence("live-verified")) == 123
-    assert len(registry.by_evidence("unit-tested")) == 30
+    assert len(registry.by_evidence("live-verified")) == 124
+    assert len(registry.by_evidence("unit-tested")) == 29
     assert len(registry.catalogue()) == 153
 
 

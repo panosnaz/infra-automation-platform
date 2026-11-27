@@ -22,7 +22,8 @@ status). Missing token, unreachable GitLab or an unreadable answer: fails closed
 
 Exit 0: no newer pipeline can deploy. Exit 1: superseded, or the check could not be made.
 EVIDENCE: unit-tested (tests/unit/test_check_superseded.py) and replayed on the lab VM against the
-real pipelines of 2026-11-24 (263 stopped by 279; 279 passes). Not yet run inside a pipeline.
+real pipelines of 2026-11-24 (263 stopped by 279; 279 passes). First live run inside a pipeline: 319 on 2026-11-27
+(OK path). The STOP path has not yet run inside a pipeline.
 """
 from __future__ import annotations
 

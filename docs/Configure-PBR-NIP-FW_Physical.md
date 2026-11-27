@@ -213,7 +213,7 @@ C3 keeps FW's name, its two cluster interfaces and the service graph. On the API
 |---|---|---|---|
 | 1.0 | 26 November 2026 | First edition, firewall virtual (now the variant Configure-PBR-NIP-FW_Virtual). Change-owner decisions D2, D4–D8 and C1–C2. | Not deployed |
 | 1.1 | 27 November 2026 | Variant FW_Physical: the firewall FW as a physical device on leaf-a eth1/6 and eth1/7, with its concrete device FW_concrete and the access policies of its ports (D5, D11, D12); change C3. Steps 4 and 13–18, 28 added; later steps renumbered. | Not deployed |
-| 1.2 | 27 November 2026 | The firewall on two vPCs, one per leg, across leaf-a and leaf-b (D5, D11; change-owner decision, Option B): vPC policy groups FW_DB_vPC and FW_Backup_vPC with selectors FW_DB and FW_Backup in Leaf101-102_IntProf replace FW_Access_IPG and the selector FW_Ports on leaf-a; the concrete interfaces sit on the two vPCs. Step 19 added; later steps renumbered. | Not yet deployed |
+| 1.2 | 27 November 2026 | The firewall on two vPCs, one per leg, across leaf-a and leaf-b (D5, D11; change-owner decision, Option B): vPC policy groups FW_DB_vPC and FW_Backup_vPC with selectors FW_DB and FW_Backup in Leaf101-102_IntProf replace FW_Access_IPG and the selector FW_Ports on leaf-a; the concrete interfaces sit on the two vPCs. Step 19 added; later steps renumbered. | Pipeline 319 |
 
 ## 5  Implementation rules
 
