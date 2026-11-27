@@ -346,12 +346,12 @@ apic:
       - name: FW
         managed: false
         trunking: false
-        vmm_domain: vCenter_VMM
         description: ASAv logical firewall (Steps 21-25)
-        device_type: VIRTUAL
+        device_type: PHYSICAL
         service_type: FW
         context_aware: single-Context
         function_type: GoTo
+        physical_domain: FW_PhyDom
         promiscuous_mode: false
         logical_interfaces:
         - name: db_int
