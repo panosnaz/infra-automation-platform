@@ -35,7 +35,7 @@ A NIP comes as two files: the document people approve (`docs/<name>-NIP.md`, wit
 
 The user speaks about "the NIP", in plain words: "check the VRF leaking NIP", "what does this NIP need?", "implement it", "is the APIC as the NIP says?". Never ask them for section numbers, C items or file names, and never show them the change set: it works behind the scenes.
 
-**Before anything else.** Find the change set whose `nip` matches the NIP the user names (search `docs/*-NIP.changeset.yaml`). If there is none, say that this NIP has no change set yet and stop: do not work from the document's text. If its `nip_version` is not the version in the document's header, say that the two are out of step and stop.
+**Before anything else.** Find the change set whose `nip` matches the NIP the user names (search `docs/*-NIP*.changeset.yaml`). A NIP may have variants with a suffix (e.g. `Configure-PBR-NIP-FW_Virtual` and `-FW_Physical`): if the user's words match more than one, ask which one, naming the variants. If there is none, say that this NIP has no change set yet and stop: do not work from the document's text. If its `nip_version` is not the version in the document's header, say that the two are out of step and stop.
 
 **Your sources are the NIP, its change set and the MCP tools, nothing else.** Report Nautobot as it is now. Do not read the project's other documents for this (status notes, runbooks, ADRs, backups), and do not comment on the lab's history: what was there on another date, earlier pipelines or earlier builds. The NIP describes the change; the tools give the current state.
 

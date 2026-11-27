@@ -24,7 +24,7 @@ import mcp_server.tools.aci  # noqa: F401  (registers the ACI tools)
 from mcp_server.tools.registry import registry
 
 DOCS = Path(__file__).resolve().parents[3] / "docs"
-CHANGESETS = sorted(DOCS.glob("*-NIP.changeset.yaml"))
+CHANGESETS = sorted(DOCS.glob("*-NIP*.changeset.yaml"))
 FORBIDDEN = re.compile(r"^(delete_|reset_|unbind_|remove_)")
 
 
@@ -64,7 +64,7 @@ def test_every_call_passes_the_real_tool_schema(path):
         spec.schema.model_validate(args)
 
 
-RESETS = sorted(DOCS.glob("*-NIP.demo-reset.yaml"))
+RESETS = sorted(DOCS.glob("*-NIP*.demo-reset.yaml"))
 
 
 @pytest.mark.parametrize("path", RESETS, ids=lambda p: p.name)

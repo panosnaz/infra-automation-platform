@@ -1323,7 +1323,7 @@ GitLab's own "Prevent outdated deployment jobs" was checked on the lab VM's proj
 
 **Evidence:** unit-tested (schema accepts `vmm` and refuses other types; dispatch passes it as a plain dict; client adds it next to Sales_PhyDom and keeps both). **Plan-verified** against the lab APIC in an isolated local state with `tests/fixtures/aep-vmm-domain.yaml` (throwaway `zz-aepvmm-*` objects, fabric-wide only): `Plan: 7 to add`, the AAEP's relation `target_dn = "uni/vmmp-VMware/dom-zz-aepvmm-vmm"`. **Live-verified the same day:** apply (7 added, both AAEP relations `formed`, the VMM one to `vmmDomP`) and destroy (7 destroyed), faults 1041 before and after. The MCP server on the VM and the pipeline's Terraform still run the previous code until deployed.
 
-**The NIP:** `docs/Configure-PBR-NIP.md` 1.0 with `Configure-PBR-NIP.changeset.yaml`, written from the PBR lab guide by the method now in `knowledge/runbooks/NIP-Authoring.md`. Checked against live Nautobot: 17 steps present, 8 missing (the AAEP's VMM domain, the vPC to the ESXi host, Basic_Fltr, SSH_Subj), C1 and C2 to ask.
+**The NIP:** `docs/Configure-PBR-NIP.md` 1.0 (renamed `Configure-PBR-NIP-FW_Virtual` on 2026-11-27) with its change set, written from the PBR lab guide by the method now in `knowledge/runbooks/NIP-Authoring.md`. Checked against live Nautobot: 17 steps present, 8 missing (the AAEP's VMM domain, the vPC to the ESXi host, Basic_Fltr, SSH_Subj), C1 and C2 to ask.
 - The change-set format gained the **approved removal**: a `change_existing` item with `removes: true`, its own question and an `absent` check. It is the only place a removal call is allowed. The PBR NIP's C1 removes the left-over subnet 10.0.19.254/24 from Backup_BD.
 - `nip_demo.py check` now also runs a subnet clash check.
 - The change-set tests now check the NIP document's fixed form; the transit NIP is exempt by name until its next version.
@@ -1341,6 +1341,22 @@ GitLab's own "Prevent outdated deployment jobs" was checked on the lab VM's proj
 
 **Evidence:** live-verified apply + destroy of `tests/fixtures/l4l7-pbr-physical-complete.yaml`. The repository's module plans the identical 48 resources. The virtual FW of the PBR lab stays invalid without vCenter (`missing-cdev`), but its graph is now complete, so it needs only the concrete device.
 
+## A device's type in place: `update_l4l7_device`, and the PBR NIP's physical variant (2026-11-27)
+
+**Why:** the change owner chose a physical firewall for the PBR lab (a virtual one cannot become valid without vCenter). Re-creating FW through the existing tools would have needed five removals: both EPG bindings, the contract, the graph and the device are deleted only when nothing references them.
+
+**What:** `update_l4l7_device(tenant, name, device_type?, physical_domain? | vmm_domain?, description?)` changes the type with the domain the new type needs and drops the other. Name, logical interfaces and graphs stay. Refused, writing nothing, for an unknown device, values already set, or a type change while concrete devices exist (they identify ports the other type's way).
+
+**Evidence:** unit-tested (client incl. refusals, schema, dispatch). **The Terraform side was measured live** on a throwaway device in an isolated state:
+- `device_type` forces a **replacement** of `aci_l4_l7_device` and its two `aci_l4_l7_logical_interface` resources (Plan: 3 to add, 3 to destroy);
+- the APIC accepted the physical device with its physical-domain relation formed;
+- without a concrete device it raises `missing-cdev` (expected: FW_Physical adds FW_concrete in the same change);
+- destroyed; faults back to 1041.
+
+So the first FW_Physical pipeline stops at the replace check until `TF_ALLOW_REPLACE` names those addresses, and NIP Section 7 says so. The write over MCP is not live yet.
+
+**The PBR NIP now has two variants:** `Configure-PBR-NIP-FW_Virtual` 1.0 (the guide's virtual ASAv) and `Configure-PBR-NIP-FW_Physical` 1.1 (37 steps, C1–C3).
+
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
 The catalogue had drifted badly out of sync with the code: this ADR and the status tracker both still described 18 tools while 48 were registered, because the work that added the last 30 arrived as live-debugging commits rather than phase increments and nothing prompted a catalogue update. This section is the single consolidated index, so a reader never has to reconstruct the catalogue by grepping `tools/aci.py`. **Query the registry, not this list, if the two ever disagree** — `registry.catalogue()` is authoritative:
@@ -1349,7 +1365,7 @@ The catalogue had drifted badly out of sync with the code: this ADR and the stat
 cd mcp-server && PYTHONPATH=src python -c "import mcp_server.tools.aci, mcp_server.tools.evpn, mcp_server.tools.generic; from mcp_server.tools.registry import registry; print(len(registry.catalogue()))"
 ```
 
-**152 tools: 147 `cisco_aci`, 3 `vxlan_evpn`, 2 generic** (151 until 2026-11-23, when `update_contract` was added; 150 until 2026-11-20, when `get_apic_readback` was added; 149 until 2026-11-17, when `create_whole_l3out` was added; 146 until later on 2026-11-13, when `delete_filter_entry`, `delete_contract_subject` and `remove_external_epg_subnet` were added; 145 until `start_pipeline` was added the same day; 143 until 2026-11-12, when the two approved-adoption tools were added; 65 until 2026-10-12; 76 after the lifecycle tools; 88 after port-channel / vPC / management; 107 after the fabric-wide policies; 111 after the BGP route reflector policy; 121 after ESG / vzAny; 135 after L3Out depth; 137 after the diagnosis reads; 138 after `get_plan_changes`; 141 after CDP / LLDP). Grouped by the phase that introduced them:
+**153 tools: 148 `cisco_aci`, 3 `vxlan_evpn`, 2 generic** (152 until 2026-11-27, when `update_l4l7_device` was added; 151 until 2026-11-23, when `update_contract` was added; 150 until 2026-11-20, when `get_apic_readback` was added; 149 until 2026-11-17, when `create_whole_l3out` was added; 146 until later on 2026-11-13, when `delete_filter_entry`, `delete_contract_subject` and `remove_external_epg_subnet` were added; 145 until `start_pipeline` was added the same day; 143 until 2026-11-12, when the two approved-adoption tools were added; 65 until 2026-10-12; 76 after the lifecycle tools; 88 after port-channel / vPC / management; 107 after the fabric-wide policies; 111 after the BGP route reflector policy; 121 after ESG / vzAny; 135 after L3Out depth; 137 after the diagnosis reads; 138 after `get_plan_changes`; 141 after CDP / LLDP). Grouped by the phase that introduced them:
 
 | Group | Tools |
 |---|---|

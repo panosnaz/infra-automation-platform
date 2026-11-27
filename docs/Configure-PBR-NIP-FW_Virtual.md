@@ -1,4 +1,4 @@
-# Configure Policy-Based Redirect to an L4-L7 Service Node — Network Implementation Plan (NIP)
+# Configure Policy-Based Redirect to an L4-L7 Service Node — FW_Virtual — Network Implementation Plan (NIP)
 
 *Cisco ACI · tenant sales · DB_EPG ↔ Backup_EPG through the firewall FW, service graph FW_SGT with PBR*
 
@@ -6,6 +6,7 @@
 |---|---|
 | Document | Network Implementation Plan (NIP) |
 | Change | Policy-based redirect (PBR) of the web traffic between the DB and Backup tiers through an L4-L7 firewall, from the source of truth |
+| Variant | **FW_Virtual**: the firewall as a virtual device (ASAv on the VMM domain). For a fabric without vCenter, see the variant FW_Physical (Configure-PBR-NIP-FW_Physical). |
 | Version / date | 1.0 · 26 November 2026 (revision history: Section 4.5) |
 | Prepared by | Network Platform Engineering |
 | Reference | Configure Policy-Based Redirect to Layer 4–Layer 7 Service Node — LAB (guide Steps 1–61). Where this document differs from the guide, this document prevails (Section 4). |
@@ -56,7 +57,7 @@ The source of truth may already hold some or all of these objects from an earlie
 
 One ESXi host is attached to **both leaves on eth1/3 through a vPC** (Server_IPG, LACP active). Its distributed switch is the VMM domain **vCenter_VMM**: on a fabric with vCenter, the APIC creates a port group per EPG and assigns each a VLAN from the dynamic pool 100–199. The database server DB_VM (10.0.2.1/24) is in **DB_EPG**, the backup server BACKUP_VM (10.0.9.1/24) in **Backup_EPG**. The firewall **ASAv** has one leg in each tier: GigabitEthernet0/0 (10.0.2.253) towards DB and GigabitEthernet0/1 (10.0.9.253) towards Backup. Both tiers keep the fabric as their default gateway (10.0.2.254 and 10.0.9.254).
 
-![Figure 1 — Topology: leaves, the vPC to the ESXi host, the two tiers and the firewall](Configure-PBR-NIP-diagrams/NIP-01-topology.png)
+![Figure 1 — Topology: leaves, the vPC to the ESXi host, the two tiers and the firewall](Configure-PBR-NIP-FW_Virtual-diagrams/NIP-01-topology.png)
 
 *Figure 1 — Topology: leaves, the vPC to the ESXi host, the two tiers and the firewall.*
 
@@ -69,7 +70,7 @@ DB_EPG **consumes** the contract FW_Ct and Backup_EPG **provides** it. The subje
 
 For the two connectors the APIC creates *shadow EPGs* in DB_BD and Backup_BD, the port groups to which the ASAv's adapters 2 and 3 are attached. Their VLANs come from the same dynamic pool. The guide's L3 Destination (VIP) is cleared on both connectors: with PBR it has no effect, and the redirect works either way.
 
-![Figure 2 — The redirect: web traffic through the firewall, SSH and ICMP direct](Configure-PBR-NIP-diagrams/NIP-02-pbr-flow.png)
+![Figure 2 — The redirect: web traffic through the firewall, SSH and ICMP direct](Configure-PBR-NIP-FW_Virtual-diagrams/NIP-02-pbr-flow.png)
 
 *Figure 2 — The redirect: web traffic through the firewall in both directions; SSH and ICMP permitted directly by the fabric.*
 
@@ -85,7 +86,7 @@ FW_Ct has a second subject, **SSH_Subj**, with the filter **Basic_Fltr** (SSH, T
 
 Both subjects apply in both directions with reverse filter ports, the defaults. Figure 3 shows the complete tenant policy of this change.
 
-![Figure 3 — Tenant policy model: bridge domains, EPGs, contract, service graph, device and redirect policies](Configure-PBR-NIP-diagrams/NIP-03-tenant-policy-model.png)
+![Figure 3 — Tenant policy model: bridge domains, EPGs, contract, service graph, device and redirect policies](Configure-PBR-NIP-FW_Virtual-diagrams/NIP-03-tenant-policy-model.png)
 
 *Figure 3 — Tenant policy model. [Terraform] / [Ansible] name the executor that writes each object to the APIC (ADR-023).*
 
@@ -274,7 +275,7 @@ The other ports of these leaves (eth1/1, eth1/4, eth1/5) belong to the other lab
 
 APIC location: Fabric > Access Policies, and Virtual Networking for the VMM domain. Figure 4 shows the chain from the VLAN pool to the vPC.
 
-![Figure 4 — Access policies: the VMM domain and the vPC to the ESXi host](Configure-PBR-NIP-diagrams/NIP-04-access-policies.png)
+![Figure 4 — Access policies: the VMM domain and the vPC to the ESXi host](Configure-PBR-NIP-FW_Virtual-diagrams/NIP-04-access-policies.png)
 
 *Figure 4 — Access policies: the VMM domain on HOST_AAEP and the vPC to the ESXi host.*
 
@@ -553,7 +554,7 @@ Created by Step 26.
 
 Carried out by the engineer, not the AI agent (rule R7). Commands run from the repository root. Figure 5 shows the path from intent to the APIC.
 
-![Figure 5 — Implementation flow: intent in Nautobot, a pipeline per write, deployment after approval](Configure-PBR-NIP-diagrams/NIP-05-implementation-flow.png)
+![Figure 5 — Implementation flow: intent in Nautobot, a pipeline per write, deployment after approval](Configure-PBR-NIP-FW_Virtual-diagrams/NIP-05-implementation-flow.png)
 
 *Figure 5 — Implementation flow: intent in Nautobot, a pipeline per write, and after approval backup, Ansible prune, Terraform apply and Ansible apply, in that order.*
 
@@ -693,13 +694,13 @@ One row per object, in the order of Section 6. Use it for the pre-check of rule 
 
 ## Appendix B — Using this document with the platform's AI agent
 
-The platform's AI agent does not interpret the prose of this document. It implements the **change set** written together with it, Configure-PBR-NIP.changeset.yaml: the same steps as data, each with the exact platform call and the values to check, at the same version as this document. Readers of this document need neither the change set nor any step or item numbers.
+The platform's AI agent does not interpret the prose of this document. It implements the **change set** written together with it, Configure-PBR-NIP-FW_Virtual.changeset.yaml: the same steps as data, each with the exact platform call and the values to check, at the same version as this document. Readers of this document need neither the change set nor any step or item numbers.
 
 In VS Code Copilot Chat, Agent mode, persona Network Platform Operator, in plain words:
 
 | You type | The agent |
 |---|---|
-| Check the PBR NIP | Compares every step with the source of truth and reports what is already in place, what is missing and what is different. For each change to an existing object (Section 4.4) it asks a yes/no question, and says plainly that C1 removes the subnet. It writes nothing. |
+| Check the PBR NIP FW_Virtual | Compares every step with the source of truth and reports what is already in place, what is missing and what is different. For each change to an existing object (Section 4.4) it asks a yes/no question, and says plainly that C1 removes the subnet. It writes nothing. |
 | Yes, implement it | Creates only what is missing and the changes you approved, in the order of Section 6, reads each one back, and names the pipeline to review. It never approves or cancels a pipeline: deployment stays with the engineer (Section 7). |
 | What will it change on the APIC? | Shows the plan of that pipeline, before anyone approves it. |
 | Is the APIC as the NIP says? | After the approved apply, checks the table of Section 8.1 against the APIC's read-back, row by row. |

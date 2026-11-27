@@ -19,6 +19,8 @@ Two files written together, at the same version:
 
 Optionally `docs/<name>-NIP.demo-reset.yaml`, to return the source of truth to a demo's starting point.
 
+**Variants.** When the change owner wants two designs of one change, each is its own NIP with a suffix: `docs/<name>-NIP-<Variant>.md` with its change set, its own figures folder and a Variant row in the header naming the other. The tooling finds `*-NIP*.changeset.yaml`; the agent asks which variant when the user's words match more than one.
+
 ## Sources, and which one wins
 
 1. **The guide's screenshots** decide a setting's value. The text often says "use defaults" and
@@ -99,7 +101,7 @@ guide and the change owner's decisions for one of the existing NIPs, its change 
 approved one **at the data level**: the same steps, calls, arguments and C items. Wording may
 differ; the data may not. Answer keys: `Enable-Transit-Routing-NIP.changeset.yaml` (transit lab
 guide), `Configure-VRF-Route-Leaking-NIP.changeset.yaml` (VRF lab guide, Scenario 1),
-`Configure-PBR-NIP.changeset.yaml` (PBR lab guide). A difference is either a bug in the author or
+`Configure-PBR-NIP-FW_Virtual.changeset.yaml` and `Configure-PBR-NIP-FW_Physical.changeset.yaml` (PBR lab guide, two design variants). A difference is either a bug in the author or
 an ambiguity in this method: fix this file, not the answer key.
 
 The author never writes to Nautobot and never implements: authoring produces files for a person to

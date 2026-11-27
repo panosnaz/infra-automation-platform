@@ -185,7 +185,7 @@ def test_a_removal_target_with_another_value_is_not_asked():
 
 
 # ---- the subnet clash check (2026-11-26) ---------------------------------------------------
-PBR_CS = yaml.safe_load((ROOT / "docs" / "Configure-PBR-NIP.changeset.yaml").read_text(encoding="utf-8"))
+PBR_CS = yaml.safe_load((ROOT / "docs" / "Configure-PBR-NIP-FW_Virtual.changeset.yaml").read_text(encoding="utf-8"))
 
 
 def _tenant_with_shared_services() -> dict:
