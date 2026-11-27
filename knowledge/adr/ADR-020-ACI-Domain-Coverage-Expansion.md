@@ -382,7 +382,7 @@ This is a **provider check, not an APIC rule** — verified by POSTing the ident
 
 Note this is the opposite behaviour to `aci_l3out_path_attachment`, which accepts an unresolvable path happily. Provider-side validation is inconsistent between resources; do not generalise from one to another — test each.
 
-### 6 faults is the floor for PHYSICAL L4-L7 here, and that is unavoidable
+### 6 faults is the floor for PHYSICAL L4-L7 here, and that is unavoidable (2026-09; superseded 2026-11-26: see "PBR service graphs could never render" below)
 
 Tested both directions on the same tenant:
 
@@ -1321,12 +1321,25 @@ GitLab's own "Prevent outdated deployment jobs" was checked on the lab VM's proj
 - The reference checker already treated a VMM entry on an AEP as a reference.
 - Fixed with it: extending an *existing* AEP edited the record's Custom Field data in place before `update()`, the pynautobot shallow-copy fault of 2026-09-16. The client test double refuses that pattern. `create_aep` now deep-copies the AEP list first. Whether a real write was ever lost this way is not confirmed. No earlier NIP extended an existing AEP.
 
-**Evidence:** unit-tested (schema accepts `vmm` and refuses other types; dispatch passes it as a plain dict; client adds it next to Sales_PhyDom and keeps both). **Plan-verified** against the lab APIC in an isolated local state with `tests/fixtures/aep-vmm-domain.yaml` (throwaway `zz-aepvmm-*` objects, fabric-wide only): `Plan: 7 to add`, the AAEP's relation `target_dn = "uni/vmmp-VMware/dom-zz-aepvmm-vmm"`. **Not yet applied:** apply + destroy of the fixture, with the fault check, waits for the change owner's go. The MCP server on the VM and the pipeline's Terraform still run the previous code until deployed.
+**Evidence:** unit-tested (schema accepts `vmm` and refuses other types; dispatch passes it as a plain dict; client adds it next to Sales_PhyDom and keeps both). **Plan-verified** against the lab APIC in an isolated local state with `tests/fixtures/aep-vmm-domain.yaml` (throwaway `zz-aepvmm-*` objects, fabric-wide only): `Plan: 7 to add`, the AAEP's relation `target_dn = "uni/vmmp-VMware/dom-zz-aepvmm-vmm"`. **Live-verified the same day:** apply (7 added, both AAEP relations `formed`, the VMM one to `vmmDomP`) and destroy (7 destroyed), faults 1041 before and after. The MCP server on the VM and the pipeline's Terraform still run the previous code until deployed.
 
 **The NIP:** `docs/Configure-PBR-NIP.md` 1.0 with `Configure-PBR-NIP.changeset.yaml`, written from the PBR lab guide by the method now in `knowledge/runbooks/NIP-Authoring.md`. Checked against live Nautobot: 17 steps present, 8 missing (the AAEP's VMM domain, the vPC to the ESXi host, Basic_Fltr, SSH_Subj), C1 and C2 to ask.
 - The change-set format gained the **approved removal**: a `change_existing` item with `removes: true`, its own question and an `absent` check. It is the only place a removal call is allowed. The PBR NIP's C1 removes the left-over subnet 10.0.19.254/24 from Backup_BD.
 - `nip_demo.py check` now also runs a subnet clash check.
 - The change-set tests now check the NIP document's fixed form; the transit NIP is exempt by name until its next version.
+
+## PBR service graphs could never render; physical L4-L7 is valid on the registered leaves (2026-11-26)
+
+**Found while answering "physical or virtual firewall?" for the PBR NIP.** The lab APIC is no longer switchless: leaf-a (101), leaf-b (102) and both spines are registered and active since the 2026-11-20 rebuild. Relations to switch objects (static paths, L3Out paths and nodes, concrete-interface paths) still show `unformed` with no fault, while relations to policy objects are `formed`: that is this simulator's display, not a missing switch. The "6 faults is the floor for physical L4-L7" section above was measured with no switches and no longer holds.
+
+**Measured (throwaway physical chain, isolated state):**
+1. On the registered leaves the physical device and its concrete device raise no fault. The graph was still invalid: `invalid-abstract-graph-config`, terminal `missing-peer-conn`, and no `vnsAbsConnection` at all.
+2. **The module never created the graph's connections.** It created the template and the function node only. The lab's FW_SGT shows the same issue, so it was invalid in its own right, not only for lack of a concrete device. Added `aci_connection.graph` (C1, C2; L3 adjacency for a GoTo node).
+3. Each graph connector also needs its bridge domain (`relation_vns_rs_l_if_ctx_to_bd`). The generator now fills `bridge_domain` per connector from the EPGs that consume / provide the graph's contract: set only when exactly one BD stands behind a side, never guessed; positive and negative tests.
+4. With both fixes the graph deployed to leaf-a, with F0467 (invalid path / VLAN) until the firewall's ports had access policies (AAEP, policy group, selector).
+5. **With access policies too: no new configuration fault, graph instance `configSt: applied`, no `vnsConfIssue`.** Only operational faults remain: F2995, because the health-group destinations do not answer (no real firewall), and traffic-statistics TCAs. Destroyed; faults back to 1041.
+
+**Evidence:** live-verified apply + destroy of `tests/fixtures/l4l7-pbr-physical-complete.yaml`. The repository's module plans the identical 48 resources. The virtual FW of the PBR lab stays invalid without vCenter (`missing-cdev`), but its graph is now complete, so it needs only the concrete device.
 
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 

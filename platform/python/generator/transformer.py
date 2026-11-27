@@ -191,6 +191,7 @@ def build_netascode_yaml(
             entry["vrf_route_leaks"] = vrf_route_leaks
 
         services = _build_l4l7_services(tenant.get("_custom_field_data") or {})
+        _add_graph_connector_bridge_domains(services, application_profiles)
         if services:
             entry["services"] = services
 
@@ -754,6 +755,34 @@ def _build_l4l7_services(tenant_cf: dict[str, Any]) -> dict[str, Any]:
         if values:
             services[key] = values
     return services
+
+
+def _add_graph_connector_bridge_domains(services: dict[str, Any], application_profiles: list[dict[str, Any]]) -> None:
+    """Give each service-graph connector the bridge domain of the EPGs on its side (2026-11-26).
+
+    A graph's consumer / provider connector must name a bridge domain (the guide's "BD" on each
+    connector), or the APIC cannot instantiate the graph. The intent does not store it: it
+    follows from the EPGs that consume and provide the graph's contract. Set only when exactly
+    one bridge domain stands behind a side; an explicit `bridge_domain` in the intent is kept;
+    nothing is guessed. Measured live 2026-11-26 (ADR-020).
+    """
+    graphs = services.get("service_graphs") or []
+    if not graphs:
+        return
+    epgs = [e for ap in application_profiles for e in ap.get("endpoint_groups") or []]
+    out = []
+    for graph in graphs:
+        graph = dict(graph)
+        for side, key in (("consumer", "consumed_contracts"), ("provider", "provided_contracts")):
+            connector = graph.get(side)
+            if not isinstance(connector, dict) or connector.get("bridge_domain"):
+                continue
+            bds = {e.get("bridge_domain") for e in epgs if graph.get("contract") in (e.get(key) or [])}
+            bds.discard(None)
+            if len(bds) == 1:
+                graph[side] = {**connector, "bridge_domain": bds.pop()}
+        out.append(graph)
+    services["service_graphs"] = out
 
 
 def _build_fabric_and_access_policies(

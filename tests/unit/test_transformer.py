@@ -2330,3 +2330,54 @@ def test_cdp_and_lldp_keys_are_absent_when_unset():
 def test_cdp_and_lldp_references_must_resolve(patch, message):
     with pytest.raises(PolicyReferenceError, match=message):
         _build(access=_IFPOL, extra=patch)
+
+
+# --- Service graph connectors get their bridge domain (2026-11-26) -------------------------
+# A graph whose connectors name no bridge domain cannot render: measured on the lab APIC
+# with a throwaway physical chain, the graph instance reached configSt "applied" only once
+# each logical interface context had its BD (and the graph its two connections).
+from generator.transformer import _add_graph_connector_bridge_domains  # noqa: E402
+
+_APS = [{"name": "eCommerce_AP", "endpoint_groups": [
+    {"name": "DB_EPG", "bridge_domain": "DB_BD", "consumed_contracts": ["FW_Ct"]},
+    {"name": "Backup_EPG", "bridge_domain": "Backup_BD", "provided_contracts": ["FW_Ct"]},
+]}]
+
+
+def _graph(**sides):
+    return {"service_graphs": [{"name": "FW_SGT", "contract": "FW_Ct", "device": "FW",
+                                "consumer": {"logical_interface": "db_int", **sides.get("consumer", {})},
+                                "provider": {"logical_interface": "backup_int", **sides.get("provider", {})}}]}
+
+
+def test_graph_connectors_take_the_bridge_domain_of_the_contracts_epgs():
+    services = _graph()
+    _add_graph_connector_bridge_domains(services, _APS)
+    g = services["service_graphs"][0]
+    assert g["consumer"]["bridge_domain"] == "DB_BD"
+    assert g["provider"]["bridge_domain"] == "Backup_BD"
+
+
+def test_graph_connector_bridge_domain_is_absent_when_no_epg_uses_the_contract():
+    services = _graph()
+    _add_graph_connector_bridge_domains(services, [{"name": "ap", "endpoint_groups": [{"name": "x", "bridge_domain": "bd"}]}])
+    g = services["service_graphs"][0]
+    assert "bridge_domain" not in g["consumer"] and "bridge_domain" not in g["provider"]
+
+
+def test_graph_connector_bridge_domain_is_absent_when_the_epgs_disagree():
+    aps = [{"name": "ap", "endpoint_groups": [
+        {"name": "a", "bridge_domain": "BD1", "consumed_contracts": ["FW_Ct"]},
+        {"name": "b", "bridge_domain": "BD2", "consumed_contracts": ["FW_Ct"]},
+        {"name": "c", "bridge_domain": "BD3", "provided_contracts": ["FW_Ct"]}]}]
+    services = _graph()
+    _add_graph_connector_bridge_domains(services, aps)
+    g = services["service_graphs"][0]
+    assert "bridge_domain" not in g["consumer"]          # two BDs: ambiguous, not guessed
+    assert g["provider"]["bridge_domain"] == "BD3"
+
+
+def test_an_explicit_connector_bridge_domain_is_kept():
+    services = _graph(consumer={"bridge_domain": "Other_BD"})
+    _add_graph_connector_bridge_domains(services, _APS)
+    assert services["service_graphs"][0]["consumer"]["bridge_domain"] == "Other_BD"

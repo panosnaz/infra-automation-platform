@@ -1361,6 +1361,36 @@ resource "aci_function_node" "this" {
   description = lookup(each.value, "description", null)
 }
 
+# vnsAbsConnection -- the two connections of a one-node graph: C1 joins the consumer
+# terminal to the node's consumer connector, C2 the node's provider connector to the
+# provider terminal. Without them the graph is invalid ("invalid-abstract-graph-config",
+# terminal "missing-peer-conn") and never renders, whatever the device: until 2026-11-26
+# this module created the template and the node but no connection, so every PBR graph it
+# deployed (the lab's FW_SGT included) was invalid in its own right, not only for lack of a
+# concrete device. Only the adjacency is set: L3 for a routed (GoTo) node, the APIC default
+# (L2) otherwise; direction, type, direct connect and unicast route stay at the defaults.
+# EVIDENCE: live-verified 2026-11-26 on the lab APIC with a throwaway physical chain
+# (tests/fixtures/l4l7-pbr-physical-complete.yaml, isolated state): with the connections and
+# the connector bridge domains the graph instance reached configSt "applied" with no
+# configuration fault; destroyed, faults back to the baseline (ADR-020).
+resource "aci_connection" "graph" {
+  for_each = merge([
+    for k, g in local.service_graphs : {
+      "${k}/C1" = { graph = k, side = "consumer", function_type = lookup(g, "function_type", "GoTo") }
+      "${k}/C2" = { graph = k, side = "provider", function_type = lookup(g, "function_type", "GoTo") }
+    }
+  ]...)
+
+  l4_l7_service_graph_template_dn = aci_l4_l7_service_graph_template.this[each.value.graph].id
+  name                            = each.value.side == "consumer" ? "C1" : "C2"
+  adj_type                        = each.value.function_type == "GoTo" ? "L3" : null
+  relation_vns_rs_abs_connection_conns = (
+    each.value.side == "consumer"
+    ? [aci_l4_l7_service_graph_template.this[each.value.graph].term_cons_dn, aci_function_node.this[each.value.graph].conn_consumer_dn]
+    : [aci_function_node.this[each.value.graph].conn_provider_dn, aci_l4_l7_service_graph_template.this[each.value.graph].term_prov_dn]
+  )
+}
+
 resource "aci_logical_device_context" "this" {
   for_each = local.service_graphs
 
@@ -1388,6 +1418,13 @@ resource "aci_logical_interface_context" "this" {
     "${each.value.tenant_name}/${each.value.redirect_policy}"
   ].id
   l3_dest = try(each.value.l3_destination ? "yes" : "no", null)
+  # The connector's bridge domain (2026-11-26): without it the graph cannot be instantiated.
+  # The generator fills it from the EPGs that consume / provide the graph's contract.
+  relation_vns_rs_l_if_ctx_to_bd = (
+    lookup(each.value, "bridge_domain", null) != null
+    ? aci_bridge_domain.this["${each.value.tenant_name}/${each.value.bridge_domain}"].id
+    : null
+  )
 }
 
 # PBR resilience objects. A redirect policy with a single destination and no
@@ -2321,8 +2358,8 @@ resource "aci_attachable_access_entity_profile" "this" {
   # type "vmm" (2026-11-26): a VMware VMM domain, which is how its dynamic VLANs
   # reach the host ports behind this AEP. Until then the PBR lab's vCenter_VMM
   # sat on no AEP at all.
-  # EVIDENCE: the vmm branch is unit-tested (schema, dispatch, client) and planned
-  # against the lab APIC; see ADR-020 "VMM domain on an AAEP" for the apply.
+  # EVIDENCE: the vmm branch is live-verified 2026-11-26 (tests/fixtures/aep-vmm-domain.yaml,
+  # isolated state: apply, relation formed to vmmDomP, destroy, faults unchanged).
   relation_to_domains = [
     for d in lookup(each.value, "domains", []) :
     {

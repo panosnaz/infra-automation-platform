@@ -8,9 +8,9 @@
 # What it proves: the AAEP's relation to a VMM domain renders as
 # uni/vmmp-VMware/dom-zz-aepvmm-vmm next to the physical one (relation_to_domains, type vmm).
 #
-# EVIDENCE: plan-verified 2026-11-26 in an isolated local state (never the lab's own state:
-# this fixture as config would plan to destroy everything else). See ADR-020 "VMM domain on
-# an AAEP" for whether it has been applied and destroyed.
+# EVIDENCE: live-verified 2026-11-26 in an isolated local state (never the lab's own state:
+# this fixture as config would plan to destroy everything else): apply 7 added, both AAEP relations formed (vmmDomP, physDomP), destroy 7 destroyed, faults 1041 -> 1041. ADR-020 "VMM domain on
+# an AAEP".
 apic:
   tenants: []   # fabric-wide only; the module expects the key
   fabric_policies:
