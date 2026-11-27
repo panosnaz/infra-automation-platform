@@ -41,8 +41,8 @@ mcp-server/.venv/Scripts/python platform/workflows/scripts/nip_demo.py reset doc
    run writes nothing.
 2. The tenant writes started pipelines; the fabric writes did not. When the newest pipeline's plan is
    ready, its `terraform_plan` **stops at the replace check**: turning FW back into a virtual device
-   replaces it. Check the list is exactly `aci_l4l7_device.this["sales/FW"]`,
-   `aci_l4l7_logical_interface.this["sales/FW/backup_int"]`, `aci_l4l7_logical_interface.this["sales/FW/db_int"]`;
+   replaces it. Check the list is exactly `aci_l4_l7_device.this["sales/FW"]`,
+   `aci_l4_l7_logical_interface.this["sales/FW/backup_int"]`, `aci_l4_l7_logical_interface.this["sales/FW/db_int"]`;
    then run a pipeline (branch `copilot/aci-platform-comparison`) with the CI variable
    `TF_ALLOW_REPLACE` set to those three, comma-separated.
 3. Its plan must show only: the FW replacement, the deletions of the concrete device, the vPC chain
