@@ -1357,6 +1357,19 @@ So the first FW_Physical pipeline stops at the replace check until `TF_ALLOW_REP
 
 **The PBR NIP now has two variants:** `Configure-PBR-NIP-FW_Virtual` 1.0 (the guide's virtual ASAv) and `Configure-PBR-NIP-FW_Physical` 1.1 (37 steps, C1–C3).
 
+## A firewall on two vPCs: concrete interfaces on a PC / vPC (2026-11-27)
+
+**Why:** for the PBR NIP FW_Physical 1.2 the change owner chose Option B: each firewall leg on its own vPC across leaf-a and leaf-b. That keeps the two bridge domains on separate links, with no leaf a single point of failure. A concrete interface could only name one leaf port.
+
+**What:** a concrete interface takes `path_type` (`port`, `port_channel`, `vpc`), `node_id2` and `policy_group`, the same keys and DN rule as EPG static paths (`protpaths-<low>-<high>/pathep-[<vPC policy group>]`). The schema refuses an incomplete or mixed path: a vPC without its second leaf or policy group, a port on a bundle, a second node on a port, the same leaf twice. The client stores the bundle form. The generator checks both nodes against the inventory. Terraform builds the path DN.
+
+**Evidence:** unit-tested (schema, client, generator positive and negative). **Live-verified (apply + destroy)** with `tests/fixtures/l4l7-pbr-physical-vpc.yaml`:
+- 53 added, no new configuration fault, no `vnsConfIssue`, graph instance `applied`;
+- both vPCs came up as port-channels on the leaves, carrying the connector VLANs;
+- destroyed, faults back to 1041.
+
+The first try on eth1/40–41 found that **leaf-a eth1/41 is the APIC's own port** in this lab (F0849 `port-configured-for-apic`). The fixture and the NIP use eth1/6–7.
+
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
 The catalogue had drifted badly out of sync with the code: this ADR and the status tracker both still described 18 tools while 48 were registered, because the work that added the last 30 arrived as live-debugging commits rather than phase increments and nothing prompted a catalogue update. This section is the single consolidated index, so a reader never has to reconstruct the catalogue by grepping `tools/aci.py`. **Query the registry, not this list, if the two ever disagree** — `registry.catalogue()` is authoritative:

@@ -1297,8 +1297,16 @@ resource "aci_rest_managed" "concrete_interface_path" {
 
   dn         = "${aci_concrete_interface.this[each.key].id}/rsCIfPathAtt"
   class_name = "vnsRsCIfPathAtt"
+  # port: one interface; port_channel: the PC policy group on one leaf; vpc: the vPC policy group
+  # on the protection pair, lower node first (2026-11-27, the same rule as EPG static paths).
   content = {
-    tDn = "topology/pod-${lookup(each.value, "pod_id", 1)}/paths-${each.value.node_id}/pathep-[eth${each.value.module}/${each.value.port}]"
+    tDn = (
+      lookup(each.value, "path_type", "port") == "vpc"
+      ? "topology/pod-${lookup(each.value, "pod_id", 1)}/protpaths-${min(each.value.node_id, each.value.node_id2)}-${max(each.value.node_id, each.value.node_id2)}/pathep-[${each.value.policy_group}]"
+      : lookup(each.value, "path_type", "port") == "port_channel"
+      ? "topology/pod-${lookup(each.value, "pod_id", 1)}/paths-${each.value.node_id}/pathep-[${each.value.policy_group}]"
+      : "topology/pod-${lookup(each.value, "pod_id", 1)}/paths-${each.value.node_id}/pathep-[eth${each.value.module}/${each.value.port}]"
+    )
   }
 }
 

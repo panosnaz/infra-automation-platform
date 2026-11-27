@@ -2381,3 +2381,20 @@ def test_an_explicit_connector_bridge_domain_is_kept():
     services = _graph(consumer={"bridge_domain": "Other_BD"})
     _add_graph_connector_bridge_domains(services, _APS)
     assert services["service_graphs"][0]["consumer"]["bridge_domain"] == "Other_BD"
+
+
+def test_l4l7_concrete_interface_on_a_vpc_checks_both_nodes():
+    """The second node of a vPC concrete interface (2026-11-27) is checked against the inventory too."""
+    tenants = [{"name": "ACI:sales", "description": "", "vrfs": [], "_custom_field_data": {"aci_l4l7_services": {"devices": [{
+        "name": "FW", "concrete_devices": [{"name": "c", "interfaces": [
+            {"name": "i", "path_type": "vpc", "node_id": 101, "node_id2": 199, "policy_group": "g"}]}]}]}}}]
+    with pytest.raises(FabricInventoryError) as exc:
+        build_netascode_yaml(tenants=tenants, prefixes=[], devices=[_device("leaf-a", 101, "leaf"), _device("leaf-b", 102, "leaf")])
+    assert "node 199" in str(exc.value)
+
+
+def test_l4l7_concrete_interface_on_a_known_vpc_pair_is_accepted():
+    tenants = [{"name": "ACI:sales", "description": "", "vrfs": [], "_custom_field_data": {"aci_l4l7_services": {"devices": [{
+        "name": "FW", "concrete_devices": [{"name": "c", "interfaces": [
+            {"name": "i", "path_type": "vpc", "node_id": 101, "node_id2": 102, "policy_group": "g"}]}]}]}}}]
+    build_netascode_yaml(tenants=tenants, prefixes=[], devices=[_device("leaf-a", 101, "leaf"), _device("leaf-b", 102, "leaf")])

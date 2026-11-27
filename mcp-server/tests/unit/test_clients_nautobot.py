@@ -824,3 +824,15 @@ def test_update_l4l7_device_refuses_and_writes_nothing():
         with pytest.raises(NautobotError, match=msg):
             call(client)
         assert record.updates == []
+
+
+def test_a_concrete_interface_on_a_vpc_is_stored_with_its_pair_and_policy_group():
+    client, record = _tenant_client(_fw(device_type="PHYSICAL", physical_domain="FW_PhyDom"))
+    client.create_concrete_device("sales", "FW", "FW_concrete", device_type="PHYSICAL", interfaces=[
+        {"name": "concrete_db_int", "logical_interface": "db_int", "path_type": "vpc", "node_id": 101, "node_id2": 102,
+         "pod_id": 1, "policy_group": "FW_DB_vPC"},
+        {"name": "concrete_backup_int", "logical_interface": "backup_int", "node_id": 101, "pod_id": 1, "module": 1, "port": 7}])
+    cdev = record.updates[0]["custom_fields"]["aci_l4l7_services"]["devices"][0]["concrete_devices"][0]
+    assert cdev["interfaces"][0] == {"name": "concrete_db_int", "path_type": "vpc", "node_id": 101, "node_id2": 102,
+                                     "pod_id": 1, "policy_group": "FW_DB_vPC"}
+    assert cdev["interfaces"][1] == {"name": "concrete_backup_int", "node_id": 101, "pod_id": 1, "module": 1, "port": 7}

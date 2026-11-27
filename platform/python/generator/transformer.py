@@ -1116,10 +1116,11 @@ def _collect_node_references(data: dict[str, Any]) -> list[tuple[int, str]]:
         for device in (tenant.get("services") or {}).get("devices", []):
             for cdev in device.get("concrete_devices", []):
                 for interface in cdev.get("interfaces", []):
-                    if (node_id := interface.get("node_id")) is not None:
-                        references.append(
-                            (int(node_id), f"tenant '{tenant_name}' L4-L7 device '{device.get('name')}' concrete interface '{interface.get('name')}'")
-                        )
+                    for key in ("node_id", "node_id2"):   # node_id2: the second leaf of a vPC (2026-11-27)
+                        if (node_id := interface.get(key)) is not None:
+                            references.append(
+                                (int(node_id), f"tenant '{tenant_name}' L4-L7 device '{device.get('name')}' concrete interface '{interface.get('name')}'")
+                            )
 
         for l3out in tenant.get("l3outs", []):
             l3out_name = l3out.get("name", "?")

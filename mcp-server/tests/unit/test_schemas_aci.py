@@ -2553,3 +2553,26 @@ def test_update_l4l7_device_to_virtual_needs_a_vmm_domain_and_some_change_is_req
         UpdateL4L7DeviceRequest(tenant="sales", name="FW")
     with pytest.raises(ValidationError):
         UpdateL4L7DeviceRequest(tenant="sales", name="FW", device_type="CLOUD", physical_domain="d")
+
+
+# --- a concrete interface on a vPC (2026-11-27, PBR NIP FW_Physical 1.2) -------------------
+from mcp_server.schemas.aci import ConcreteInterfaceSpec, CreateConcreteDeviceRequest  # noqa: E402
+
+
+def test_a_concrete_interface_can_sit_on_a_vpc():
+    i = ConcreteInterfaceSpec(name="cdb", logical_interface="db_int", path_type="vpc", node_id=101, node_id2=102,
+                              policy_group="FW_DB_vPC")
+    req = CreateConcreteDeviceRequest(tenant="sales", device="FW", name="FW_concrete", device_type="PHYSICAL", interfaces=[i])
+    assert req.interfaces[0].path_type == "vpc"
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"path_type": "vpc", "node_id": 101, "policy_group": "g"},                      # no second node
+    {"path_type": "vpc", "node_id": 101, "node_id2": 102},                           # no policy group
+    {"path_type": "vpc", "node_id": 101, "node_id2": 102, "policy_group": "g", "port": 6},   # a port too
+    {"path_type": "port", "node_id": 101, "port": 6, "node_id2": 102},              # second node on a port
+    {"path_type": "vpc", "node_id": 101, "node_id2": 101, "policy_group": "g"},     # the same leaf twice
+])
+def test_a_vpc_concrete_interface_is_refused_when_incomplete_or_mixed(kwargs):
+    with pytest.raises(ValidationError):
+        ConcreteInterfaceSpec(name="c", logical_interface="db_int", **kwargs)

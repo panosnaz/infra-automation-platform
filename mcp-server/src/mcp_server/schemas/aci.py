@@ -1559,6 +1559,16 @@ class ConcreteInterfaceSpec(BaseModel):
     pod_id: int = Field(default=1, description="APIC pod ID for the path DN. PHYSICAL devices only.")
     module: int = Field(default=1, description="Line-card/module number in the path DN. PHYSICAL devices only.")
     port: int | None = Field(default=None, description="Port number in the path DN. PHYSICAL devices only.")
+    path_type: Literal["port", "port_channel", "vpc"] = Field(
+        default="port",
+        description=(
+            "PHYSICAL devices only. 'port': one leaf port (node_id, module, port). 'port_channel': the PC "
+            "policy group on one leaf (node_id, policy_group). 'vpc': the vPC policy group on a leaf pair "
+            "(node_id, node_id2, policy_group), which a vPC protection group must cover."
+        ),
+    )
+    node_id2: int | None = Field(default=None, description="The second leaf of a 'vpc' path.")
+    policy_group: str | None = Field(default=None, description="PC or vPC interface policy group of a 'port_channel' / 'vpc' path.")
     encap: str | None = Field(
         default=None,
         description=(
@@ -1576,7 +1586,22 @@ class ConcreteInterfaceSpec(BaseModel):
     @model_validator(mode="after")
     def _exactly_one_identification_method(self):
         has_vnic = self.vnic_name is not None
-        has_path = self.node_id is not None or self.port is not None
+        has_path = self.node_id is not None or self.port is not None or self.policy_group is not None
+        if self.path_type != "port" and has_path:
+            # A bundle is identified by its policy group (2026-11-27), as an EPG static path is.
+            if self.port is not None:
+                raise ValueError(f"concrete interface '{self.name}': a '{self.path_type}' path is its policy group, not a port")
+            if self.node_id is None or not self.policy_group:
+                raise ValueError(f"concrete interface '{self.name}': a '{self.path_type}' path needs node_id and policy_group")
+            if self.path_type == "vpc" and (self.node_id2 is None or self.node_id2 == self.node_id):
+                raise ValueError(f"concrete interface '{self.name}': a 'vpc' path needs node_id2, a different leaf")
+            if self.path_type == "port_channel" and self.node_id2 is not None:
+                raise ValueError(f"concrete interface '{self.name}': node_id2 belongs to a 'vpc' path only")
+            if has_vnic:
+                raise ValueError(f"concrete interface '{self.name}': set either vnic_name or a leaf path, not both")
+            return self
+        if self.node_id2 is not None or self.policy_group is not None:
+            raise ValueError(f"concrete interface '{self.name}': node_id2 / policy_group belong to a 'port_channel' or 'vpc' path")
         if has_vnic and has_path:
             raise ValueError(
                 f"concrete interface '{self.name}': set either vnic_name (VIRTUAL) "

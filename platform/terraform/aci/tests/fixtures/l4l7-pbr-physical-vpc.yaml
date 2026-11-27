@@ -1,0 +1,174 @@
+# The physical L4-L7 PBR chain of l4l7-pbr-physical-complete.yaml with the firewall on two vPCs
+# (2026-11-27, PBR NIP FW_Physical 1.2, Option B): each leg is its own vPC across leaf-a and leaf-b
+# (consumer: zz-fw-db-vpc on eth1/6, provider: zz-fw-bk-vpc on eth1/7: the ports of the NIP), with a throwaway vPC
+# protection group (ID 199) on 101/102. Throwaway objects only (zz-*).
+#
+# EVIDENCE: live-verified 2026-11-27 in an isolated local state: apply 53 added, no new configuration
+# fault (1041 before), no vnsConfIssue, graph instance applied; the two vPCs came up as port-channels on
+# both leaves with the connector VLANs. Operational only: F2995 (the health-group destinations do not
+# answer) and traffic-statistics TCAs. Destroy 53, faults back to 1041. First try on eth1/40-41 found
+# leaf-a eth1/41 is the APIC's own port in this lab (F0849 port-configured-for-apic).
+apic:
+  fabric_policies:
+    # A service Physical Domain with no VLAN namespace raises
+    # "Configuration is invalid due to no vlan/vxlan namespace found" on the
+    # L4-L7 device -- caught by check_apic_faults.py, invisible before it.
+    vlan_pools:
+      - name: zz-svc-pool
+        alloc_mode: dynamic
+        ranges:
+          - from: 3900
+            to: 3910
+            alloc_mode: inherit
+            role: external
+  access_policies:
+    physical_domains:
+      - name: zz-svc-physdom
+        vlan_pool: zz-svc-pool
+    aeps:
+      - name: zz-svc-aep
+        domains: [zz-svc-physdom]
+    lacp_policies:
+      - {name: zz-svc-lacp, mode: active}
+    vpc_domains:
+      - {name: zz-svc-vpc, domain_id: 199, node1: 101, node2: 102}
+    pc_vpc_policy_groups:
+      - {name: zz-fw-db-vpc, bundle_type: vpc, aep: zz-svc-aep, lacp_policy: zz-svc-lacp}
+      - {name: zz-fw-bk-vpc, bundle_type: vpc, aep: zz-svc-aep, lacp_policy: zz-svc-lacp}
+    access_port_profiles:
+      - name: zz-svc-intprof
+        selectors:
+          - name: zz-fw-db
+            selector_type: range
+            policy_group: zz-fw-db-vpc
+            blocks: [{name: blk1, from_card: 1, from_port: 6, to_card: 1, to_port: 6}]
+          - name: zz-fw-bk
+            selector_type: range
+            policy_group: zz-fw-bk-vpc
+            blocks: [{name: blk1, from_card: 1, from_port: 7, to_card: 1, to_port: 7}]
+    leaf_profiles:
+      - name: zz-svc-swprof
+        access_port_profiles: [zz-svc-intprof]
+        selectors:
+          - name: zz-svc-sel
+            selector_type: range
+            node_blocks:
+              - {name: blk1, from_node: 101, to_node: 102}
+  tenants:
+    - name: zz-l4l7-resilient
+      vrfs:
+        - name: svc-vrf
+      bridge_domains:
+        - name: consumer-bd
+          vrf: svc-vrf
+          subnets:
+            - ip: 10.251.1.1/24
+              private: true
+        - name: provider-bd
+          vrf: svc-vrf
+          subnets:
+            - ip: 10.251.2.1/24
+              private: true
+      application_profiles:
+        - name: svc-ap
+          endpoint_groups:
+            - name: consumer-epg
+              bridge_domain: consumer-bd
+              consumed_contracts: [c2p]
+            - name: provider-epg
+              bridge_domain: provider-bd
+              provided_contracts: [c2p]
+      filters:
+        - name: tcp-filter
+          entries:
+            - name: https
+              ether_type: ip
+              ip_protocol: tcp
+              dest_from_port: "443"
+              dest_to_port: "443"
+      contracts:
+        - name: c2p
+          scope: context
+          subjects:
+            - name: c2p-subj
+              filters: [tcp-filter]
+              service_graph: fw-graph
+      services:
+        health_groups:
+          - name: fw-hg
+        ip_sla_policies:
+          - name: fw-icmp
+            sla_type: icmp
+            frequency: 5
+            detect_multiplier: 3
+        devices:
+          - name: fw
+            service_type: FW
+            device_type: Physical
+            physical_domain: zz-svc-physdom
+            function_type: GoTo
+            managed: false
+            context_aware: single-Context
+            trunking: false          # invalid on a PHYSICAL device -- see ADR-020
+            promiscuous_mode: true
+            # A logical device with no concrete device is INVALID -- not
+            # merely incomplete. Measured 2026-09-15: without these, APIC
+            # raises "No device found in cluster" and the service graph
+            # never renders.
+            concrete_devices:
+              - name: fw1
+                interfaces:
+                  - name: eth1
+                    path_type: vpc
+                    node_id: 101
+                    node_id2: 102
+                    pod_id: 1
+                    policy_group: zz-fw-db-vpc
+                  - name: eth2
+                    path_type: vpc
+                    node_id: 101
+                    node_id2: 102
+                    pod_id: 1
+                    policy_group: zz-fw-bk-vpc
+            logical_interfaces:
+              - name: consumer
+                concrete_interfaces: ["fw1/eth1"]
+              - name: provider
+                concrete_interfaces: ["fw1/eth2"]
+        service_graphs:
+          - name: fw-graph
+            contract: c2p
+            device: fw
+            node_name: node-1
+            function_type: GoTo
+            managed: false
+            template_type: FW_ROUTED
+            consumer:
+              logical_interface: consumer
+              bridge_domain: consumer-bd
+              redirect_policy: consumer-pbr
+              l3_destination: true
+            provider:
+              logical_interface: provider
+              bridge_domain: provider-bd
+              redirect_policy: provider-pbr
+              l3_destination: true
+        redirect_policies:
+          - name: consumer-pbr
+            destination_type: L3
+            ip_sla_policy: fw-icmp
+            hashing_algorithm: sip-dip-prototype
+            destinations:
+              - ip: 10.251.1.10
+                mac: "00:11:22:33:44:55"
+                health_group: fw-hg
+              - ip: 10.251.1.11
+                mac: "00:11:22:33:44:56"
+                health_group: fw-hg
+          - name: provider-pbr
+            destination_type: L3
+            ip_sla_policy: fw-icmp
+            destinations:
+              - ip: 10.251.2.10
+                mac: "00:11:22:33:44:65"
+                health_group: fw-hg

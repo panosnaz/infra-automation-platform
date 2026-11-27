@@ -2119,6 +2119,14 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
                 cif: dict = {"name": iface["name"]}
                 if iface.get("vnic_name"):
                     cif["vnic_name"] = iface["vnic_name"]
+                elif iface.get("path_type", "port") != "port":
+                    # A PC / vPC: its policy group on one leaf or a pair (2026-11-27).
+                    cif["path_type"] = iface["path_type"]
+                    cif["node_id"] = iface["node_id"]
+                    if iface.get("node_id2") is not None:
+                        cif["node_id2"] = iface["node_id2"]
+                    cif["pod_id"] = iface.get("pod_id", 1)
+                    cif["policy_group"] = iface["policy_group"]
                 else:
                     cif["node_id"] = iface["node_id"]
                     cif["pod_id"] = iface.get("pod_id", 1)
