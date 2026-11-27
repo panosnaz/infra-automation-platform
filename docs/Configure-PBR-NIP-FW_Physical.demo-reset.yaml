@@ -3,10 +3,10 @@
 #
 # Starting point = the PBR lab WITHOUT its L4-L7 service: no firewall FW, no service graph FW_SGT,
 # no redirect policies, no contract FW_Ct, no Basic_Fltr; none of the vPC chain to the ESXi host and
-# none of the firewall's vPCs and access policies. Backup_BD carries the left-over 10.0.19.254/24
-# (public) again, so that C1 has something to remove. The NIP check then reports those objects
-# Missing and asks only C1: C2 (FW_Ct scope) and C3 (FW physical) change objects that do not exist
-# yet, so FW_Ct is created with scope Tenant and FW directly as a physical device.
+# none of the firewall's vPCs and access policies, and no left-over 10.0.19.254/24 on Backup_BD. The
+# NIP check then reports those objects Missing and asks no question: C1 is already done (the subnet
+# is not there), and C2 (FW_Ct scope) and C3 (FW physical) change objects that do not exist yet, so
+# FW_Ct is created with scope Tenant and FW directly as a physical device.
 #
 # Kept: the VMM pool and domain, DB_BD, Backup_BD, DB_EPG and Backup_EPG with their VMM domain,
 # Web_Fltr, and vCenter_VMM on HOST_AAEP (no tool removes one domain from an AAEP).
@@ -15,7 +15,7 @@
 # --dry-run first. It calls the platform's MCP tools (the agent's), skips what is already at the
 # starting point, and reads every step back. Tenant writes start pipelines by themselves; approve
 # only the NEWEST one: its plan only deletes (the L4-L7 service, the vPCs, the firewall's access
-# policies) and re-adds the subnet 10.0.19.254/24. Runbook: knowledge/runbooks/Demo-PBR-NIP-FW_Physical.md.
+# policies). Runbook: knowledge/runbooks/Demo-PBR-NIP-FW_Physical.md.
 #
 # done_when uses the change set's check format; `absent: true` = the path finds nothing.
 
@@ -61,12 +61,6 @@ steps:
     done_when: {source: tenant, path: "json_intent.aci_contracts.filters[name=Basic_Fltr]", absent: true}
     write:
       - delete_tenant_object: {tenant: sales, kind: filter, name: Basic_Fltr}
-
-  - what: Backup_BD carries the left-over subnet 10.0.19.254/24 (public) again (C1 not applied yet)
-    done_when: {source: tenant, path: "bridge_domains[name=Backup_BD].subnets[gateway_ip=10.0.19.254/24]",
-                expect: {scope: public}}
-    write:
-      - add_bridge_domain_subnet: {tenant: sales, bridge_domain: Backup_BD, gateway_ip: 10.0.19.254/24, subnet_scope: public}
 
   # ---- fabric: the vPC chain and the firewall's access policies removed -------------------------
   - what: Switch profile Leaf101-102_SwProf removed
@@ -123,4 +117,4 @@ steps:
 expected_check:
   missing_steps: ["8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19",
                   "28", "29", "30", "31", "32", "34", "35", "38"]
-  changes_to_ask: [C1]
+  changes_to_ask: []
