@@ -1370,6 +1370,12 @@ So the first FW_Physical pipeline stops at the replace check until `TF_ALLOW_REP
 
 The first try on eth1/40–41 found that **leaf-a eth1/41 is the APIC's own port** in this lab (F0849 `port-configured-for-apic`). The fixture and the NIP use eth1/6–7.
 
+## Tenant writes lost silently: the shallow copy, again (2026-11-27)
+
+**Found live:** implementing PBR NIP FW_Physical, the agent's `create_concrete_device` on FW reported success, but the tenant read back without FW_concrete. The agent stopped and reported it rather than retrying. Cause: the client copied the tenant's Custom Field one level deep and then edited FW's own dict inside it. pynautobot diffs the record against its cached state, which that edit also changed, so it sent nothing. This is the fault of 2026-09-16, already fixed on the fabric (Location) side.
+
+**Fix:** all 13 tenant-side client functions built that way (L4-L7, L3Out external EPGs, route control, match rules, VRF route leaks, PBR contract) now deep-copy the Custom Field before editing it. A test with the strict client double, which refuses an in-place edit as Nautobot silently does, failed first. The agent's instructions now say a step's calls are sent one at a time, never in parallel: in step 18 it had sent a port block together with its selector.
+
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
 The catalogue had drifted badly out of sync with the code: this ADR and the status tracker both still described 18 tools while 48 were registered, because the work that added the last 30 arrived as live-debugging commits rather than phase increments and nothing prompted a catalogue update. This section is the single consolidated index, so a reader never has to reconstruct the catalogue by grepping `tools/aci.py`. **Query the registry, not this list, if the two ever disagree** — `registry.catalogue()` is authoritative:

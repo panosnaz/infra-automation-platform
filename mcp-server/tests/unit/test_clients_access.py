@@ -370,3 +370,20 @@ def test_a_vmm_domain_is_added_to_an_aep_next_to_its_physical_domain(lab):
     # calling it again changes nothing
     lab.client.create_aep(None, "HOST_AAEP", [{"name": "vCenter_VMM", "type": "vmm"}])
     assert len(next(a for a in _fabric(lab)["aeps"] if a["name"] == "HOST_AAEP")["domains"]) == 3
+
+
+# --- create_concrete_device must not edit the record in place (2026-11-27) -----------------
+# Live: the agent's create_concrete_device on FW reported success and nothing was stored. The
+# method copied the Custom Field one level deep and then edited FW's own dict inside it, so
+# pynautobot saw no change. This strict fake refuses that pattern, as Nautobot silently does.
+
+def test_create_concrete_device_sends_a_new_object_not_the_edited_original(lab):
+    lab.tenant.custom_fields = {"aci_l4l7_services": {"devices": [{
+        "name": "FW", "device_type": "PHYSICAL", "physical_domain": "FW_PhyDom",
+        "logical_interfaces": [{"name": "db_int"}, {"name": "backup_int"}]}]}}
+    lab.tenant.snapshot = copy.deepcopy(lab.tenant.custom_fields)
+    lab.client.create_concrete_device("ACI:sales", "FW", "FW_concrete", device_type="PHYSICAL", interfaces=[
+        {"name": "c_db", "logical_interface": "db_int", "path_type": "vpc", "node_id": 101, "node_id2": 102, "policy_group": "FW_DB_vPC"}])
+    stored = lab.tenant.updates[-1]["custom_fields"]["aci_l4l7_services"]["devices"][0]
+    assert stored["concrete_devices"][0]["name"] == "FW_concrete"
+    assert stored["logical_interfaces"][0]["concrete_interfaces"] == ["FW_concrete/c_db"]

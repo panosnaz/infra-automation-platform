@@ -869,7 +869,7 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
             if destination_obj is None:
                 raise NautobotError(f"Destination VRF '{destination_vrf}' not found in tenant '{tenant}'")
 
-            custom_fields = dict(tenant_obj.custom_fields or {})
+            custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))  # never edit the record's own data (2026-11-27)
             existing = dict(custom_fields.get("aci_vrf_route_leaks") or {})
             route_leaks = list(existing.get("route_leaks") or [])
             if any(item.get("name") == name for item in route_leaks):
@@ -1501,7 +1501,7 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
         return epg
 
     def _update_l4l7_services(self, tenant_obj, entry_type: str, entry: dict) -> list[dict]:
-        custom_fields = dict(tenant_obj.custom_fields or {})
+        custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))  # never edit the record's own data (2026-11-27)
         services = dict(custom_fields.get("aci_l4l7_services") or {})
         entries = list(services.get(entry_type) or [])
         if any(item.get("name") == entry["name"] for item in entries):
@@ -1623,7 +1623,7 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
         """Append one policy to a tenant's aci_interface_policies[kind]."""
         try:
             tenant_obj = self._get_tenant_or_raise(tenant)
-            custom_fields = dict(tenant_obj.custom_fields or {})
+            custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))  # never edit the record's own data (2026-11-27)
             policies = dict(custom_fields.get("aci_interface_policies") or {})
             entries = list(policies.get(kind) or [])
             if any(e.get("name") == entry["name"] for e in entries):
@@ -1699,7 +1699,7 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
         """
         try:
             tenant_obj = self._get_tenant_or_raise(tenant)
-            custom_fields = dict(tenant_obj.custom_fields or {})
+            custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))  # never edit the record's own data (2026-11-27)
             l3out_cf = dict(custom_fields.get("aci_l3outs") or {})
             # deepcopy for the same reason as create_l3out_node_profile above:
             # a shallow copy leaves pynautobot unable to see the change.
@@ -1767,7 +1767,7 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
     def create_match_rule(self, tenant: str, name: str, prefixes: list[dict], description: str = "") -> dict:
         try:
             tenant_obj = self._get_tenant_or_raise(tenant)
-            custom_fields = dict(tenant_obj.custom_fields or {})
+            custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))  # never edit the record's own data (2026-11-27)
             data = dict(custom_fields.get("aci_route_control") or {})
             rules = list(data.get("match_rules") or [])
             if any(r.get("name") == name for r in rules):
@@ -1807,7 +1807,7 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
     ) -> dict:
         try:
             tenant_obj = self._get_tenant_or_raise(tenant)
-            custom_fields = dict(tenant_obj.custom_fields or {})
+            custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))  # never edit the record's own data (2026-11-27)
             l3out_cf, l3outs, target = self._get_l3out_or_raise(tenant_obj, custom_fields, l3out)
 
             profiles = list(target.get("route_control_profiles") or [])
@@ -1838,7 +1838,7 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
     ) -> dict:
         try:
             tenant_obj = self._get_tenant_or_raise(tenant)
-            custom_fields = dict(tenant_obj.custom_fields or {})
+            custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))  # never edit the record's own data (2026-11-27)
             l3out_cf, l3outs, target = self._get_l3out_or_raise(tenant_obj, custom_fields, l3out)
 
             epgs = list(target.get("external_epgs") or [])
@@ -1881,7 +1881,7 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
         """Replace an existing external EPG subnet's scope flags in place."""
         try:
             tenant_obj = self._get_tenant_or_raise(tenant)
-            custom_fields = dict(tenant_obj.custom_fields or {})
+            custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))  # never edit the record's own data (2026-11-27)
             l3out_cf, l3outs, target = self._get_l3out_or_raise(tenant_obj, custom_fields, l3out)
 
             epgs = list(target.get("external_epgs") or [])
@@ -1935,7 +1935,7 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
     ) -> dict:
         try:
             tenant_obj = self._get_tenant_or_raise(tenant)
-            custom_fields = dict(tenant_obj.custom_fields or {})
+            custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))  # never edit the record's own data (2026-11-27)
             l3out_cf, l3outs, target, epgs, epg = self._get_external_epg_or_raise(
                 tenant_obj, custom_fields, l3out, external_epg)
 
@@ -1966,7 +1966,7 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
     ) -> dict:
         try:
             tenant_obj = self._get_tenant_or_raise(tenant)
-            custom_fields = dict(tenant_obj.custom_fields or {})
+            custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))  # never edit the record's own data (2026-11-27)
             l3out_cf, l3outs, target, epgs, epg = self._get_external_epg_or_raise(
                 tenant_obj, custom_fields, l3out, external_epg)
 
@@ -1998,7 +1998,7 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
     def add_match_rule_prefix(self, tenant: str, match_rule: str, **prefix) -> dict:
         try:
             tenant_obj = self._get_tenant_or_raise(tenant)
-            custom_fields = dict(tenant_obj.custom_fields or {})
+            custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))  # never edit the record's own data (2026-11-27)
             data = copy.deepcopy(dict(custom_fields.get("aci_route_control") or {}))
             rules = list(data.get("match_rules") or [])
             rule = next((r for r in rules if r.get("name") == match_rule), None)
@@ -2073,7 +2073,7 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
         """
         try:
             tenant_obj = self._get_tenant_or_raise(tenant)
-            custom_fields = dict(tenant_obj.custom_fields or {})
+            custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))  # never edit the record's own data (2026-11-27)
             services = dict(custom_fields.get("aci_l4l7_services") or {})
             devices = list(services.get("devices") or [])
 
@@ -2369,7 +2369,7 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
             tenant_obj = self._get_tenant_or_raise(tenant)
             consumer = self._get_epg_or_raise(tenant_obj, consumer_epg)
             provider = self._get_epg_or_raise(tenant_obj, provider_epg)
-            custom_fields = dict(tenant_obj.custom_fields or {})
+            custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))  # never edit the record's own data (2026-11-27)
             contracts_data = dict(custom_fields.get("aci_contracts") or {})
             filters = list(contracts_data.get("filters") or [])
             contracts = list(contracts_data.get("contracts") or [])
