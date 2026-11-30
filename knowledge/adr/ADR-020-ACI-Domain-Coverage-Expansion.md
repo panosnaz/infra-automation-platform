@@ -1442,8 +1442,8 @@ an APIC system object would have made Terraform own it and delete it on a destro
   throwaway `zz-ifpol-mcp` PC/vPC group and 4/4 with a throwaway `zz-ifpol-acc` access-port group;
   fabric intent identical at the end.
 - `Server_IPG` updated in Nautobot through `update_pc_vpc_policy_group` (`system-static-on`,
-  `Enable_CDP`, `Enable_LLDP`). **Not yet deployed:** the next ACI pipeline also sets `default`
-  explicitly on the other groups' unset CDP / LLDP relations (in-place updates expected).
+  `Enable_CDP`, `Enable_LLDP`).
+- **Deployed by pipeline 341** (approved by the user): 0 added, 3 changed in place, 0 destroyed; Ansible changed 0; faults 1080 before and after. Read back: Server_IPG `system-static-on` / `Enable_CDP` / `Enable_LLDP`, ExtL3_IPG CDP `default`, Host_Access_IPG LLDP `default`, all formed with the stored name. FW_DB_vPC and FW_Backup_vPC showed no diff (Terraform's state already held the default DN), so they keep an empty CDP / LLDP field until the PBR demo reset recreates them (user's choice). PBR NIPs FW_Physical 1.4 / FW_Virtual 1.2 record it; Enable_CDP and Enable_LLDP are the fabric's standard policies for every lab (NIP-Authoring.md, enforced by test_nip_changesets.py).
 
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
