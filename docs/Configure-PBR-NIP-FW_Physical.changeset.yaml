@@ -28,7 +28,7 @@
 
 format: 1
 nip: Configure-PBR-NIP-FW_Physical
-nip_version: "1.3"
+nip_version: "1.4"
 nip_document: docs/Configure-PBR-NIP-FW_Physical.md
 title: Policy-based redirect through the physical firewall FW, tenant sales
 tenant: sales
@@ -97,26 +97,50 @@ steps:
     what: LACP policy LACP_Active (mode active)
     check: {source: fabric, path: "fabric_policies.lacp_policies[name=LACP_Active]",
             expect: {mode: active}}
-    note: Only the mode is set; min / max links and the control flags stay at the APIC defaults (NIP rule R6).
+    note: >-
+      Only the mode is set; min / max links and the control flags stay at the APIC defaults (NIP rule R6).
+      Used by the firewall's two vPCs (D11); Server_IPG uses APIC's built-in system-static-on (D4).
     write:
       - create_lacp_policy: {name: LACP_Active, mode: active}
 
   - step: 9
+    what: CDP interface policy Enable_CDP (shared with the VRF route-leaking and transit labs)
+    shared: true
+    check: {source: fabric, path: "fabric_policies.cdp_interface_policies[name=Enable_CDP]",
+            expect: {admin_state: enabled}}
+    write:
+      - create_cdp_interface_policy: {name: Enable_CDP, admin_state: enabled}
+
+  - step: 10
+    what: LLDP interface policy Enable_LLDP (shared with the transit lab)
+    shared: true
+    check: {source: fabric, path: "fabric_policies.lldp_interface_policies[name=Enable_LLDP]",
+            expect: {receive_state: enabled, transmit_state: enabled}}
+    write:
+      - create_lldp_interface_policy: {name: Enable_LLDP, receive_state: enabled, transmit_state: enabled}
+
+  - step: 11
     what: vPC protection group Leaf101-102_vPC, ID 100, leaf-a and leaf-b
     check: {source: fabric, path: "fabric_policies.vpc_domains[name=Leaf101-102_vPC]",
             expect: {domain_id: 100, node1: 101, node2: 102}}
     write:
       - create_vpc_domain: {name: Leaf101-102_vPC, domain_id: 100, node1: 101, node2: 102}
 
-  - step: 10
-    what: vPC interface policy group Server_IPG (HOST_AAEP, LACP_Active)
+  - step: 12
+    what: vPC interface policy group Server_IPG (HOST_AAEP, system-static-on, Enable_CDP, Enable_LLDP)
     check: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=Server_IPG]",
-            expect: {bundle_type: vpc, aep: HOST_AAEP, lacp_policy: LACP_Active}}
+            expect: {bundle_type: vpc, aep: HOST_AAEP, lacp_policy: system-static-on, cdp_policy: Enable_CDP,
+                     lldp_policy: Enable_LLDP}}
+    note: >-
+      system-static-on is APIC's built-in port-channel policy (static channel, mode on): it is
+      selected by name and never created. Enable_CDP and Enable_LLDP are the shared policies of the
+      two steps before.
     write:
-      - create_pc_vpc_policy_group: {name: Server_IPG, bundle_type: vpc, aep: HOST_AAEP, lacp_policy: LACP_Active,
+      - create_pc_vpc_policy_group: {name: Server_IPG, bundle_type: vpc, aep: HOST_AAEP, lacp_policy: system-static-on,
+                                     cdp_policy: Enable_CDP, lldp_policy: Enable_LLDP,
                                      description: "vPC to the ESXi host, leaf-a and leaf-b eth1/3"}
 
-  - step: 11
+  - step: 13
     what: Interface profile Leaf101-102_IntProf with the selector Server (eth1/3) to Server_IPG
     check: {source: fabric, path: "fabric_policies.access_port_profiles[name=Leaf101-102_IntProf].selectors[name=Server]",
             expect: {policy_group: Server_IPG, selector_type: range,
@@ -126,7 +150,7 @@ steps:
       - create_access_port_selector: {name: Server, access_port_profile: Leaf101-102_IntProf, policy_group: Server_IPG, selector_type: range}
       - create_access_port_block: {access_port_profile: Leaf101-102_IntProf, selector: Server, name: blk1, from_card: 1, from_port: 3, to_card: 1, to_port: 3}
 
-  - step: 12
+  - step: 14
     what: Switch profile Leaf101-102_SwProf (nodes 101-102) with Leaf101-102_IntProf
     check: {source: fabric, path: "fabric_policies.leaf_profiles[name=Leaf101-102_SwProf]",
             expect: {access_port_profiles: [Leaf101-102_IntProf],
@@ -137,7 +161,7 @@ steps:
       - create_leaf_node_block: {leaf_profile: Leaf101-102_SwProf, selector: Leaf101-102_Sel, name: blk1, from_node: 101, to_node: 102}
 
   # ---- 6.3 Access policies: the firewall's two vPCs ---------------------------------------------------
-  - step: 13
+  - step: 15
     what: VLAN pool FW_PhyPool (dynamic, 200-219) for the firewall's connectors
     check: {source: fabric, path: "fabric_policies.vlan_pools[name=FW_PhyPool]",
             expect: {alloc_mode: dynamic, ranges: [{from: 200, to: 219, role: external}]}}
@@ -145,21 +169,21 @@ steps:
     write:
       - create_vlan_pool: {name: FW_PhyPool, range_from: 200, range_to: 219, alloc_mode: dynamic, range_alloc_mode: dynamic, role: external}
 
-  - step: 14
+  - step: 16
     what: Physical domain FW_PhyDom with FW_PhyPool
     check: {source: fabric, path: "fabric_policies.physical_domains[name=FW_PhyDom]",
             expect: {vlan_pool: FW_PhyPool}}
     write:
       - create_physical_domain: {name: FW_PhyDom, vlan_pool: FW_PhyPool}
 
-  - step: 15
+  - step: 17
     what: AAEP FW_AAEP with FW_PhyDom
     check: {source: fabric, path: "fabric_policies.aeps[name=FW_AAEP]",
             expect: {domains: [FW_PhyDom]}}
     write:
       - create_aep: {name: FW_AAEP, domains: [FW_PhyDom]}
 
-  - step: 16
+  - step: 18
     what: vPC policy group FW_DB_vPC (FW_AAEP, LACP_Active) for the firewall's DB leg
     check: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=FW_DB_vPC]",
             expect: {bundle_type: vpc, aep: FW_AAEP, lacp_policy: LACP_Active}}
@@ -167,7 +191,7 @@ steps:
       - create_pc_vpc_policy_group: {name: FW_DB_vPC, bundle_type: vpc, aep: FW_AAEP, lacp_policy: LACP_Active,
                                      description: "Firewall DB leg, leaf-a and leaf-b eth1/6"}
 
-  - step: 17
+  - step: 19
     what: vPC policy group FW_Backup_vPC (FW_AAEP, LACP_Active) for the firewall's Backup leg
     check: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=FW_Backup_vPC]",
             expect: {bundle_type: vpc, aep: FW_AAEP, lacp_policy: LACP_Active}}
@@ -175,7 +199,7 @@ steps:
       - create_pc_vpc_policy_group: {name: FW_Backup_vPC, bundle_type: vpc, aep: FW_AAEP, lacp_policy: LACP_Active,
                                      description: "Firewall Backup leg, leaf-a and leaf-b eth1/7"}
 
-  - step: 18
+  - step: 20
     what: Selector FW_DB (eth1/6) to FW_DB_vPC in the interface profile Leaf101-102_IntProf
     check: {source: fabric, path: "fabric_policies.access_port_profiles[name=Leaf101-102_IntProf].selectors[name=FW_DB]",
             expect: {policy_group: FW_DB_vPC, selector_type: range,
@@ -185,7 +209,7 @@ steps:
       - create_access_port_selector: {name: FW_DB, access_port_profile: Leaf101-102_IntProf, policy_group: FW_DB_vPC, selector_type: range}
       - create_access_port_block: {access_port_profile: Leaf101-102_IntProf, selector: FW_DB, name: blk1, from_card: 1, from_port: 6, to_card: 1, to_port: 6}
 
-  - step: 19
+  - step: 21
     what: Selector FW_Backup (eth1/7) to FW_Backup_vPC in the interface profile Leaf101-102_IntProf
     check: {source: fabric, path: "fabric_policies.access_port_profiles[name=Leaf101-102_IntProf].selectors[name=FW_Backup]",
             expect: {policy_group: FW_Backup_vPC, selector_type: range,
@@ -195,21 +219,21 @@ steps:
       - create_access_port_block: {access_port_profile: Leaf101-102_IntProf, selector: FW_Backup, name: blk1, from_card: 1, from_port: 7, to_card: 1, to_port: 7}
 
   # ---- 6.4 Tenant networking and EPGs -------------------------------------------------------------
-  - step: 20
+  - step: 22
     what: Tenant sales
     shared: true
     check: {source: tenant, path: "", expect: {tenant: sales}}
     write:
       - create_tenant: {name: sales, description: "Workbook PBR/L3Out inventory imported; ready for fresh Terraform plan"}
 
-  - step: 21
+  - step: 23
     what: VRF Presales_VRF
     shared: true
     check: {source: tenant, path: "vrfs[name=Presales_VRF]", expect: {description: Presales consumer VRF}}
     write:
       - create_vrf: {tenant: sales, name: Presales_VRF, description: Presales consumer VRF}
 
-  - step: 22
+  - step: 24
     what: Bridge domain DB_BD with the subnet 10.0.2.254/24 (private)
     shared: true
     check: {source: tenant, path: "bridge_domains[name=DB_BD]",
@@ -220,7 +244,7 @@ steps:
     write:
       - create_bridge_domain: {tenant: sales, vrf: Presales_VRF, name: DB_BD, gateway_ip: 10.0.2.254/24, subnet_scope: private}
 
-  - step: 23
+  - step: 25
     what: Bridge domain Backup_BD with the subnet 10.0.9.254/24 (private)
     check: {source: tenant, path: "bridge_domains[name=Backup_BD]",
             expect: {vrfs: [Presales_VRF], subnets: [{gateway_ip: 10.0.9.254/24, scope: private}]}}
@@ -229,7 +253,7 @@ steps:
       - create_bridge_domain: {tenant: sales, vrf: Presales_VRF, name: Backup_BD, gateway_ip: 10.0.9.254/24, subnet_scope: private,
                                description: Backup tier BD -- PBR provider side}
 
-  - step: 24
+  - step: 26
     what: EPG DB_EPG (eCommerce_AP, DB_BD, VLAN ID 14)
     check: {source: tenant, path: "application_profiles[name=eCommerce_AP].epgs[name=DB_EPG]",
             expect: {bridge_domain: DB_BD, vid: 14, description: DB tier EPG -- PBR consumer}}
@@ -237,7 +261,7 @@ steps:
       - create_epg: {tenant: sales, application_profile: eCommerce_AP, bridge_domain: DB_BD, name: DB_EPG, vid: 14,
                      description: DB tier EPG -- PBR consumer}
 
-  - step: 25
+  - step: 27
     what: DB_EPG bound to the VMM domain vCenter_VMM (Immediate / Immediate)
     check: {source: tenant, path: "application_profiles[name=eCommerce_AP].epgs[name=DB_EPG].domains.domains[name=vCenter_VMM]",
             expect: {domain_type: vmm, resolution_immediacy: immediate, deployment_immediacy: immediate}}
@@ -245,7 +269,7 @@ steps:
       - bind_epg_domain: {tenant: sales, application_profile: eCommerce_AP, epg: DB_EPG, domain: vCenter_VMM, domain_type: vmm,
                           resolution_immediacy: immediate, deployment_immediacy: immediate}
 
-  - step: 26
+  - step: 28
     what: EPG Backup_EPG (eCommerce_AP, Backup_BD, VLAN ID 15)
     check: {source: tenant, path: "application_profiles[name=eCommerce_AP].epgs[name=Backup_EPG]",
             expect: {bridge_domain: Backup_BD, vid: 15, description: Backup tier EPG -- PBR provider}}
@@ -253,7 +277,7 @@ steps:
       - create_epg: {tenant: sales, application_profile: eCommerce_AP, bridge_domain: Backup_BD, name: Backup_EPG, vid: 15,
                      description: Backup tier EPG -- PBR provider}
 
-  - step: 27
+  - step: 29
     what: Backup_EPG bound to the VMM domain vCenter_VMM (Immediate / Immediate, NIP decision D7)
     check: {source: tenant, path: "application_profiles[name=eCommerce_AP].epgs[name=Backup_EPG].domains.domains[name=vCenter_VMM]",
             expect: {domain_type: vmm, resolution_immediacy: immediate, deployment_immediacy: immediate}}
@@ -262,7 +286,7 @@ steps:
                           resolution_immediacy: immediate, deployment_immediacy: immediate}
 
   # ---- 6.5 The L4-L7 service: device, concrete device, redirect policies, service graph ------------
-  - step: 28
+  - step: 30
     what: L4-L7 device FW (firewall, physical on FW_PhyDom, GoTo, single context, interfaces db_int and backup_int)
     check: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=FW]",
             expect: {device_type: PHYSICAL, physical_domain: FW_PhyDom, service_type: FW, function_type: GoTo,
@@ -275,7 +299,7 @@ steps:
                              service_type: FW, device_type: PHYSICAL, function_type: GoTo, context_aware: single-Context,
                              physical_domain: FW_PhyDom, description: "ASA physical firewall on two vPCs (FW_DB_vPC, FW_Backup_vPC)"}
 
-  - step: 29
+  - step: 31
     what: Concrete device FW_concrete (concrete_db_int on vPC FW_DB_vPC -> db_int, concrete_backup_int on vPC FW_Backup_vPC -> backup_int)
     check: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=FW].concrete_devices[name=FW_concrete]",
             expect: {interfaces: [{name: concrete_db_int, path_type: vpc, node_id: 101, node_id2: 102, policy_group: FW_DB_vPC},
@@ -287,7 +311,7 @@ steps:
                                  interfaces: [{name: concrete_db_int, logical_interface: db_int, path_type: vpc, node_id: 101, node_id2: 102, pod_id: 1, policy_group: FW_DB_vPC},
                                               {name: concrete_backup_int, logical_interface: backup_int, path_type: vpc, node_id: 101, node_id2: 102, pod_id: 1, policy_group: FW_Backup_vPC}]}
 
-  - step: 30
+  - step: 32
     what: PBR policy DB_PBR, destination 10.0.2.253 / 00:50:56:00:00:AA (ASAv Gi0/0)
     check: {source: tenant, path: "json_intent.aci_l4l7_services.redirect_policies[name=DB_PBR]",
             expect: {destination_type: L3, destinations: [{ip: 10.0.2.253, mac: "00:50:56:00:00:AA"}]}}
@@ -295,7 +319,7 @@ steps:
       - create_pbr_policy: {tenant: sales, name: DB_PBR, description: Redirect DB to Backup to ASAv,
                             destinations: [{ip: 10.0.2.253, mac: "00:50:56:00:00:AA", description: ASAv Gi0/0}]}
 
-  - step: 31
+  - step: 33
     what: PBR policy Backup_PBR, destination 10.0.9.253 / 00:50:56:00:00:BB (ASAv Gi0/1)
     check: {source: tenant, path: "json_intent.aci_l4l7_services.redirect_policies[name=Backup_PBR]",
             expect: {destination_type: L3, destinations: [{ip: 10.0.9.253, mac: "00:50:56:00:00:BB"}]}}
@@ -303,7 +327,7 @@ steps:
       - create_pbr_policy: {tenant: sales, name: Backup_PBR, description: Redirect Backup to DB to ASAv,
                             destinations: [{ip: 10.0.9.253, mac: "00:50:56:00:00:BB", description: ASAv Gi0/1}]}
 
-  - step: 32
+  - step: 34
     what: Service graph FW_SGT (node N1 on FW, routed, PBR on both arms) for the contract FW_Ct
     check: {source: tenant, path: "json_intent.aci_l4l7_services.service_graphs[name=FW_SGT]",
             expect: {device: FW, contract: FW_Ct, node_name: N1, template_type: FW_ROUTED,
@@ -317,7 +341,7 @@ steps:
                                description: Single-node FW service graph with PBR}
 
   # ---- 6.6 Contract: what is redirected and what is permitted directly ----------------------------
-  - step: 33
+  - step: 35
     what: Filter Web_Fltr (HTTP, HTTPS)
     check: {source: tenant, path: "json_intent.aci_contracts.filters[name=Web_Fltr]",
             expect: {entries: [{name: http, ether_type: ip, ip_protocol: tcp, dest_from_port: "80", dest_to_port: "80", stateful: false},
@@ -327,7 +351,7 @@ steps:
                         entries: [{name: http, ether_type: ip, ip_protocol: tcp, dest_from_port: "80", dest_to_port: "80"},
                                   {name: https, ether_type: ip, ip_protocol: tcp, dest_from_port: "443", dest_to_port: "443"}]}
 
-  - step: 34
+  - step: 36
     what: Filter Basic_Fltr (SSH, ICMP)
     check: {source: tenant, path: "json_intent.aci_contracts.filters[name=Basic_Fltr]",
             expect: {entries: [{name: ssh, ether_type: ip, ip_protocol: tcp, dest_from_port: "22", dest_to_port: "22", stateful: false},
@@ -338,7 +362,7 @@ steps:
                         entries: [{name: ssh, ether_type: ip, ip_protocol: tcp, dest_from_port: "22", dest_to_port: "22"},
                                   {name: icmp, ether_type: ip, ip_protocol: icmp}]}
 
-  - step: 35
+  - step: 37
     what: Contract FW_Ct, scope Tenant, subject FW_Ct-subj (Web_Fltr, service graph FW_SGT); DB_EPG consumes it, Backup_EPG provides it
     check: {source: tenant, path: "json_intent.aci_contracts.contracts[name=FW_Ct]",
             expect: {scope: tenant, subjects: [{name: FW_Ct-subj, filters: [Web_Fltr], service_graph: FW_SGT}]}}
@@ -352,17 +376,17 @@ steps:
                               description: Redirect only HTTP/HTTPS DB and Backup via ASAv}
       - update_contract: {tenant: sales, name: FW_Ct, scope: tenant}
 
-  - step: 36
+  - step: 38
     what: DB_EPG consumes FW_Ct
     derived: true
     note: Written by step 35 (create_pbr_contract binds both EPGs).
 
-  - step: 37
+  - step: 39
     what: Backup_EPG provides FW_Ct
     derived: true
     note: Written by step 35 (create_pbr_contract binds both EPGs).
 
-  - step: 38
+  - step: 40
     what: Subject SSH_Subj of FW_Ct (Basic_Fltr, no service graph)
     check: {source: tenant, path: "json_intent.aci_contracts.contracts[name=FW_Ct].subjects[name=SSH_Subj]",
             expect: {filters: [Basic_Fltr]}}
@@ -377,7 +401,7 @@ steps:
 # Each is written only after the change owner answered yes to its question.
 change_existing:
   - id: C1
-    step: 23
+    step: 25
     removes: true
     question: >-
       Bridge domain Backup_BD also has the subnet 10.0.19.254/24, advertised externally. It is
@@ -389,7 +413,7 @@ change_existing:
       - remove_bridge_domain_subnet: {tenant: sales, bridge_domain: Backup_BD, gateway_ip: 10.0.19.254/24}
 
   - id: C2
-    step: 35
+    step: 37
     question: >-
       The NIP gives the contract FW_Ct the scope Tenant, as in the lab guide. Its scope is the VRF.
       Both EPGs are in the same VRF, so traffic is the same either way. Change it?
@@ -400,7 +424,7 @@ change_existing:
       - update_contract: {tenant: sales, name: FW_Ct, scope: tenant}
 
   - id: C3
-    step: 28
+    step: 30
     question: >-
       The NIP makes the firewall FW a physical device on the physical domain FW_PhyDom (two vPCs
       on leaf-a and leaf-b), instead of a virtual one on the VMM domain. Its name, interfaces and
@@ -420,7 +444,9 @@ verify_on_apic:
   - {row: "AAEP HOST_AAEP with Sales_PhyDom and vCenter_VMM",                     contains: "attentp-HOST_AAEP"}
   - {row: "LACP policy LACP_Active, mode active",                                 contains: "lacplagp-LACP_Active"}
   - {row: "vPC protection group Leaf101-102_vPC, ID 100, nodes 101 and 102",      contains: "expgep-Leaf101-102_vPC"}
-  - {row: "vPC policy group Server_IPG with HOST_AAEP and LACP_Active",           contains: "accbundle-Server_IPG"}
+  - {row: "CDP policy Enable_CDP, enabled (shared)",                              contains: "cdpIfP-Enable_CDP"}
+  - {row: "LLDP policy Enable_LLDP, receive and transmit enabled (shared)",       contains: "lldpIfP-Enable_LLDP"}
+  - {row: "vPC policy group Server_IPG: system-static-on, Enable_CDP, Enable_LLDP", contains: "accbundle-Server_IPG"}
   - {row: "Leaf101-102_IntProf: selector Server 1/3 -> Server_IPG",               contains: "accportprof-Leaf101-102_IntProf"}
   - {row: "Leaf101-102_SwProf: nodes 101-102, Leaf101-102_IntProf",               contains: "nprof-Leaf101-102_SwProf"}
   - {row: "VLAN pool FW_PhyPool, dynamic, 200-219",                                contains: "vlanns-[FW_PhyPool]-dynamic"}
