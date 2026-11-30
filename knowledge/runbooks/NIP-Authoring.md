@@ -88,7 +88,8 @@ the form and is exempt by name until its next version; a new NIP is never exempt
 ## Rules the change owner has given
 
 - Check the guide's screenshots for every setting; never assume from the text.
-- Never set a protocol default explicitly.
+- Never set a protocol default explicitly -- except a policy relation the APIC GUI shows (a policy group's CDP, LLDP and port-channel policy, a vPC domain's policy): it is always set, `default` unless another policy is named, so the GUI never shows an empty field (2026-11-30).
+- **Enable_CDP and Enable_LLDP are the fabric's standard CDP and LLDP policies** (CDP enabled; LLDP receive and transmit enabled), shared by every lab, project and NIP, current and future (2026-11-30). A NIP that needs CDP or LLDP on a policy group selects these (or an APIC built-in such as `default`); it never creates a policy of its own under another name or with other settings. Each NIP that uses one has a **shared** step for it (create only if missing, never modify), and no demo reset deletes either. `mcp-server/tests/unit/test_nip_changesets.py` enforces it.
 - Flag odd settings instead of copying them.
 - Never hide a deletion: removals are C items with their own question.
 - State the reason for every deviation, and date the change owner's decisions.

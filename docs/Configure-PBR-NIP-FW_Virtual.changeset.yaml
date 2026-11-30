@@ -84,7 +84,7 @@ steps:
       - create_aep: {name: HOST_AAEP, domains: [{name: vCenter_VMM, type: vmm}]}
 
   - step: 7
-    what: CDP interface policy Enable_CDP (shared with the VRF route-leaking and transit labs)
+    what: CDP interface policy Enable_CDP (the fabric's standard CDP policy, shared by every lab)
     shared: true
     check: {source: fabric, path: "fabric_policies.cdp_interface_policies[name=Enable_CDP]",
             expect: {admin_state: enabled}}
@@ -92,7 +92,7 @@ steps:
       - create_cdp_interface_policy: {name: Enable_CDP, admin_state: enabled}
 
   - step: 8
-    what: LLDP interface policy Enable_LLDP (shared with the transit lab)
+    what: LLDP interface policy Enable_LLDP (the fabric's standard LLDP policy, shared by every lab)
     shared: true
     check: {source: fabric, path: "fabric_policies.lldp_interface_policies[name=Enable_LLDP]",
             expect: {receive_state: enabled, transmit_state: enabled}}

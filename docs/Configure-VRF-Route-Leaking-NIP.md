@@ -6,7 +6,7 @@
 |---|---|
 | Document | Network Implementation Plan (NIP) |
 | Change | VRF route leaking for a shared service (Scenario 1 of the lab guide), from the source of truth |
-| Version / date | 1.6 · 27 November 2026 (revision history: Section 4.5) |
+| Version / date | 1.7 · 30 November 2026 (revision history: Section 4.5) |
 | Prepared by | Network Platform Engineering |
 | Reference | Configure VRF Route Leaking in Shared Services Scenario — LAB, **Scenario 1 only**. Where this document differs from the guide, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -162,10 +162,10 @@ The tenant also holds the objects of the transit routing and L4-L7 PBR labs. The
 
 | Lab | Its objects (do not touch) |
 |---|---|
-| Transit routing | OSPF_L3Out, BGP_L3Out and everything under them; Cat_ExtNet, Nexus_ExtNet; DB_BD and both its subnets; FileServices_Fltr, FileServices_Ct; match rules and route map Uni-Route-Profile-OUT; ExtL3_Pool, ExtL3Dom, EXTERNAL_SWITCH_AAEP, ExtL3_IPG, Enable_LLDP; selectors Ext_Nexus (leaf-a eth1/4) and Ext_Catalyst (leaf-b eth1/1); BGP route reflector, Pod_PG; spine-1. |
+| Transit routing | OSPF_L3Out, BGP_L3Out and everything under them; Cat_ExtNet, Nexus_ExtNet; DB_BD and both its subnets; FileServices_Fltr, FileServices_Ct; match rules and route map Uni-Route-Profile-OUT; ExtL3_Pool, ExtL3Dom, EXTERNAL_SWITCH_AAEP, ExtL3_IPG; selectors Ext_Nexus (leaf-a eth1/4) and Ext_Catalyst (leaf-b eth1/1); BGP route reflector, Pod_PG; spine-1. |
 | L4-L7 PBR | vCenter_VMM, vCenter_VMM_Pool; DB_EPG, Backup_EPG, Backup_BD; FW_Ct and its filter Web_Fltr; the L4-L7 device, service graph FW_SGT and PBR policies. |
 
-**Shared with the transit routing lab** — created by whichever change runs first, then left exactly as they are: tenant sales, Presales_VRF, leaf-a and leaf-b, the interface profiles Leaf101_IntProf and Leaf102_IntProf, the switch profiles Leaf101_SwProf and Leaf102_SwProf, and the CDP policy Enable_CDP, which the transit NIP selects on Host_Access_IPG (its decision D10).
+**Shared with the transit routing lab** — created by whichever change runs first, then left exactly as they are: tenant sales, Presales_VRF, leaf-a and leaf-b, the interface profiles Leaf101_IntProf and Leaf102_IntProf, the switch profiles Leaf101_SwProf and Leaf102_SwProf. **Shared with every lab:** Enable_CDP and Enable_LLDP, the fabric's standard CDP and LLDP policies, which every lab, project and NIP selects and none modifies or deletes; this change selects Enable_CDP on Host_Access_IPG (the transit NIP, its decision D10).
 
 **Clash check:** VLANs 11 and 13 lie inside Sales_PhyPool and are used by no other lab. Port eth1/5 is used by no other lab (transit uses leaf-a eth1/4 and leaf-b eth1/1). The names of this change (SharedServices_VRF, SharedServices_BD, SharedServices_EPG, WebServices_Filter, Web_Ports_Filter, WebServices_Ct-subj, Web_Ports_Subj) do not exist in any other lab.
 
@@ -198,6 +198,7 @@ The only attributes of existing objects this change may modify are listed here a
 | 1.4 | 20 November 2026 | Serial numbers of leaf-a and leaf-b (TEP-1-101, TEP-1-102): the values the APIC reports since its factory reset of 20 November 2026 (Sections 3.1 and 6.1, Appendix A); the source of truth already holds them. Appendix B: the agent implements the change set Configure-VRF-Route-Leaking-NIP.changeset.yaml, written with this document, and is asked in plain words; Prompts A–C withdrawn. No configuration change. | Not yet deployed |
 | 1.5 | 23 November 2026 | Statements about what the source of truth held on a given date, or what the platform could do since a date, removed (security notice, Sections 1.3, 2.3, 4.1 D3/D5/D6, 4.2, 4.4, 7); Section 4.4 renamed Changes to existing objects. The document describes the change only; the pre-check reports the current state. No configuration change. Section 3.4: OSPF_L3Out's VLAN is 55 (transit routing NIP 1.5). | Pipeline 279 |
 | 1.6 | 27 November 2026 | Sections 8.2 and 8.4: leaf-a, leaf-b and both spines are registered in the simulator; the fault families of unregistered switches (F1298 / F0699 / F1299 / F0749) no longer occur; relations to switch objects are shown unformed with no fault. No configuration change. | Not yet deployed |
+| 1.7 | 30 November 2026 | Enable_CDP and Enable_LLDP are the fabric's standard CDP and LLDP policies, shared by every lab, project and NIP (change-owner rule): Section 4.3 and Step 7. No configuration change. | Not deployed (text only) |
 
 ## 5  Implementation rules
 
@@ -292,14 +293,14 @@ APIC location: Fabric > Access Policies. The chain runs from the VLAN to the por
 | Name | HOST_AAEP |
 | Domain | Sales_PhyDom (physical domain) |
 
-#### Step 7 — CDP interface policy Enable_CDP (shared with the transit lab)
+#### Step 7 — CDP interface policy Enable_CDP (the fabric's standard CDP policy, shared by every lab)
 
 | Setting | Value |
 |---|---|
 | Name | Enable_CDP |
 | Admin state | Enabled |
 
-Created by the transit NIP (its Step 13). Create it only if it is missing.
+The fabric's standard CDP policy: every lab, project and NIP that needs CDP selects Enable_CDP, and none creates another. Created by whichever change runs first; create it only if it is missing, and never modify or delete it.
 
 #### Step 8 — Create the leaf access-port policy group Host_Access_IPG
 

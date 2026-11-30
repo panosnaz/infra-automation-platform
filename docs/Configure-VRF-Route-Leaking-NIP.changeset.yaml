@@ -23,7 +23,7 @@
 
 format: 1
 nip: Configure-VRF-Route-Leaking-NIP
-nip_version: "1.6"
+nip_version: "1.7"
 nip_document: docs/Configure-VRF-Route-Leaking-NIP.md
 title: VRF route leaking (shared services), tenant sales
 tenant: sales
@@ -81,7 +81,7 @@ steps:
       - create_aep: {name: HOST_AAEP, domains: [Sales_PhyDom]}
 
   - step: 7
-    what: CDP interface policy Enable_CDP
+    what: CDP interface policy Enable_CDP (the fabric's standard CDP policy, shared by every lab)
     shared: true
     check: {source: fabric, path: "fabric_policies.cdp_interface_policies[name=Enable_CDP]",
             expect: {admin_state: enabled}}

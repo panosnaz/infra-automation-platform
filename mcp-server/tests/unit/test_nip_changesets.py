@@ -234,3 +234,67 @@ def test_the_structure_check_finds_an_undefined_decision_and_a_missing_change():
     assert any("D7" in p for p in problems)
     assert any("C2 is in the change set" in p for p in problems)
     assert any("C1 removes" in p for p in problems)
+
+
+# --- The fabric's standard CDP / LLDP policies (change-owner rule, 2026-11-30) -------------------
+#
+# Enable_CDP and Enable_LLDP are the ONE CDP and the ONE LLDP policy every lab, project and NIP
+# selects -- the PBR NIPs and any future one as much as the transit and VRF labs that created them.
+# A NIP creates them only if missing (a shared step), never with other settings, never under
+# another name, and no demo reset deletes them. See knowledge/runbooks/NIP-Authoring.md.
+
+STANDARD_IFPOL = {
+    "create_cdp_interface_policy": ("cdp_policy", "Enable_CDP", {"admin_state": "enabled"}),
+    "create_lldp_interface_policy": ("lldp_policy", "Enable_LLDP", {"receive_state": "enabled", "transmit_state": "enabled"}),
+}
+
+
+def _standard_ifpol_problems(cs: dict) -> list[str]:
+    from mcp_server import apic_builtins
+
+    allowed = {"cdp_policy": {"Enable_CDP", *apic_builtins.CDP}, "lldp_policy": {"Enable_LLDP", *apic_builtins.LLDP}}
+    problems = []
+    for entry in (cs.get("steps") or []) + (cs.get("change_existing") or []):
+        for call in entry.get("write") or []:
+            (tool, args), = call.items()
+            if tool in STANDARD_IFPOL:
+                _, name, settings = STANDARD_IFPOL[tool]
+                if args.get("name") != name:
+                    problems.append(f"step {entry.get('step')}: {tool} '{args.get('name')}' -- use the standard {name}")
+                elif any(args.get(k, v) != v for k, v in settings.items()):
+                    problems.append(f"step {entry.get('step')}: {name} with other settings than the standard {settings}")
+                if not entry.get("shared"):
+                    problems.append(f"step {entry.get('step')}: {name} is shared by every lab -- mark the step shared: true")
+            for key, names in allowed.items():
+                if args.get(key) not in (None, "") and args[key] not in names:
+                    problems.append(f"step {entry.get('step')}: {tool} selects {key} '{args[key]}' -- use "
+                                    f"{'Enable_CDP' if key == 'cdp_policy' else 'Enable_LLDP'} or an APIC built-in")
+    return problems
+
+
+@pytest.mark.parametrize("path", CHANGESETS, ids=lambda p: p.name)
+def test_every_nip_uses_the_standard_cdp_and_lldp_policies(path):
+    assert _standard_ifpol_problems(_load(path)) == []
+
+
+@pytest.mark.parametrize("path", RESETS, ids=lambda p: p.name)
+def test_no_demo_reset_deletes_the_standard_cdp_or_lldp_policy(path):
+    for step in _load(path)["steps"]:
+        for call in step["write"]:
+            (tool, args), = call.items()
+            assert not (tool == "delete_fabric_object" and args.get("name") in ("Enable_CDP", "Enable_LLDP")), \
+                f"{path.name}: '{step['what']}' deletes {args.get('name')}, which every lab shares"
+
+
+def test_the_standard_policy_check_finds_a_private_name_and_a_missing_shared_flag():
+    cs = {"steps": [
+        {"step": 1, "write": [{"create_cdp_interface_policy": {"name": "PBR_CDP", "admin_state": "enabled"}}], "shared": True},
+        {"step": 2, "write": [{"create_lldp_interface_policy": {"name": "Enable_LLDP"}}]},
+        {"step": 3, "write": [{"create_pc_vpc_policy_group": {"name": "G", "bundle_type": "vpc", "cdp_policy": "My_CDP",
+                                                              "lldp_policy": "system-lldp-enabled"}}]},
+    ]}
+    problems = " | ".join(_standard_ifpol_problems(cs))
+    assert "use the standard Enable_CDP" in problems
+    assert "step 2: Enable_LLDP is shared by every lab" in problems
+    assert "selects cdp_policy 'My_CDP'" in problems
+    assert "system-lldp-enabled" not in problems

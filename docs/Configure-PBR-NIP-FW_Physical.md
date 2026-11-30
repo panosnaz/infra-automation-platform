@@ -157,7 +157,7 @@ Each port-channel carries its shadow EPG's VLAN, which the APIC allocates from F
 | D1 | Tenant Sales | Tenant **sales** (lower case) | The platform's naming policy allows lower-case letters, digits and hyphens only. Same decision as the other NIPs. |
 | D2 | Backup_BD 10.0.4.254/24; ASAv Gi0/1 10.0.4.253; BACKUP_VM 10.0.4.1 | Backup_BD **10.0.9.254/24**; Backup_PBR to **10.0.9.253**; ASAv Gi0/1 10.0.9.253 and BACKUP_VM 10.0.9.1 (outside ACI) | 10.0.4.254/24 is SharedServices_EPG's subnet in the VRF route-leaking NIP, leaked into Presales_VRF. Change-owner decision, 26 November 2026. |
 | D3 | Interface profiles LEAF101_IFP, LEAF102_IFP, LEAF101-102_IFP; protection group LEAF101-102_ProtectionGroup; Steps 6–7 delete the selector Server from the single-leaf profiles; Steps 9–11 delete the static paths of APP_EPG, DB_EPG and Web_EPG (leaf-a e1/3) | **Leaf101-102_IntProf**, **Leaf101-102_SwProf**, **Leaf101-102_vPC**, following the naming of the other NIPs. Steps 6–7 and 9–11 are not needed | The objects those steps delete do not exist in this design: the single-leaf profiles carry no Server selector, there is no APP_EPG, DB_EPG has no static path, and Web_EPG uses eth1/5 (VRF route-leaking NIP). |
-| D4 | Server_IPG exists already; its port-channel policy is not shown | Server_IPG: vPC with the port-channel policy **system-static-on** (APIC's built-in static channel, mode on), CDP **Enable_CDP** and LLDP **Enable_LLDP** | Change-owner decisions, 26 and 30 November 2026 (until 30 November: LACP_Active, CDP and LLDP not set). Enable_CDP and Enable_LLDP are shared with the VRF route-leaking and transit labs. A static channel runs no LACP: the ESXi side must be a static channel too. LACP_Active stays: the firewall's vPCs use it (D11). |
+| D4 | Server_IPG exists already; its port-channel policy is not shown | Server_IPG: vPC with the port-channel policy **system-static-on** (APIC's built-in static channel, mode on), CDP **Enable_CDP** and LLDP **Enable_LLDP** | Change-owner decisions, 26 and 30 November 2026 (until 30 November: LACP_Active, CDP and LLDP not set). Enable_CDP and Enable_LLDP are the fabric's standard CDP and LLDP policies, shared by every lab. A static channel runs no LACP: the ESXi side must be a static channel too. LACP_Active stays: the firewall's vPCs use it (D11). |
 | D5 | FW is a virtual device with the concrete device FW_concrete on the VM ASAv (adapters 2 and 3) | FW is a **physical** device on FW_PhyDom with the concrete device **FW_concrete**: concrete_db_int on the vPC **FW_DB_vPC** (eth1/6 on both leaves) → db_int, concrete_backup_int on the vPC **FW_Backup_vPC** (eth1/7 on both leaves) → backup_int | The lab has no vCenter, so a virtual device can never become valid; a physical device on the registered leaves can (measured). One vPC per leg (Option B): each bridge domain on its own links, no leaf a single point of failure, no sub-interfaces on the ASA. Change-owner decisions, 27 November 2026 (FW_Virtual keeps the guide's virtual ASAv). |
 | D6 | The VMM domain vCenter_VMM is connected to vCenter (VDS, credentials) | vCenter_VMM with its dynamic VLAN pool, **no controller and no credentials**; attached to **HOST_AAEP** | No vCenter in the lab. Attaching the VMM domain to the AAEP is what lets its VLANs reach the vPC on a real fabric (change-owner decision, 26 November 2026). |
 | D7 | Add VMM Domain Association (Backup_EPG): Deploy On Demand, Resolution Pre-provision (the defaults) | **Immediate / Immediate** on DB_EPG and Backup_EPG | Change-owner decision, 26 November 2026: keep the values the source of truth holds. |
@@ -183,7 +183,7 @@ The tenant also holds the objects of the transit routing and VRF route-leaking l
 | Transit routing | OSPF_L3Out, BGP_L3Out and everything under them; DB_BD's second subnet 10.0.3.254/24 and its L3Out association; FileServices_Fltr, FileServices_Ct; the route map and match rules; ExtL3_Pool, ExtL3Dom, EXTERNAL_SWITCH_AAEP, ExtL3_IPG; selectors Ext_Nexus (leaf-a eth1/4) and Ext_Catalyst (leaf-b eth1/1); the BGP route reflector, Pod_PG. |
 | VRF route leaking | SharedServices_VRF, SharedServices_BD, SharedServices_EPG, Web_EPG, Presales_BD; WebServices_Ct and its filters; Sales_PhyPool, Sales_PhyDom, Host_Access_IPG; selectors Host_Ports (eth1/5) on Leaf101_IntProf and Leaf102_IntProf. |
 
-**Shared** — created by whichever change runs first, then left exactly as they are: tenant sales, Presales_VRF, leaf-a and leaf-b, and DB_BD with its subnet 10.0.2.254/24 (with the transit lab); the CDP policy Enable_CDP (with both labs) and the LLDP policy Enable_LLDP (with the transit lab), which this change selects on Server_IPG (D4). The firewall's selectors go into this NIP's own Leaf101-102_IntProf; Leaf101_IntProf and Leaf102_IntProf are not touched. **HOST_AAEP** belongs to the VRF route-leaking lab; this change only adds the VMM domain vCenter_VMM to it and keeps Sales_PhyDom.
+**Shared** — created by whichever change runs first, then left exactly as they are: tenant sales, Presales_VRF, leaf-a and leaf-b, and DB_BD with its subnet 10.0.2.254/24 (with the transit lab); and, with every lab, project and NIP, Enable_CDP and Enable_LLDP, the fabric's standard CDP and LLDP policies, which this change selects on Server_IPG (D4). The firewall's selectors go into this NIP's own Leaf101-102_IntProf; Leaf101_IntProf and Leaf102_IntProf are not touched. **HOST_AAEP** belongs to the VRF route-leaking lab; this change only adds the VMM domain vCenter_VMM to it and keeps Sales_PhyDom.
 
 **Clash check:**
 
@@ -332,16 +332,16 @@ APIC location: Fabric > Access Policies, and Virtual Networking for the VMM doma
 | Mode | **Active** (D11: the firewall's vPCs) |
 | Minimum / maximum links, control flags | not set (APIC defaults: 1 / 16; fast select hot standby, graceful convergence, suspend individual) |
 
-#### Step 9 — CDP interface policy Enable_CDP (shared with the VRF route-leaking and transit labs)
+#### Step 9 — CDP interface policy Enable_CDP (the fabric's standard CDP policy, shared by every lab)
 
 | Setting | Value |
 |---|---|
 | Name | Enable_CDP |
 | Admin state | Enabled |
 
-Selected on Server_IPG (D4). Created by whichever change runs first (VRF route-leaking NIP Step 7, transit NIP Step 13); create it only if it is missing, and leave it exactly as it is.
+Selected on Server_IPG (D4). The fabric's standard CDP policy: every lab, project and NIP that needs CDP selects Enable_CDP, and none creates another. Created by whichever change runs first; create it only if it is missing, and never modify or delete it.
 
-#### Step 10 — LLDP interface policy Enable_LLDP (shared with the transit lab)
+#### Step 10 — LLDP interface policy Enable_LLDP (the fabric's standard LLDP policy, shared by every lab)
 
 APIC location: Fabric > Access Policies > Policies > Interface > LLDP Interface.
 
@@ -351,7 +351,7 @@ APIC location: Fabric > Access Policies > Policies > Interface > LLDP Interface.
 | Receive state | Enabled |
 | Transmit state | Enabled |
 
-Selected on Server_IPG (D4). Created by whichever change runs first (transit NIP Step 12); create it only if it is missing, and leave it exactly as it is.
+Selected on Server_IPG (D4). The fabric's standard LLDP policy: every lab, project and NIP that needs LLDP selects Enable_LLDP, and none creates another. Created by whichever change runs first; create it only if it is missing, and never modify or delete it.
 
 #### Step 11 — Create the vPC protection group Leaf101-102_vPC
 

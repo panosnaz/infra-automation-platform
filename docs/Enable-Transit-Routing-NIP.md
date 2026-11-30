@@ -6,7 +6,7 @@
 |---|---|
 | Document | Network Implementation Plan (NIP) |
 | Change | Implementation of transit routing on the reloaded APIC, from the source of truth |
-| Version / date | 1.6 · 27 November 2026 (revision history: Section 4.3) |
+| Version / date | 1.7 · 30 November 2026 (revision history: Section 4.3) |
 | Prepared by | Network Platform Engineering |
 | Reference | Enable Transit Routing (DCACIA lab guide). Where this document differs from the guide, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -160,7 +160,7 @@ The tenant also holds the objects of the next two labs. They are deployed by the
 | L4-L7 firewall with PBR | VMM domain vCenter_VMM and pool vCenter_VMM_Pool (100–199, dynamic); DB_EPG, Backup_EPG, Backup_BD; contract FW_Ct and filter Web_Fltr; the L4-L7 device, service graph FW_SGT and PBR policies; DB_BD's first subnet 10.0.2.254/24. |
 | VRF route leaking | SharedServices_VRF, SharedServices_BD, SharedServices_EPG (subnet 10.0.4.254/24, shared); Web_EPG, Presales_BD; contract WebServices_Ct; physical domain Sales_PhyDom and pool Sales_PhyPool (10–30, static); AAEP HOST_AAEP, policy group Host_Access_IPG (except its CDP policy, D10), selectors Host_Ports; static paths vlan-11 (leaf-a) and vlan-13 (leaf-b); ports eth1/5 on both leaves. |
 
-**Clash check:** VLANs 51 and 55 are not used by either lab. Ports leaf-a eth1/4 and leaf-b eth1/1 are not used by either lab. The only shared objects are Presales_VRF and DB_BD, which this change creates only if missing and otherwise leaves exactly as they are, and Host_Access_IPG, whose CDP policy alone is set (D10).
+**Clash check:** VLANs 51 and 55 are not used by either lab. Ports leaf-a eth1/4 and leaf-b eth1/1 are not used by either lab. The only shared objects are Presales_VRF and DB_BD, which this change creates only if missing and otherwise leaves exactly as they are, and Host_Access_IPG, whose CDP policy alone is set (D10). Enable_LLDP and Enable_CDP are shared by every lab: the fabric's standard LLDP and CDP policies (Steps 12 and 13).
 
 ### 4.3  Design rules and revision history
 
@@ -178,6 +178,7 @@ Two design rules apply throughout:
 | 1.4 | 20 November 2026 | Serial numbers of leaf-a, leaf-b and spine-1 (TEP-1-101, TEP-1-102, TEP-1-103): the values the APIC reports since its factory reset of 20 November 2026 (Sections 3.1 and 6.1, Appendix A); the source of truth already holds them. Appendix B: the agent implements the change set Enable-Transit-Routing-NIP.changeset.yaml, written with this document, and is asked in plain words; Prompts A–C withdrawn. No configuration change. | Not deployed (text only) |
 | 1.5 | 23 November 2026 | OSPF_L3Out encapsulation vlan-20 → vlan-55 (D8; Sections 2.1, 3.2, 3.4, 4.2, 6.6 Step 28, 8, Appendix A; Figures 1, 3 and 4): VLAN 20 lies outside ExtL3_Pool, the pool of ExtL3Dom, and the APIC refused the interface (fault F0467) once the leaves were registered. Configuration change: the VLAN of OSPF_L3Out's SVI on leaf-b eth1/1; the Catalyst's SVI tags VLAN 55. | Pipeline 254 |
 | 1.6 | 27 November 2026 | Section 8.2 and 8.4: leaf-a, leaf-b and both spines are registered in the simulator; F1298 / F0699 / F1299 / F1893 no longer occur; relations to switch objects are shown unformed with no fault. No configuration change. | Not yet deployed |
+| 1.7 | 30 November 2026 | Enable_LLDP and Enable_CDP are the fabric's standard LLDP and CDP policies, shared by every lab, project and NIP (change-owner rule): Steps 12 and 13, the clash check. No configuration change. | Not deployed (text only) |
 
 ## 5  Implementation rules
 
@@ -332,7 +333,7 @@ Figure 4 shows the whole chain, with the fabric policies of Section 6.2.
 | Name | EXTERNAL_SWITCH_AAEP |
 | Domain | ExtL3Dom (L3 domain) |
 
-#### Step 12 — Create the LLDP interface policy Enable_LLDP
+#### Step 12 — Create the LLDP interface policy Enable_LLDP (the fabric's standard LLDP policy, shared by every lab)
 
 APIC location: Fabric > Access Policies > Policies > Interface > LLDP Interface.
 
@@ -342,7 +343,7 @@ APIC location: Fabric > Access Policies > Policies > Interface > LLDP Interface.
 | Receive state | Enabled |
 | Transmit state | Enabled |
 
-#### Step 13 — Create the CDP interface policy Enable_CDP
+#### Step 13 — Create the CDP interface policy Enable_CDP (the fabric's standard CDP policy, shared by every lab)
 
 APIC location: Fabric > Access Policies > Policies > Interface > CDP Interface.
 
@@ -351,7 +352,7 @@ APIC location: Fabric > Access Policies > Policies > Interface > CDP Interface.
 | Name | Enable_CDP |
 | Admin state | Enabled |
 
-ACI names cannot contain spaces, so the policies are Enable_LLDP and Enable_CDP.
+ACI names cannot contain spaces, so the policies are Enable_LLDP and Enable_CDP. They are the fabric's standard LLDP and CDP policies: every lab, project and NIP that needs LLDP or CDP selects them (the VRF route-leaking and PBR NIPs do) and none creates another; a change creates them only if they are missing and never modifies or deletes them.
 
 #### Step 14 — Create the leaf access-port policy group ExtL3_IPG
 
