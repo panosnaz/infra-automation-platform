@@ -1963,12 +1963,12 @@ def test_access_policy_references_must_resolve(patch, message):
 
 def test_a_named_vpc_domain_policy_and_its_selection_are_emitted():
     access = _build(extra={
-        "vpc_domain_policies": [{"name": "vPC_Dead_120", "peer_dead_interval": 120}],
+        "vpc_domain_policies": [{"name": "vPC_Dead_300", "peer_dead_interval": 300}],
         "vpc_domains": [{"name": "vpc-101-102", "domain_id": 10, "node1": 101, "node2": 102,
-                         "vpc_domain_policy": "vPC_Dead_120"}],
+                         "vpc_domain_policy": "vPC_Dead_300"}],
     })["apic"]["access_policies"]
-    assert access["vpc_domain_policies"] == [{"name": "vPC_Dead_120", "peer_dead_interval": 120}]
-    assert access["vpc_domains"][0]["vpc_domain_policy"] == "vPC_Dead_120"
+    assert access["vpc_domain_policies"] == [{"name": "vPC_Dead_300", "peer_dead_interval": 300}]
+    assert access["vpc_domains"][0]["vpc_domain_policy"] == "vPC_Dead_300"
 
 
 def test_vpc_domain_policy_keys_are_absent_when_unset():
@@ -1987,7 +1987,7 @@ def test_naming_default_explicitly_needs_no_declaration():
 @pytest.mark.parametrize("patch,message", [
     ({"vpc_domains": [{"name": "vpc-101-102", "domain_id": 10, "node1": 101, "node2": 102,
                        "vpc_domain_policy": "Ghost"}]}, "undeclared vPC domain policy 'Ghost'"),
-    ({"vpc_domain_policies": [{"name": "default", "peer_dead_interval": 120}]}, "APIC's built-in one"),
+    ({"vpc_domain_policies": [{"name": "default", "peer_dead_interval": 300}]}, "APIC's built-in one"),
 ])
 def test_vpc_domain_policy_references_must_resolve(patch, message):
     with pytest.raises(PolicyReferenceError, match=message):

@@ -2432,7 +2432,8 @@ resource "aci_lacp_policy" "this" {
 
 # vPC domain policies (2026-11-30): the peer dead interval a vPC pair uses. Only
 # named ones are declared; APIC's built-in 'default' is never managed here.
-# EVIDENCE: plan-verified 2026-11-30 (tests/fixtures/vpc-domain-policy.yaml); apply + destroy pending.
+# EVIDENCE: live-verified apply + destroy 2026-11-30 (tests/fixtures/vpc-domain-policy.yaml); the APIC
+# accepts dead_intvl 200-600 only.
 resource "aci_vpc_domain_policy" "this" {
   for_each = local.vpc_domain_policies
 

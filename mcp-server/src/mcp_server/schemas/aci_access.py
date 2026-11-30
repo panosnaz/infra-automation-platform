@@ -76,7 +76,7 @@ class UpdateLacpPolicyRequest(BaseModel):
 APIC_DEFAULT_VPC_DOMAIN_POLICY = "default"
 _VPC_POLICY_DESC = (
     "vPC domain policy (Fabric > Access Policies > Policies > Switch > vPC Domain). Omitted = 'default', "
-    "APIC's built-in policy (peer dead interval 200 s), which is then set explicitly. Any other name must "
+    "APIC's built-in policy (peer dead interval 200 s, also the lowest the APIC allows), which is then set explicitly. Any other name must "
     "exist: create it with create_vpc_domain_policy."
 )
 
@@ -86,8 +86,8 @@ def _vpc_policy_name(v: str | None) -> str | None:
 
 
 class CreateVpcDomainPolicyRequest(_Named):
-    name: str = Field(description="vPC domain policy name, e.g. 'vPC_Dead_120'. Not 'default': that is APIC's own policy.")
-    peer_dead_interval: int = Field(default=200, ge=5, le=600, description="Seconds a leaf waits for its vPC peer before taking over (APIC default 200).")
+    name: str = Field(description="vPC domain policy name, e.g. 'vPC_Dead_300'. Not 'default': that is APIC's own policy.")
+    peer_dead_interval: int = Field(default=200, ge=200, le=600, description="Seconds a leaf waits for its vPC peer before taking over: 200-600 (the APIC refuses less than its default, 200; measured 2026-11-30).")
     description: str = ""
     location: str | None = _LOCATION
 
@@ -102,7 +102,7 @@ class CreateVpcDomainPolicyRequest(_Named):
 
 class UpdateVpcDomainPolicyRequest(BaseModel):
     name: str = Field(description="Existing vPC domain policy (one created with create_vpc_domain_policy).")
-    peer_dead_interval: int | None = Field(default=None, ge=5, le=600)
+    peer_dead_interval: int | None = Field(default=None, ge=200, le=600)
     description: str | None = None
     location: str | None = _LOCATION
 

@@ -1947,10 +1947,10 @@ def test_vpc_domain_policy_is_optional_and_defaults_to_none():
 
 def test_vpc_domain_policy_dead_interval_bounds_and_name():
     from mcp_server.schemas.aci_access import CreateVpcDomainPolicyRequest, UpdateVpcDomainPolicyRequest
-    assert CreateVpcDomainPolicyRequest(name="vPC_Dead_120").peer_dead_interval == 200
-    CreateVpcDomainPolicyRequest(name="P", peer_dead_interval=5)
+    assert CreateVpcDomainPolicyRequest(name="vPC_Dead_300").peer_dead_interval == 200
+    CreateVpcDomainPolicyRequest(name="P", peer_dead_interval=200)
     CreateVpcDomainPolicyRequest(name="P", peer_dead_interval=600)
-    for bad in (4, 601):
+    for bad in (199, 601):  # the APIC's own range, measured 2026-11-30 (5 and 120 refused)
         with pytest.raises(ValidationError):
             CreateVpcDomainPolicyRequest(name="P", peer_dead_interval=bad)
     with pytest.raises(ValidationError, match="built-in"):

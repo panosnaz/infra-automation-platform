@@ -1392,16 +1392,17 @@ The first try on eth1/40–41 found that **leaf-a eth1/41 is the APIC's own port
 - **MCP:**
   - `create_vpc_domain` / `update_vpc_domain` take an optional `vpc_domain_policy`, refused if not declared.
   - Nautobot stores the key only for a name other than `default`, so existing domains need no migration, and `update_vpc_domain(vpc_domain_policy="default")` removes it.
-  - New `create_vpc_domain_policy` (5-600 s, default 200; the name `default` is refused) and `update_vpc_domain_policy`.
+  - New `create_vpc_domain_policy` (200-600 s, default 200 -- the APIC's own range, measured: it refuses 5, 120 and 199; the name `default` is refused) and `update_vpc_domain_policy`.
   - `delete_fabric_object(kind=vpc_domain_policy)` is refused while a domain names the policy.
 - **Generator:** emits `vpc_domain_policies`. It refuses a domain naming an undeclared policy, and a declared policy named `default`.
 - **Executor:** `yaml_delta` accepts the key on a vPC domain. In the pipeline, `desired.py` diffs two documents with the same fabric part, so `owner_split` never judges it; the HOST_AAEP failure of 2026-11-27 cannot repeat here.
 
 **Evidence:**
 - Unit-tested: schema, dispatch, client (refusals write nothing), intent references, generator positive and negative, Terraform reads intent. Each new test was watched failing on the old code.
-- Plan-verified: fixture `vpc-domain-policy.yaml`, 3 to add; the unnamed pair plans `default`, the named one its 120 s policy.
+- Plan-verified: fixture `vpc-domain-policy.yaml`, 3 to add; the unnamed pair plans `default`, the named one its 300 s policy. The first apply, with 120 s, was refused by the APIC ("deadIntvl out of range"; probing showed 200-600), so the schema was corrected from 5-600.
 - An import + plan of the live `Leaf101-102_vPC` in a throwaway local state: **in-place update**, no replacement, so deploying it does not tear down the vPC pair.
-- **Not yet:** fixture apply + destroy with the fault check; the tools over MCP (the VM's MCP server needs rebuilding); the lab pipeline, whose plan should show exactly one in-place change on `Leaf101-102_vPC`.
+- **Live-verified apply + destroy (fixture):** 3 added, read back `tnVpcInstPolName` `default` on the unnamed pair and `zz-vpcpol-dead300` (deadIntvl 300) on the named one, both formed; 3 destroyed. Faults 1080 → 1082 → 1080: two F0749 "Both Nodes in VPC Not in Fabric" from the fixture's non-existent switches 903–906, gone with the destroy.
+- **Not yet:** the tools over MCP (the VM's MCP server needs rebuilding); the lab pipeline, whose plan should show exactly one in-place change on `Leaf101-102_vPC`.
 
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
