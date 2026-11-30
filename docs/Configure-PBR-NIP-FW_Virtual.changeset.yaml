@@ -27,7 +27,7 @@
 
 format: 1
 nip: Configure-PBR-NIP-FW_Virtual
-nip_version: "1.0"
+nip_version: "1.1"
 nip_document: docs/Configure-PBR-NIP-FW_Virtual.md
 title: Policy-based redirect through the firewall FW, tenant sales
 tenant: sales

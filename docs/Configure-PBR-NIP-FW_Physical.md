@@ -7,7 +7,7 @@
 | Document | Network Implementation Plan (NIP) |
 | Change | Policy-based redirect (PBR) of the web traffic between the DB and Backup tiers through an L4-L7 firewall, from the source of truth |
 | Variant | **FW_Physical**: the firewall as a physical device on two vPCs across leaf-a and leaf-b (eth1/6 and eth1/7 on both). The variant with the guide's virtual ASAv is Configure-PBR-NIP-FW_Virtual (it needs vCenter). |
-| Version / date | 1.2 · 27 November 2026 (revision history: Section 4.5) |
+| Version / date | 1.3 · 30 November 2026 (revision history: Section 4.5) |
 | Prepared by | Network Platform Engineering |
 | Reference | Configure Policy-Based Redirect to Layer 4–Layer 7 Service Node — LAB (guide Steps 1–61). Where this document differs from the guide, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -214,6 +214,7 @@ C3 keeps FW's name, its two cluster interfaces and the service graph. On the API
 | 1.0 | 26 November 2026 | First edition, firewall virtual (now the variant Configure-PBR-NIP-FW_Virtual). Change-owner decisions D2, D4–D8 and C1–C2. | Not deployed |
 | 1.1 | 27 November 2026 | Variant FW_Physical: the firewall FW as a physical device on leaf-a eth1/6 and eth1/7, with its concrete device FW_concrete and the access policies of its ports (D5, D11, D12); change C3. Steps 4 and 13–18, 28 added; later steps renumbered. | Not deployed |
 | 1.2 | 27 November 2026 | The firewall on two vPCs, one per leg, across leaf-a and leaf-b (D5, D11; change-owner decision, Option B): vPC policy groups FW_DB_vPC and FW_Backup_vPC with selectors FW_DB and FW_Backup in Leaf101-102_IntProf replace FW_Access_IPG and the selector FW_Ports on leaf-a; the concrete interfaces sit on the two vPCs. Step 19 added; later steps renumbered. | Pipeline 319 |
+| 1.3 | 30 November 2026 | Step 9: the vPC domain policy of Leaf101-102_vPC is set explicitly to default. Before, it was left unset: the pair used default either way, but the APIC GUI showed an empty VPC Domain Policy. The platform now always sets it, default unless another policy is named. | Pipeline 335 |
 
 ## 5  Implementation rules
 
@@ -337,7 +338,7 @@ APIC location: Fabric > Access Policies, and Virtual Networking for the VMM doma
 | Name | Leaf101-102_vPC (guide: LEAF101-102_ProtectionGroup, D3) |
 | Logical pair ID | 100 |
 | Switch 1 / Switch 2 | leaf-a (101) / leaf-b (102) |
-| vPC domain policy | not set (default) |
+| vPC domain policy | **default**, set explicitly (APIC's built-in policy, peer dead interval 200 s) |
 
 This makes leaves 101 and 102 a vPC pair (guide Step 5).
 

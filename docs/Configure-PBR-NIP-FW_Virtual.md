@@ -7,7 +7,7 @@
 | Document | Network Implementation Plan (NIP) |
 | Change | Policy-based redirect (PBR) of the web traffic between the DB and Backup tiers through an L4-L7 firewall, from the source of truth |
 | Variant | **FW_Virtual**: the firewall as a virtual device (ASAv on the VMM domain). For a fabric without vCenter, see the variant FW_Physical (Configure-PBR-NIP-FW_Physical). |
-| Version / date | 1.0 · 26 November 2026 (revision history: Section 4.5) |
+| Version / date | 1.1 · 30 November 2026 (revision history: Section 4.5) |
 | Prepared by | Network Platform Engineering |
 | Reference | Configure Policy-Based Redirect to Layer 4–Layer 7 Service Node — LAB (guide Steps 1–61). Where this document differs from the guide, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -207,6 +207,7 @@ Removing C1 removes only that subnet. Backup_BD and its subnet 10.0.9.254/24 sta
 | Version | Date | Change | Deployed by |
 |---|---|---|---|
 | 1.0 | 26 November 2026 | First edition. Change-owner decisions D2, D4–D8 and C1–C2. | Not yet deployed |
+| 1.1 | 30 November 2026 | Step 9: the vPC domain policy of Leaf101-102_vPC is set explicitly to default. Before, it was left unset: the pair used default either way, but the APIC GUI showed an empty VPC Domain Policy. The platform now always sets it, default unless another policy is named. | Not yet deployed |
 
 ## 5  Implementation rules
 
@@ -320,7 +321,7 @@ APIC location: Fabric > Access Policies, and Virtual Networking for the VMM doma
 | Name | Leaf101-102_vPC (guide: LEAF101-102_ProtectionGroup, D3) |
 | Logical pair ID | 100 |
 | Switch 1 / Switch 2 | leaf-a (101) / leaf-b (102) |
-| vPC domain policy | not set (default) |
+| vPC domain policy | **default**, set explicitly (APIC's built-in policy, peer dead interval 200 s) |
 
 This makes leaves 101 and 102 a vPC pair (guide Step 5).
 
