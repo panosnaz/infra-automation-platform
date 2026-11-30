@@ -522,9 +522,11 @@ apic:
     pc_vpc_policy_groups:
     - aep: HOST_AAEP
       name: Server_IPG
+      cdp_policy: Enable_CDP
       bundle_type: vpc
       description: vPC to the ESXi host, leaf-a and leaf-b eth1/3
-      lacp_policy: LACP_Active
+      lacp_policy: system-static-on
+      lldp_policy: Enable_LLDP
     - aep: FW_AAEP
       name: FW_DB_vPC
       bundle_type: vpc
