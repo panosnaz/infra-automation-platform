@@ -45,9 +45,21 @@ _LIVE = (
 )
 
 
-def _register(name: str, schema, description: str, not_settable: tuple[str, ...] = ()):
+_LIVE_GROUP_POLICIES = (
+    "2026-11-30, CDP / LLDP on PC/vPC groups and APIC built-in policies: over the real MCP protocol on "
+    "the lab VM (17/17 + 4/4 checks, throwaway zz-ifpol-mcp / zz-ifpol-acc): a group with "
+    "system-static-on, Enable_CDP and Enable_LLDP created and read back, no LACP policy declared for the "
+    "built-in; LACP to system-lacp-active and CDP back to 'default' (key removed); deleting Enable_LLDP "
+    "refused naming the group; an access-port group on system-cdp-enabled and back; built-in names "
+    "refused by the create tools; unknown policies and no-op updates refused; fabric intent identical at "
+    "the end. Terraform: fixture group-interface-policies.yaml applied and destroyed (6/6), every "
+    "relation read back formed with its stored name, faults 1080 -> 1080, built-ins intact."
+)
+
+
+def _register(name: str, schema, description: str, not_settable: tuple[str, ...] = (), note: str = _LIVE):
     return registry.register(name=name, domain="cisco_aci", description=description, schema=schema,
-                             evidence="live-verified", evidence_note=_LIVE, not_settable=not_settable)
+                             evidence="live-verified", evidence_note=note, not_settable=not_settable)
 
 
 # --- LACP ---------------------------------------------------------------------
@@ -137,7 +149,7 @@ def update_vpc_domain(request: UpdateVpcDomainRequest, *, nautobot: NautobotClie
            "or 'vpc'). Its port-channel (LACP), CDP and LLDP policies are always set: the one named, else APIC's "
            "'default'. A named policy must already exist, unless it is one of APIC's built-in ones (e.g. "
            "'system-static-on', 'system-lacp-active', 'system-cdp-enabled'). The AEP must already exist.",
-           not_settable=("NS-02",))
+           not_settable=("NS-02",), note=_LIVE + " " + _LIVE_GROUP_POLICIES)
 def create_pc_vpc_policy_group(request: CreatePcVpcPolicyGroupRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.create_pc_vpc_policy_group(request.location, request.name, request.bundle_type,
                                                request.aep, request.lacp_policy, request.description,
@@ -149,7 +161,7 @@ def create_pc_vpc_policy_group(request: CreatePcVpcPolicyGroupRequest, *, nautob
            "description. Only the fields passed change; 'default' returns a policy slot to APIC's built-in "
            "'default'. A named policy must already exist, unless it is one of APIC's built-in ones (e.g. "
            "'system-static-on'). The bundle type cannot change.",
-           not_settable=("NS-02",))
+           not_settable=("NS-02",), note=_LIVE + " " + _LIVE_GROUP_POLICIES)
 def update_pc_vpc_policy_group(request: UpdatePcVpcPolicyGroupRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.update_pc_vpc_policy_group(request.location, request.name, request.aep,
                                                request.lacp_policy, request.description,
@@ -171,7 +183,8 @@ _LIVE_IFPOL = (
 
 def _register_ifpol(name: str, schema, description: str, not_settable: tuple[str, ...] = ()):
     return registry.register(name=name, domain="cisco_aci", description=description, schema=schema,
-                             evidence="live-verified", evidence_note=_LIVE_IFPOL, not_settable=not_settable)
+                             evidence="live-verified", evidence_note=_LIVE_IFPOL + " " + _LIVE_GROUP_POLICIES,
+                             not_settable=not_settable)
 
 
 @_register_ifpol("create_cdp_interface_policy", CreateCdpInterfacePolicyRequest,

@@ -1405,6 +1405,46 @@ The first try on eth1/40–41 found that **leaf-a eth1/41 is the APIC's own port
 - **Live-verified over MCP** on the lab VM after the MCP server rebuild: 16/16 checks with a throwaway policy `zz-vpcpol-mcp` (create, update, select on `Leaf101-102_vPC`, back to `default` removes the key, delete refused while selected, four refusals writing nothing, fabric intent identical at the end). One finding: the input schema the server advertises carries types and defaults only, not ranges or field descriptions (platform-wide, not specific to these tools), so the 200–600 s range is in the tool descriptions.
 - **Deployed to the lab by pipeline 335 (2026-11-30)**, approved by the user. The plan held exactly one change: `Leaf101-102_vPC` updated in place, `vpc_domain_policy` set to `default` (0 added, 1 changed, 0 destroyed; replace check OK; Ansible prune 0, changed 0). Superseded check OK, APIC backup taken, apply 1 changed, faults 1080 before and after. Read back from the APIC: `tnVpcInstPolName` `default`, `state formed`, `stateQual none` (was empty / `default-target`), so the GUI shows "default". PBR NIP FW_Physical 1.3 and FW_Virtual 1.1 record it in Step 9 (Markdown, Word, PDF).
 
+## A policy group's CDP, LLDP and port-channel policy are always set (2026-11-30)
+
+**Why.** After the vPC domain policy fix the user applied the same rule to policy groups: a relation
+the GUI shows must never be empty -- `default` unless another policy is named. They also asked for
+`Server_IPG` to use `Enable_CDP`, `Enable_LLDP` and APIC's `system-static-on` port-channel policy.
+Before this, a PC/vPC policy group could not select CDP or LLDP at all (NS-02), and a built-in policy
+such as `system-static-on` could not be selected: every LACP name had to be declared, and declaring
+an APIC system object would have made Terraform own it and delete it on a destroy.
+
+**What changed.**
+- `create_pc_vpc_policy_group` / `update_pc_vpc_policy_group` take `cdp_policy` and `lldp_policy`.
+  NS-02 now covers link level, MCP, STP, storm control and port security only.
+- APIC's built-in interface policies -- LACP `default`, `system-static-on`, `system-lacp-active`,
+  `system-lacp-passive`, `system-mac-pinning`, `system-mac-pinning-physical-nic-load`; CDP `default`,
+  `system-cdp-enabled`, `system-cdp-disabled`; LLDP `default`, `system-lldp-enabled`,
+  `system-lldp-disabled` (read from the lab APIC) -- are selected by name with no declaration. The
+  create tools refuse those names; the generator refuses a declared one. The list is in
+  `mcp_server/apic_builtins.py`, the generator (`APIC_BUILTIN_POLICIES`) and `main.tf`
+  (`local.apic_builtin_policies`); `tests/unit/test_apic_builtin_policies_agree.py` pins all three.
+- Terraform always sets a PC/vPC group's LACP, CDP and LLDP relations and an access-port group's CDP
+  and LLDP relations: the policy named (a declared one, or a built-in by DN), else `default`. Left
+  unset, APIC resolves them to `default` anyway (`stateQual: default-target`) but stores no name, so
+  the GUI field is empty.
+- In Nautobot, `default` is stored as no key at all; on an update, `default` (or `""`) removes the
+  key. An update that changes nothing is refused. `delete_fabric_object` of a CDP / LLDP policy is
+  refused while a PC/vPC group selects it.
+
+**Evidence.**
+- Unit-tested: MCP (schemas, client, dispatch, references) and generator (positive, negative,
+  built-ins, references), each new test watched failing first.
+- Terraform live-verified apply + destroy: fixture `group-interface-policies.yaml`, 6 added / 6
+  destroyed; every relation read back with its stored name, `formed` / `none`; faults 1080 -> 1080 ->
+  1080; after the destroy the built-ins used still exist.
+- Live over MCP on the lab VM (fallback image `mcp-server:pre-ifpol-20261130`): 17/17 checks with a
+  throwaway `zz-ifpol-mcp` PC/vPC group and 4/4 with a throwaway `zz-ifpol-acc` access-port group;
+  fabric intent identical at the end.
+- `Server_IPG` updated in Nautobot through `update_pc_vpc_policy_group` (`system-static-on`,
+  `Enable_CDP`, `Enable_LLDP`). **Not yet deployed:** the next ACI pipeline also sets `default`
+  explicitly on the other groups' unset CDP / LLDP relations (in-place updates expected).
+
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
 The catalogue had drifted badly out of sync with the code: this ADR and the status tracker both still described 18 tools while 48 were registered, because the work that added the last 30 arrived as live-debugging commits rather than phase increments and nothing prompted a catalogue update. This section is the single consolidated index, so a reader never has to reconstruct the catalogue by grepping `tools/aci.py`. **Query the registry, not this list, if the two ever disagree** — `registry.catalogue()` is authoritative:
