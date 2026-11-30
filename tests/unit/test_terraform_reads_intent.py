@@ -80,9 +80,9 @@ def test_a_named_vpc_domain_policy_sets_its_dead_interval_and_description():
     assert re.search(r"^\s*description\s*=", body, re.M)
 
 
-def test_a_pc_vpc_group_always_sets_its_lacp_cdp_and_lldp_policy():
-    """2026-11-30, the user's rule: each slot is the policy named -- declared, or one of APIC's
-    built-in ones, by DN -- else 'default'. Never null, which would leave the GUI field empty."""
+def test_a_pc_vpc_group_sets_lacp_cdp_and_lldp_only_when_named():
+    """2026-11-30, the user's rule: a relation the NIP does not state stays unset (the GUI field
+    empty); a named one is a declared policy or one of APIC's built-ins, 'default' included, by DN."""
     body = _resource_body("aci_leaf_access_bundle_policy_group.this")
     for kind, dn, resource in (("lacp", "lacplagp", "aci_lacp_policy.this"),
                                ("cdp", "cdpIfP", "aci_cdp_interface_policy.named"),
@@ -92,13 +92,13 @@ def test_a_pc_vpc_group_always_sets_its_lacp_cdp_and_lldp_policy():
         block = re.search(rf"^\s*{attr}\s*=\s*\((.*?)^\s*\)", body, re.S | re.M)
         assert block, f"{attr} is never assigned"
         text = block.group(1)
-        assert f'lookup(each.value, "{kind}_policy", "default")' in text, attr
+        assert f'lookup(each.value, "{kind}_policy", null) == null ? null' in text, f"{attr}: unset must stay unset"
         assert f"local.apic_builtin_policies.{kind}" in text and f'"uni/infra/{dn}-$' in text, attr
         assert f"{resource}[each.value.{kind}_policy]" in text, attr
-        assert "null" not in text, f"{attr} can still be left unset"
+        assert '"default")' not in text, f"{attr} must not fall back to an explicit default"
 
 
-def test_an_access_port_group_falls_back_to_default_cdp_and_lldp():
+def test_an_access_port_group_leaves_cdp_and_lldp_unset_unless_named():
     body = _resource_body("aci_leaf_access_port_policy_group.this")
-    assert '"uni/infra/cdpIfP-default"' in body and '"uni/infra/lldpIfP-default"' in body
+    assert '"uni/infra/cdpIfP-default"' not in body and '"uni/infra/lldpIfP-default"' not in body
     assert "local.apic_builtin_policies.cdp" in body and "local.apic_builtin_policies.lldp" in body

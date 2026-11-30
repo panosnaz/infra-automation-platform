@@ -46,9 +46,7 @@ mcp-server/.venv/Scripts/python platform/workflows/scripts/nip_demo.py reset doc
    the profiles Leaf101-102_IntProf / _SwProf, FW_AAEP, FW_PhyDom, FW_PhyPool; Ansible prune: FW_Ct
    and its subjects, Basic_Fltr, the selectors Server / FW_DB / FW_Backup). Nothing replaced, nothing
    added, nothing of the other labs. Anything else: stop. Enable_CDP and Enable_LLDP stay: Server_IPG
-   selects them (NIP 1.4), but they are shared with the VRF route-leaking and transit labs. Redeploying
-   FW_Physical after the reset recreates FW_DB_vPC and FW_Backup_vPC with their CDP and LLDP policy
-   set explicitly to `default` (until then the APIC GUI shows those two fields empty).
+   selects them (NIP 1.4), but they are shared with the VRF route-leaking and transit labs.
 3. Approve that pipeline's `terraform_apply`; older gates stop by themselves.
 
 The reset's own order matters: FW_Ct and FW_SGT refer to each other, so the reset removes the subject

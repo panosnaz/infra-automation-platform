@@ -483,11 +483,16 @@ def test_a_pc_vpc_group_selects_cdp_lldp_and_a_built_in_port_channel_policy(lab)
 
 
 def test_a_pc_vpc_group_without_policies_stores_no_keys_and_warns_about_static_default(lab):
-    """No key = 'default', which main.tf sets explicitly."""
-    result = lab.client.create_pc_vpc_policy_group(None, "G", "vpc", aep="AEP1", lacp_policy="default",
-                                                   cdp_policy="default")
+    """No key = unset: the APIC GUI field stays empty, APIC's default applies (user's rule 2026-11-30)."""
+    result = lab.client.create_pc_vpc_policy_group(None, "G", "vpc", aep="AEP1")
     assert _fabric(lab)["pc_vpc_policy_groups"] == [{"name": "G", "bundle_type": "vpc", "aep": "AEP1"}]
-    assert "'default'" in result["warning"] and "static" in result["warning"]
+    assert "No port-channel policy" in result["warning"] and "static" in result["warning"]
+
+
+def test_default_named_by_a_nip_is_stored_and_set_explicitly(lab):
+    lab.client.create_pc_vpc_policy_group(None, "G", "vpc", aep="AEP1", lacp_policy="default", cdp_policy="default")
+    assert _fabric(lab)["pc_vpc_policy_groups"] == [
+        {"name": "G", "bundle_type": "vpc", "aep": "AEP1", "lacp_policy": "default", "cdp_policy": "default"}]
 
 
 @pytest.mark.parametrize("kwargs,message", [
@@ -502,7 +507,7 @@ def test_a_pc_vpc_group_refuses_an_unknown_policy_and_writes_nothing(lab, kwargs
     assert _fabric(lab) == before
 
 
-def test_updating_a_pc_vpc_group_switches_to_a_built_in_and_back_to_default(lab):
+def test_updating_a_pc_vpc_group_switches_to_a_built_in_and_back_to_unset(lab):
     _vpc_ready(lab)
     lab.client.create_cdp_interface_policy(None, "Enable_CDP", "enabled")
     result = lab.client.update_pc_vpc_policy_group(None, "Srv1_vPC", lacp_policy="system-static-on", cdp_policy="Enable_CDP")
@@ -511,17 +516,17 @@ def test_updating_a_pc_vpc_group_switches_to_a_built_in_and_back_to_default(lab)
     assert group == {"name": "Srv1_vPC", "bundle_type": "vpc", "aep": "AEP1", "lacp_policy": "system-static-on",
                      "cdp_policy": "Enable_CDP"}
     result = lab.client.update_pc_vpc_policy_group(None, "Srv1_vPC", lacp_policy="default", cdp_policy="")
-    assert result["changed"] == {"lacp_policy": "default", "cdp_policy": "default"}
+    assert result["changed"] == {"lacp_policy": "default", "cdp_policy": ""}
     group = next(g for g in _fabric(lab)["pc_vpc_policy_groups"] if g["name"] == "Srv1_vPC")
-    assert group == {"name": "Srv1_vPC", "bundle_type": "vpc", "aep": "AEP1"}
+    assert group == {"name": "Srv1_vPC", "bundle_type": "vpc", "aep": "AEP1", "lacp_policy": "default"}
 
 
 def test_an_update_that_changes_nothing_is_refused(lab):
     _vpc_ready(lab)
     with pytest.raises(NautobotError, match="nothing to change"):
-        lab.client.update_pc_vpc_policy_group(None, "Srv2_PC", lldp_policy="default")
+        lab.client.update_pc_vpc_policy_group(None, "Srv2_PC", lldp_policy="")
     with pytest.raises(NautobotError, match="nothing to change"):
-        lab.client.update_leaf_interface_policy_group(None, "Access_IPG", cdp_policy="default")
+        lab.client.update_leaf_interface_policy_group(None, "Access_IPG", cdp_policy="")
 
 
 def test_an_access_port_group_selects_a_built_in_policy_without_declaring_it(lab):
@@ -530,7 +535,7 @@ def test_an_access_port_group_selects_a_built_in_policy_without_declaring_it(lab
         {"name": "Access_IPG", "aep": "AEP1", "cdp_policy": "system-cdp-enabled"}
     ]
     assert "cdp_interface_policies" not in _fabric(lab)
-    lab.client.update_leaf_interface_policy_group(None, "Access_IPG", cdp_policy="default")
+    lab.client.update_leaf_interface_policy_group(None, "Access_IPG", cdp_policy="")
     assert _fabric(lab)["leaf_interface_policy_groups"] == [{"name": "Access_IPG", "aep": "AEP1"}]
 
 

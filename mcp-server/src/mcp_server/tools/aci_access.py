@@ -146,9 +146,10 @@ def update_vpc_domain(request: UpdateVpcDomainRequest, *, nautobot: NautobotClie
 @_register("create_pc_vpc_policy_group", CreatePcVpcPolicyGroupRequest,
            "Create a PC or vPC interface policy group (bundle). Bind it to ports with create_access_port_selector "
            "(on each leaf's interface profile) and to EPGs with create_static_path_binding(path_type='port_channel' "
-           "or 'vpc'). Its port-channel (LACP), CDP and LLDP policies are always set: the one named, else APIC's "
-           "'default'. A named policy must already exist, unless it is one of APIC's built-in ones (e.g. "
-           "'system-static-on', 'system-lacp-active', 'system-cdp-enabled'). The AEP must already exist.",
+           "or 'vpc'). Its port-channel (LACP), CDP and LLDP policies are set only when named (the NIP states "
+           "them); otherwise they stay unset and APIC's default applies. A named policy must already exist, unless "
+           "it is one of APIC's built-in ones (e.g. 'system-static-on', 'system-lacp-active', 'default'). CDP / "
+           "LLDP: use the fabric's standard Enable_CDP / Enable_LLDP. The AEP must already exist.",
            not_settable=("NS-02",), note=_LIVE + " " + _LIVE_GROUP_POLICIES)
 def create_pc_vpc_policy_group(request: CreatePcVpcPolicyGroupRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.create_pc_vpc_policy_group(request.location, request.name, request.bundle_type,
@@ -158,9 +159,9 @@ def create_pc_vpc_policy_group(request: CreatePcVpcPolicyGroupRequest, *, nautob
 
 @_register("update_pc_vpc_policy_group", UpdatePcVpcPolicyGroupRequest,
            "Change a PC/vPC policy group's AEP, port-channel (LACP) policy, CDP policy, LLDP policy or "
-           "description. Only the fields passed change; 'default' returns a policy slot to APIC's built-in "
-           "'default'. A named policy must already exist, unless it is one of APIC's built-in ones (e.g. "
-           "'system-static-on'). The bundle type cannot change.",
+           "description. Only the fields passed change; an empty string removes a selection from the intent. "
+           "A named policy must already exist, unless it is one of APIC's built-in ones (e.g. "
+           "'system-static-on', 'default'). The bundle type cannot change.",
            not_settable=("NS-02",), note=_LIVE + " " + _LIVE_GROUP_POLICIES)
 def update_pc_vpc_policy_group(request: UpdatePcVpcPolicyGroupRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.update_pc_vpc_policy_group(request.location, request.name, request.aep,
@@ -191,9 +192,9 @@ def _register_ifpol(name: str, schema, description: str, not_settable: tuple[str
                  "Create a named CDP interface policy (Fabric > Access Policies > Policies > Interface > CDP "
                  "Interface), e.g. 'Enable_CDP'. Select it on an access-port policy group with "
                  "update_leaf_interface_policy_group(cdp_policy=...) or on a PC/vPC policy group with "
-                 "update_pc_vpc_policy_group(cdp_policy=...). A group without one gets APIC's 'default' CDP "
-                 "policy (disabled), set explicitly. APIC's built-in names ('default', 'system-cdp-*') are "
-                 "refused: select those directly.")
+                 "update_pc_vpc_policy_group(cdp_policy=...). A group without one uses APIC's 'default' CDP "
+                 "policy (disabled), unset. Enable_CDP is the fabric's standard CDP policy: every lab reuses it. "
+                 "APIC's built-in names ('default', 'system-cdp-*') are refused: select those directly.")
 def create_cdp_interface_policy(request: CreateCdpInterfacePolicyRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.create_cdp_interface_policy(request.location, request.name, request.admin_state,
                                                 request.description)
@@ -203,8 +204,9 @@ def create_cdp_interface_policy(request: CreateCdpInterfacePolicyRequest, *, nau
                  "Create a named LLDP interface policy (Fabric > Access Policies > Policies > Interface > LLDP "
                  "Interface), e.g. 'Enable_LLDP' with receive and transmit enabled. Select it on an access-port "
                  "policy group with update_leaf_interface_policy_group(lldp_policy=...) or on a PC/vPC policy "
-                 "group with update_pc_vpc_policy_group(lldp_policy=...). APIC's built-in names ('default', "
-                 "'system-lldp-*') are refused: select those directly.")
+                 "group with update_pc_vpc_policy_group(lldp_policy=...). Enable_LLDP is the fabric's standard "
+                 "LLDP policy: every lab reuses it. APIC's built-in names ('default', 'system-lldp-*') are "
+                 "refused: select those directly.")
 def create_lldp_interface_policy(request: CreateLldpInterfacePolicyRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.create_lldp_interface_policy(request.location, request.name, request.receive_state,
                                                  request.transmit_state, request.description)
@@ -212,9 +214,9 @@ def create_lldp_interface_policy(request: CreateLldpInterfacePolicyRequest, *, n
 
 @_register_ifpol("update_leaf_interface_policy_group", UpdateLeafInterfacePolicyGroupRequest,
                  "Change an existing leaf access-port policy group: its AEP, CDP policy or LLDP policy. Only the "
-                 "fields passed change. CDP and LLDP are always set: the one named, else APIC's 'default' "
-                 "('default' or an empty string returns a slot to it). A named policy must already exist, unless "
-                 "it is one of APIC's built-in ones (e.g. 'system-cdp-enabled').",
+                 "fields passed change. CDP and LLDP are set only when named; an empty string removes a "
+                 "selection from the intent. A named policy must already exist, unless it is one of APIC's "
+                 "built-in ones (e.g. 'default', 'system-cdp-enabled').",
                  not_settable=("NS-03",))
 def update_leaf_interface_policy_group(request: UpdateLeafInterfacePolicyGroupRequest, *,
                                        nautobot: NautobotClient) -> dict:

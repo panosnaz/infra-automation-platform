@@ -166,15 +166,17 @@ class UpdateVpcDomainRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 _BUILTINS = "APIC's built-in policies ({}) need no create call."
+_UNSET = ("Omitted = not set: the field stays empty in the APIC GUI and APIC's 'default' policy applies. Name "
+          "'default' only when the NIP states it: it is then set explicitly. ")
 _BUNDLE_LACP = ("Port-channel (LACP) policy: one created with create_lacp_policy, or an APIC built-in one, e.g. "
-                "'system-static-on' (static channel, mode on), 'system-lacp-active'. Omitted = 'default' (mode off, "
-                "static), always set explicitly. " + _BUILTINS.format(", ".join(apic_builtins.LACP)))
-_GROUP_CDP = ("CDP interface policy: one created with create_cdp_interface_policy, or an APIC built-in one. Omitted = "
-              "'default' (CDP disabled), always set explicitly. " + _BUILTINS.format(", ".join(apic_builtins.CDP)))
-_GROUP_LLDP = ("LLDP interface policy: one created with create_lldp_interface_policy, or an APIC built-in one. "
-               "Omitted = 'default' (LLDP receive and transmit enabled), always set explicitly. "
-               + _BUILTINS.format(", ".join(apic_builtins.LLDP)))
-_BACK_TO_DEFAULT = " On an update, 'default' (or an empty string) returns the slot to APIC's 'default' policy."
+                "'system-static-on' (static channel, mode on), 'system-lacp-active'. " + _UNSET
+                + "(APIC's default is mode off, static.) " + _BUILTINS.format(", ".join(apic_builtins.LACP)))
+_GROUP_CDP = ("CDP interface policy: Enable_CDP (the fabric's standard one), or an APIC built-in one. " + _UNSET
+              + "(APIC's default: CDP disabled.) " + _BUILTINS.format(", ".join(apic_builtins.CDP)))
+_GROUP_LLDP = ("LLDP interface policy: Enable_LLDP (the fabric's standard one), or an APIC built-in one. " + _UNSET
+               + "(APIC's default: LLDP receive and transmit enabled.) " + _BUILTINS.format(", ".join(apic_builtins.LLDP)))
+_BACK_TO_DEFAULT = (" On an update, an empty string removes the selection from the intent (the APIC keeps the last "
+                    "value until it is cleared there).")
 
 
 class CreatePcVpcPolicyGroupRequest(_Named):

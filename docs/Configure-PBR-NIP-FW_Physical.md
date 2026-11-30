@@ -215,7 +215,7 @@ C3 keeps FW's name, its two cluster interfaces and the service graph. On the API
 | 1.1 | 27 November 2026 | Variant FW_Physical: the firewall FW as a physical device on leaf-a eth1/6 and eth1/7, with its concrete device FW_concrete and the access policies of its ports (D5, D11, D12); change C3. Steps 4 and 13–18, 28 added; later steps renumbered. | Not deployed |
 | 1.2 | 27 November 2026 | The firewall on two vPCs, one per leg, across leaf-a and leaf-b (D5, D11; change-owner decision, Option B): vPC policy groups FW_DB_vPC and FW_Backup_vPC with selectors FW_DB and FW_Backup in Leaf101-102_IntProf replace FW_Access_IPG and the selector FW_Ports on leaf-a; the concrete interfaces sit on the two vPCs. Step 19 added; later steps renumbered. | Pipeline 319 |
 | 1.3 | 30 November 2026 | Step 9: the vPC domain policy of Leaf101-102_vPC is set explicitly to default. Before, it was left unset: the pair used default either way, but the APIC GUI showed an empty VPC Domain Policy. The platform now always sets it, default unless another policy is named. | Pipeline 335 |
-| 1.4 | 30 November 2026 | Server_IPG: port-channel policy system-static-on (APIC's built-in static channel), CDP policy Enable_CDP and LLDP policy Enable_LLDP (D4, change-owner decision). Steps 9 and 10 added for the shared policies Enable_CDP and Enable_LLDP; later steps renumbered. The CDP and LLDP policies of FW_DB_vPC and FW_Backup_vPC are now set explicitly to default (Steps 18, 19): the platform always sets a policy group's CDP, LLDP and port-channel policy. The two groups deployed before this version keep an empty CDP and LLDP field in the APIC GUI (default either way) until they are recreated, as the demo reset does. | Pipeline 341 |
+| 1.4 | 30 November 2026 | Server_IPG: port-channel policy system-static-on (APIC's built-in static channel), CDP policy Enable_CDP and LLDP policy Enable_LLDP (D4, change-owner decision). Steps 9 and 10 added for the shared policies Enable_CDP and Enable_LLDP; later steps renumbered. | Pipeline 341 |
 
 ## 5  Implementation rules
 
@@ -431,8 +431,7 @@ APIC location: Fabric > Access Policies. Each leg of the firewall is its own vPC
 | Type | vPC |
 | AAEP | FW_AAEP |
 | Port channel policy | LACP_Active (Step 8) |
-| CDP and LLDP policies | **default**, set explicitly (APIC's built-in policies: CDP disabled, LLDP enabled) |
-| Other interface policies | not set (APIC defaults; NS-02) |
+| CDP, LLDP and other interface policies | not set (APIC defaults; NS-02) |
 | Description | Firewall DB leg, leaf-a and leaf-b eth1/6 |
 
 #### Step 19 — Create the vPC policy group FW_Backup_vPC
@@ -443,8 +442,7 @@ APIC location: Fabric > Access Policies. Each leg of the firewall is its own vPC
 | Type | vPC |
 | AAEP | FW_AAEP |
 | Port channel policy | LACP_Active (Step 8) |
-| CDP and LLDP policies | **default**, set explicitly (APIC's built-in policies: CDP disabled, LLDP enabled) |
-| Other interface policies | not set (APIC defaults; NS-02) |
+| CDP, LLDP and other interface policies | not set (APIC defaults; NS-02) |
 | Description | Firewall Backup leg, leaf-a and leaf-b eth1/7 |
 
 #### Step 20 — Create the selector FW_DB in the interface profile Leaf101-102_IntProf
@@ -744,7 +742,7 @@ Repeat with --object for DB_EPG, Backup_EPG, Backup_BD, FW_Ct and FW. See Sectio
 | Fabric > Access Policies > Pools > VLAN | FW_PhyPool, dynamic, 200–219 |
 | Fabric > Access Policies > Physical and External Domains > Physical Domains | FW_PhyDom with FW_PhyPool |
 | Fabric > Access Policies > Policies > Global > AAEP | FW_AAEP with FW_PhyDom |
-| Fabric > Access Policies > Interfaces > Leaf Interfaces > Policy Groups > VPC Interface | FW_DB_vPC and FW_Backup_vPC, each with FW_AAEP, LACP_Active, CDP and LLDP policy default |
+| Fabric > Access Policies > Interfaces > Leaf Interfaces > Policy Groups > VPC Interface | FW_DB_vPC and FW_Backup_vPC, each with FW_AAEP and LACP_Active |
 | Fabric > Access Policies > Interfaces > Leaf Interfaces > Profiles > Leaf101-102_IntProf | selectors FW_DB (1/6) → FW_DB_vPC and FW_Backup (1/7) → FW_Backup_vPC, next to Server |
 | Tenants > sales > Services > L4-L7 > Devices > FW | Physical, FW_PhyDom, GoTo, single context; cluster interfaces db_int and backup_int; concrete device FW_concrete on the vPCs FW_DB_vPC and FW_Backup_vPC; **no configuration issue** |
 | Tenants > sales > Services > L4-L7 > Deployed Graph Instances | FW_Ct / FW_SGT, state **applied** |
@@ -812,8 +810,8 @@ One row per object, in the order of Section 6. Use it for the pre-check of rule 
 | FW_PhyPool | VLAN pool | dynamic, 200–219, external | 15 |
 | FW_PhyDom | Physical domain | FW_PhyPool | 16 |
 | FW_AAEP | AAEP | FW_PhyDom | 17 |
-| FW_DB_vPC | vPC policy group | FW_AAEP, LACP_Active, CDP / LLDP default | 18 |
-| FW_Backup_vPC | vPC policy group | FW_AAEP, LACP_Active, CDP / LLDP default | 19 |
+| FW_DB_vPC | vPC policy group | FW_AAEP, LACP_Active | 18 |
+| FW_Backup_vPC | vPC policy group | FW_AAEP, LACP_Active | 19 |
 | Leaf101-102_IntProf / FW_DB | Selector | 1/6, FW_DB_vPC | 20 |
 | Leaf101-102_IntProf / FW_Backup | Selector | 1/7, FW_Backup_vPC | 21 |
 | sales | Tenant | — shared | 22 |

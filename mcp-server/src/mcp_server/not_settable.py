@@ -38,7 +38,7 @@ NOT_SETTABLE: dict[str, Gap] = {
         "Interface policies on a PC/vPC policy group: link level (speed/auto-negotiation), MCP (miscabling), STP, storm control, port security (CDP, LLDP and the port-channel policy are settable since 2026-11-30)",
         "The bundle resource is wired for AEP, LACP, CDP and LLDP only; the provider supports the other relations, no tool or Custom Field models them.",
         "APIC's default policies apply to those relations, unset (the GUI shows an empty field), e.g. an auto-negotiated link.",
-        "Named, shared interface-policy tools and matching fields on create/update_pc_vpc_policy_group, each always set ('default' unless named).",
+        "Named, shared interface-policy tools and matching fields on create/update_pc_vpc_policy_group.",
     ),
     "NS-03": Gap(
         "Interface policies on an access-port policy group through MCP: link level, STP, port security (CDP and LLDP are settable since 2026-10-30)",

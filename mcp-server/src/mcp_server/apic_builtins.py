@@ -1,7 +1,7 @@
 """APIC's own interface policies: always present, never declared or managed by the platform.
 
-A policy group may select one of these by name (2026-11-30, user's rule: a policy group's CDP,
-LLDP and port-channel policy are always set -- 'default' unless another is named). They are
+A policy group may select one of these by name (2026-11-30), 'default' included -- a NIP that
+states 'default' gets it set explicitly; a group that names none leaves the relation unset. They are
 created by the APIC itself (read from the lab APIC 2026-11-30: lacpLagPol, cdpIfPol and
 lldpIfPol under uni/infra), so declaring one would make Terraform own -- and on a destroy
 delete -- an APIC system object. The create tools therefore refuse these names, and a
