@@ -1452,7 +1452,7 @@ Terraform then sees no drift (measured the same day).
   intent identical at the end.
 - **Deployed by pipeline 341** (approved by the user): Server_IPG `system-static-on` /
   `Enable_CDP` / `Enable_LLDP`, read back formed; faults 1080 before and after. The same pipeline set
-  ExtL3_IPG's CDP and Host_Access_IPG's LLDP to an explicit `default`, which the rule above rejects.
+  ExtL3_IPG's CDP and Host_Access_IPG's LLDP to an explicit `default`, which the rule above rejects. Both cleared the same day with the user's approval by a direct APIC write of an empty name (the method measured on a throwaway group): read back `''` / `default-target`, faults 1080 before and after; Terraform sees no drift.
 
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
