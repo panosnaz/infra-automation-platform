@@ -2043,6 +2043,7 @@ from mcp_server.schemas.aci_access import (  # noqa: E402
     CreateLacpPolicyRequest,
     CreateNodeMgmtAddressRequest,
     CreatePcVpcPolicyGroupRequest,
+    CreateVpcDomainPolicyRequest,
     CreateVpcDomainRequest,
     DeleteNodeMgmtAddressRequest,
     UnbindEpgStaticPathRequest,
@@ -2050,6 +2051,7 @@ from mcp_server.schemas.aci_access import (  # noqa: E402
     UpdateLacpPolicyRequest,
     UpdateNodeMgmtAddressRequest,
     UpdatePcVpcPolicyGroupRequest,
+    UpdateVpcDomainPolicyRequest,
     UpdateVpcDomainRequest,
 )
 from mcp_server.tools.aci_access import (  # noqa: E402
@@ -2058,6 +2060,7 @@ from mcp_server.tools.aci_access import (  # noqa: E402
     create_node_mgmt_address,
     create_pc_vpc_policy_group,
     create_vpc_domain,
+    create_vpc_domain_policy,
     delete_node_mgmt_address,
     unbind_epg_static_path,
     update_inband_mgmt_epg,
@@ -2065,6 +2068,7 @@ from mcp_server.tools.aci_access import (  # noqa: E402
     update_node_mgmt_address,
     update_pc_vpc_policy_group,
     update_vpc_domain,
+    update_vpc_domain_policy,
 )
 
 
@@ -2072,9 +2076,18 @@ from mcp_server.tools.aci_access import (  # noqa: E402
     (create_lacp_policy, CreateLacpPolicyRequest(name="L", mode="passive", max_links=4),
      "create_lacp_policy", (None, "L", "passive", None, 4, None)),
     (create_vpc_domain, CreateVpcDomainRequest(name="v", domain_id=10, node1=101, node2=102),
-     "create_vpc_domain", (None, "v", 10, 101, 102)),
+     "create_vpc_domain", (None, "v", 10, 101, 102, None)),
+    (create_vpc_domain, CreateVpcDomainRequest(name="v", domain_id=10, node1=101, node2=102,
+                                               vpc_domain_policy="vPC_Dead_120"),
+     "create_vpc_domain", (None, "v", 10, 101, 102, "vPC_Dead_120")),
     (update_vpc_domain, UpdateVpcDomainRequest(name="v", domain_id=20),
-     "update_vpc_domain", (None, "v", 20, None, None)),
+     "update_vpc_domain", (None, "v", 20, None, None, None)),
+    (update_vpc_domain, UpdateVpcDomainRequest(name="v", vpc_domain_policy="default"),
+     "update_vpc_domain", (None, "v", None, None, None, "default")),
+    (create_vpc_domain_policy, CreateVpcDomainPolicyRequest(name="vPC_Dead_120", peer_dead_interval=120),
+     "create_vpc_domain_policy", (None, "vPC_Dead_120", 120, "")),
+    (update_vpc_domain_policy, UpdateVpcDomainPolicyRequest(name="vPC_Dead_120", peer_dead_interval=60),
+     "update_vpc_domain_policy", (None, "vPC_Dead_120", 60, None)),
     (create_pc_vpc_policy_group, CreatePcVpcPolicyGroupRequest(name="G", bundle_type="vpc", aep="A", lacp_policy="L"),
      "create_pc_vpc_policy_group", (None, "G", "vpc", "A", "L", "")),
     (update_pc_vpc_policy_group, UpdatePcVpcPolicyGroupRequest(name="G", aep="A2"),

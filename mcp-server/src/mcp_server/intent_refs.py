@@ -148,6 +148,8 @@ FABRIC_KINDS: dict[str, tuple[str, str]] = {
     # CDP / LLDP interface policies (2026-10-30).
     "cdp_interface_policy": ("aci_fabric_policies", "cdp_interface_policies"),
     "lldp_interface_policy": ("aci_fabric_policies", "lldp_interface_policies"),
+    # vPC domain policy (peer dead interval) a vPC domain selects (2026-11-30).
+    "vpc_domain_policy": ("aci_fabric_policies", "vpc_domain_policies"),
 }
 
 # Fabric kinds whose references live in tenants (EPG static paths, domains),
@@ -482,6 +484,11 @@ def fabric_references(
         for group in _list(fabric, "leaf_interface_policy_groups"):
             if group.get(f"{key}_policy") == name:
                 refs.append(f"leaf interface policy group '{group.get('name')}' uses this {key.upper()} policy")
+
+    elif kind == "vpc_domain_policy":
+        for domain in _list(fabric, "vpc_domains"):
+            if domain.get("vpc_domain_policy") == name:
+                refs.append(f"vPC domain '{domain.get('name')}' uses this vPC domain policy")
 
     elif kind == "vpc_domain":
         domain = next((d for d in _list(fabric, "vpc_domains") if d.get("name") == name), None)

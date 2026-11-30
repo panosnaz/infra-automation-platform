@@ -860,6 +860,7 @@ def _build_fabric_and_access_policies(
     # Port-channel / vPC (2026-10-12).
     lacp_policies: list[dict[str, Any]] = []
     vpc_domains: list[dict[str, Any]] = []
+    vpc_domain_policies: list[dict[str, Any]] = []  # 2026-11-30
     pc_vpc_policy_groups: list[dict[str, Any]] = []
     # Named CDP / LLDP interface policies that access-port groups select (2026-10-30).
     cdp_interface_policies: list[dict[str, Any]] = []
@@ -890,6 +891,7 @@ def _build_fabric_and_access_policies(
         leaf_interface_policy_groups.extend(data.get("leaf_interface_policy_groups") or [])
         lacp_policies.extend(data.get("lacp_policies") or [])
         vpc_domains.extend(data.get("vpc_domains") or [])
+        vpc_domain_policies.extend(data.get("vpc_domain_policies") or [])
         pc_vpc_policy_groups.extend(data.get("pc_vpc_policy_groups") or [])
         cdp_interface_policies.extend(data.get("cdp_interface_policies") or [])
         lldp_interface_policies.extend(data.get("lldp_interface_policies") or [])
@@ -964,6 +966,8 @@ def _build_fabric_and_access_policies(
         access_policies["lacp_policies"] = lacp_policies
     if vpc_domains:
         access_policies["vpc_domains"] = vpc_domains
+    if vpc_domain_policies:
+        access_policies["vpc_domain_policies"] = vpc_domain_policies
     if pc_vpc_policy_groups:
         access_policies["pc_vpc_policy_groups"] = pc_vpc_policy_groups
     if cdp_interface_policies:
@@ -1494,8 +1498,16 @@ def _validate_access_references(data: dict[str, Any]) -> None:
     pairs: dict[frozenset, str] = {}
     seen_nodes: dict[int, str] = {}
     seen_ids: dict[int, str] = {}
+    # vPC domain policies (2026-11-30). 'default' is APIC's own, always there;
+    # any other name must be declared, or the relation would stay unresolved.
+    vpc_policies = {p.get("name") for p in access.get("vpc_domain_policies", [])}
+    if "default" in vpc_policies:
+        problems.append("vPC domain policy 'default' is APIC's built-in one and must not be declared")
     for domain in access.get("vpc_domains", []):
         name = domain.get("name")
+        policy = domain.get("vpc_domain_policy")
+        if policy and policy != "default" and policy not in vpc_policies:
+            problems.append(f"vPC domain '{name}' uses undeclared vPC domain policy '{policy}'")
         pair = frozenset((int(domain.get("node1", 0)), int(domain.get("node2", 0))))
         pairs[pair] = name
         for node in pair:

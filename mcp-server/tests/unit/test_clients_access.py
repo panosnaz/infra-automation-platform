@@ -92,6 +92,83 @@ def test_moving_a_vpc_pair_is_refused_while_an_epg_uses_it(lab):
     assert _fabric(lab)["vpc_domains"][0]["domain_id"] == 20
 
 
+# --- vPC domain policy (2026-11-30) ------------------------------------------------
+
+def test_a_vpc_domain_without_a_policy_is_on_default_and_stores_no_key(lab):
+    """Nothing stored = 'default'; Terraform sets 'default' explicitly. Existing domains need no migration."""
+    result = lab.client.create_vpc_domain(None, "v", 10, 101, 102)
+    assert "vpc_domain_policy" not in _fabric(lab)["vpc_domains"][0]
+    assert result["vpc_domain_policy"] == "default"
+    lab.client.create_vpc_domain(None, "w", 11, 103, 104, vpc_domain_policy="default")
+    assert "vpc_domain_policy" not in _fabric(lab)["vpc_domains"][1]
+
+
+def test_a_named_vpc_domain_policy_must_exist(lab):
+    with pytest.raises(NautobotError, match="create_vpc_domain_policy first"):
+        lab.client.create_vpc_domain(None, "v", 10, 101, 102, vpc_domain_policy="vPC_Dead_120")
+    assert lab.loc.updates == []
+    lab.client.create_vpc_domain_policy(None, "vPC_Dead_120", 120)
+    assert _fabric(lab)["vpc_domain_policies"] == [{"name": "vPC_Dead_120", "peer_dead_interval": 120}]
+    result = lab.client.create_vpc_domain(None, "v", 10, 101, 102, vpc_domain_policy="vPC_Dead_120")
+    assert _fabric(lab)["vpc_domains"][0]["vpc_domain_policy"] == "vPC_Dead_120"
+    assert result["vpc_domain_policy"] == "vPC_Dead_120"
+
+
+def test_the_platform_never_creates_a_policy_named_default(lab):
+    with pytest.raises(NautobotError, match="built-in"):
+        lab.client.create_vpc_domain_policy(None, "default", 120)
+    assert lab.loc.updates == []
+
+
+def test_update_vpc_domain_selects_a_policy_and_default_removes_the_key(lab):
+    lab.client.create_vpc_domain_policy(None, "vPC_Dead_120", 120)
+    lab.client.create_vpc_domain(None, "v", 10, 101, 102)
+    lab.client.update_vpc_domain(None, "v", vpc_domain_policy="vPC_Dead_120")
+    assert _fabric(lab)["vpc_domains"][0]["vpc_domain_policy"] == "vPC_Dead_120"
+    result = lab.client.update_vpc_domain(None, "v", vpc_domain_policy="default")
+    assert "vpc_domain_policy" not in _fabric(lab)["vpc_domains"][0]
+    assert result["changed"] == {"vpc_domain_policy": "default"}
+
+
+def test_update_vpc_domain_refuses_an_unknown_policy_and_a_no_op(lab):
+    lab.client.create_vpc_domain(None, "v", 10, 101, 102)
+    before = copy.deepcopy(_fabric(lab))
+    with pytest.raises(NautobotError, match="does not exist"):
+        lab.client.update_vpc_domain(None, "v", vpc_domain_policy="Nope")
+    with pytest.raises(NautobotError, match="nothing to change"):
+        lab.client.update_vpc_domain(None, "v", vpc_domain_policy="default")
+    assert _fabric(lab) == before
+
+
+def test_update_vpc_domain_policy_and_id_in_one_write_keeps_the_pair_checks(lab):
+    _vpc_ready(lab)
+    lab.client.create_vpc_domain_policy(None, "P", 60)
+    lab.client.create_static_path_binding("ACI:sales", "app", "web", 1, 101, "vlan-10",
+                                          path_type="vpc", node_id2=102, policy_group="Srv1_vPC")
+    with pytest.raises(NautobotError, match="Unbind those static paths first"):
+        lab.client.update_vpc_domain(None, "vpc-101-102", node1=103, node2=104, vpc_domain_policy="P")
+    assert "vpc_domain_policy" not in _fabric(lab)["vpc_domains"][0]
+    lab.client.update_vpc_domain(None, "vpc-101-102", domain_id=30, vpc_domain_policy="P")
+    assert _fabric(lab)["vpc_domains"][0] == {"name": "vpc-101-102", "domain_id": 30, "node1": 101,
+                                                   "node2": 102, "vpc_domain_policy": "P"}
+
+
+def test_update_vpc_domain_policy_changes_only_what_is_passed(lab):
+    lab.client.create_vpc_domain_policy(None, "P", 60, description="fast")
+    lab.client.update_vpc_domain_policy(None, "P", peer_dead_interval=90)
+    assert _fabric(lab)["vpc_domain_policies"] == [{"name": "P", "peer_dead_interval": 90, "description": "fast"}]
+
+
+def test_a_vpc_domain_policy_in_use_cannot_be_deleted(lab):
+    lab.client.create_vpc_domain_policy(None, "P", 60)
+    lab.client.create_vpc_domain(None, "v", 10, 101, 102, vpc_domain_policy="P")
+    with pytest.raises(NautobotError, match="vPC domain 'v' uses this vPC domain policy"):
+        lab.client.delete_fabric_object("vpc_domain_policy", "P")
+    lab.client.update_vpc_domain(None, "v", vpc_domain_policy="default")
+    lab.client.delete_fabric_object("vpc_domain_policy", "P")
+    assert not _fabric(lab).get("vpc_domain_policies")
+
+
 # --- PC/vPC policy group -----------------------------------------------------------
 
 def test_bundle_group_refuses_an_unknown_aep_or_lacp(lab):

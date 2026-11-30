@@ -923,6 +923,7 @@ Two of the most common day-0 needs on any customer fabric were missing: servers 
 |---|---|---|---|
 | LACP | `create_lacp_policy`, `update_lacp_policy` | `aci_fabric_policies.lacp_policies` (Location) | `aci_lacp_policy` |
 | vPC pair | `create_vpc_domain`, `update_vpc_domain` | `aci_fabric_policies.vpc_domains` | `aci_vpc_explicit_protection_group` |
+| vPC domain policy (2026-11-30) | `create_vpc_domain_policy`, `update_vpc_domain_policy`; selected by `vpc_domain_policy` on the vPC pair | `aci_fabric_policies.vpc_domain_policies` | `aci_vpc_domain_policy`; the pair's `vpc_domain_policy` is always set (`default` unless named) |
 | PC / vPC bundle | `create_pc_vpc_policy_group`, `update_pc_vpc_policy_group` | `aci_fabric_policies.pc_vpc_policy_groups` | `aci_leaf_access_bundle_policy_group` (lagT link / node) |
 | Bundle on ports | existing `create_access_port_selector` / `create_interface_selector` — the selector's group now resolves to a bundle **or** an access-port group | — | `infraRsAccBaseGrp` → `accbundle-` or `accportgrp-` |
 | EPG on a PC / vPC | `create_static_path_binding(path_type=port_channel / vpc)`, `unbind_epg_static_path` | `aci_static_paths` entries carry `path_type`, `policy_group`, `node_id2` | `paths-N/pathep-[group]`, `protpaths-N1-N2/pathep-[group]` |
@@ -1380,6 +1381,28 @@ The first try on eth1/40–41 found that **leaf-a eth1/41 is the APIC's own port
 
 **Fix:** all 13 tenant-side client functions built that way (L4-L7, L3Out external EPGs, route control, match rules, VRF route leaks, PBR contract) now deep-copy the Custom Field before editing it. A test with the strict client double, which refuses an in-place edit as Nautobot silently does, failed first. The agent's instructions now say a step's calls are sent one at a time, never in parallel: in step 18 it had sent a port block together with its selector.
 
+## A vPC domain's policy is always set (2026-11-30)
+
+**Found by the user in the APIC GUI:** `Leaf101-102_vPC` (Fabric > Access Policies > Policies > Switch > Virtual Port Channel default) showed an empty VPC Domain Policy. Read from the APIC: `fabricRsVpcInstPol` with `tnVpcInstPolName` empty, `tDn uni/fabric/vpcInst-default`, `state formed`, `stateQual default-target`. The pair used `default` all along. The GUI shows the stored name, and the platform never stored one: declared gap NS-05.
+
+**The user's rule:** always `default`, unless another policy is named explicitly.
+
+**Implementation:**
+- **Terraform:** `vpc_domain_policy` on `aci_vpc_explicit_protection_group` is always set: `default`, or `aci_vpc_domain_policy.this[name]` when the domain names one. The new `aci_vpc_domain_policy` declares named policies (`dead_intvl` from `peer_dead_interval`, description). APIC's own `default` is never declared or managed.
+- **MCP:**
+  - `create_vpc_domain` / `update_vpc_domain` take an optional `vpc_domain_policy`, refused if not declared.
+  - Nautobot stores the key only for a name other than `default`, so existing domains need no migration, and `update_vpc_domain(vpc_domain_policy="default")` removes it.
+  - New `create_vpc_domain_policy` (5-600 s, default 200; the name `default` is refused) and `update_vpc_domain_policy`.
+  - `delete_fabric_object(kind=vpc_domain_policy)` is refused while a domain names the policy.
+- **Generator:** emits `vpc_domain_policies`. It refuses a domain naming an undeclared policy, and a declared policy named `default`.
+- **Executor:** `yaml_delta` accepts the key on a vPC domain. In the pipeline, `desired.py` diffs two documents with the same fabric part, so `owner_split` never judges it; the HOST_AAEP failure of 2026-11-27 cannot repeat here.
+
+**Evidence:**
+- Unit-tested: schema, dispatch, client (refusals write nothing), intent references, generator positive and negative, Terraform reads intent. Each new test was watched failing on the old code.
+- Plan-verified: fixture `vpc-domain-policy.yaml`, 3 to add; the unnamed pair plans `default`, the named one its 120 s policy.
+- An import + plan of the live `Leaf101-102_vPC` in a throwaway local state: **in-place update**, no replacement, so deploying it does not tear down the vPC pair.
+- **Not yet:** fixture apply + destroy with the fault check; the tools over MCP (the VM's MCP server needs rebuilding); the lab pipeline, whose plan should show exactly one in-place change on `Leaf101-102_vPC`.
+
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
 The catalogue had drifted badly out of sync with the code: this ADR and the status tracker both still described 18 tools while 48 were registered, because the work that added the last 30 arrived as live-debugging commits rather than phase increments and nothing prompted a catalogue update. This section is the single consolidated index, so a reader never has to reconstruct the catalogue by grepping `tools/aci.py`. **Query the registry, not this list, if the two ever disagree** — `registry.catalogue()` is authoritative:
@@ -1388,7 +1411,7 @@ The catalogue had drifted badly out of sync with the code: this ADR and the stat
 cd mcp-server && PYTHONPATH=src python -c "import mcp_server.tools.aci, mcp_server.tools.evpn, mcp_server.tools.generic; from mcp_server.tools.registry import registry; print(len(registry.catalogue()))"
 ```
 
-**153 tools: 148 `cisco_aci`, 3 `vxlan_evpn`, 2 generic** (152 until 2026-11-27, when `update_l4l7_device` was added; 151 until 2026-11-23, when `update_contract` was added; 150 until 2026-11-20, when `get_apic_readback` was added; 149 until 2026-11-17, when `create_whole_l3out` was added; 146 until later on 2026-11-13, when `delete_filter_entry`, `delete_contract_subject` and `remove_external_epg_subnet` were added; 145 until `start_pipeline` was added the same day; 143 until 2026-11-12, when the two approved-adoption tools were added; 65 until 2026-10-12; 76 after the lifecycle tools; 88 after port-channel / vPC / management; 107 after the fabric-wide policies; 111 after the BGP route reflector policy; 121 after ESG / vzAny; 135 after L3Out depth; 137 after the diagnosis reads; 138 after `get_plan_changes`; 141 after CDP / LLDP). Grouped by the phase that introduced them:
+**155 tools: 150 `cisco_aci`, 3 `vxlan_evpn`, 2 generic** (153 until 2026-11-30, when `create_vpc_domain_policy` and `update_vpc_domain_policy` were added; 152 until 2026-11-27, when `update_l4l7_device` was added; 151 until 2026-11-23, when `update_contract` was added; 150 until 2026-11-20, when `get_apic_readback` was added; 149 until 2026-11-17, when `create_whole_l3out` was added; 146 until later on 2026-11-13, when `delete_filter_entry`, `delete_contract_subject` and `remove_external_epg_subnet` were added; 145 until `start_pipeline` was added the same day; 143 until 2026-11-12, when the two approved-adoption tools were added; 65 until 2026-10-12; 76 after the lifecycle tools; 88 after port-channel / vPC / management; 107 after the fabric-wide policies; 111 after the BGP route reflector policy; 121 after ESG / vzAny; 135 after L3Out depth; 137 after the diagnosis reads; 138 after `get_plan_changes`; 141 after CDP / LLDP). Grouped by the phase that introduced them:
 
 | Group | Tools |
 |---|---|

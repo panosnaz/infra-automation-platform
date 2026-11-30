@@ -286,6 +286,15 @@ def test_an_unrelated_pair_does_not_block_a_vpc_domain():
     assert r.fabric_references("vpc_domain", "vpc-101-102", ACCESS_CF, tenants) == []
 
 
+def test_a_vpc_domain_policy_is_referenced_only_by_domains_naming_it():
+    cf = {"aci_fabric_policies": {"vpc_domain_policies": [{"name": "P"}], "vpc_domains": [
+        {"name": "a", "node1": 101, "node2": 102, "vpc_domain_policy": "P"},
+        {"name": "b", "node1": 103, "node2": 104}]}}
+    assert r.fabric_references("vpc_domain_policy", "P", cf, []) == ["vPC domain 'a' uses this vPC domain policy"]
+    assert r.fabric_references("vpc_domain_policy", "Q", cf, []) == []
+    assert r.FABRIC_KINDS["vpc_domain_policy"] == ("aci_fabric_policies", "vpc_domain_policies")
+
+
 def test_an_inband_epg_is_referenced_only_by_in_band_addresses_naming_it():
     mgmt = [{"type": "in_band", "epg": "inb", "address": "10.49.0.101/24", "node": "leaf101"},
             {"type": "out_of_band", "epg": "default", "address": "10.48.0.101/24", "node": "leaf101"}]

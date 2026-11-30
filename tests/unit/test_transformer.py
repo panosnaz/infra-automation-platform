@@ -1959,6 +1959,41 @@ def test_access_policy_references_must_resolve(patch, message):
         _build(extra=patch, devices=devices)
 
 
+# vPC domain policy (2026-11-30): a domain is always on 'default' unless it names another.
+
+def test_a_named_vpc_domain_policy_and_its_selection_are_emitted():
+    access = _build(extra={
+        "vpc_domain_policies": [{"name": "vPC_Dead_120", "peer_dead_interval": 120}],
+        "vpc_domains": [{"name": "vpc-101-102", "domain_id": 10, "node1": 101, "node2": 102,
+                         "vpc_domain_policy": "vPC_Dead_120"}],
+    })["apic"]["access_policies"]
+    assert access["vpc_domain_policies"] == [{"name": "vPC_Dead_120", "peer_dead_interval": 120}]
+    assert access["vpc_domains"][0]["vpc_domain_policy"] == "vPC_Dead_120"
+
+
+def test_vpc_domain_policy_keys_are_absent_when_unset():
+    """The negative case: a domain on 'default' carries no key (Terraform sets 'default'), and no
+    policy list appears for a fabric that declares none."""
+    access = _build()["apic"]["access_policies"]
+    assert "vpc_domain_policies" not in access
+    assert "vpc_domain_policy" not in access["vpc_domains"][0]
+
+
+def test_naming_default_explicitly_needs_no_declaration():
+    _build(extra={"vpc_domains": [{"name": "vpc-101-102", "domain_id": 10, "node1": 101, "node2": 102,
+                                   "vpc_domain_policy": "default"}]})  # nothing raised
+
+
+@pytest.mark.parametrize("patch,message", [
+    ({"vpc_domains": [{"name": "vpc-101-102", "domain_id": 10, "node1": 101, "node2": 102,
+                       "vpc_domain_policy": "Ghost"}]}, "undeclared vPC domain policy 'Ghost'"),
+    ({"vpc_domain_policies": [{"name": "default", "peer_dead_interval": 120}]}, "APIC's built-in one"),
+])
+def test_vpc_domain_policy_references_must_resolve(patch, message):
+    with pytest.raises(PolicyReferenceError, match=message):
+        _build(extra=patch)
+
+
 def test_vpc_domain_members_are_checked_against_inventory():
     with pytest.raises(FabricInventoryError, match="vPC domain 'vpc-101-102'"):
         _build(devices=[_device("leaf101", 101)])

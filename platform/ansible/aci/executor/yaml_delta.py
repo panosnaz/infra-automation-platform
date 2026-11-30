@@ -307,8 +307,8 @@ def access_policies(delta, unsupported, old_apic, new_apic):
                       **({"description": x["description"]} if "description" in x else {})})
     simple("lacp_policies", "lacp", {"name", "mode", "min_links", "max_links"},
            lambda x: {k: x[k] for k in ("mode", "min_links", "max_links") if k in x})
-    simple("vpc_domains", "vpc_domain", {"name", "domain_id", "node1", "node2"},
-           lambda x: {k: x[k] for k in ("domain_id", "node1", "node2")})
+    simple("vpc_domains", "vpc_domain", {"name", "domain_id", "node1", "node2", "vpc_domain_policy"},
+           lambda x: {k: x[k] for k in ("domain_id", "node1", "node2", "vpc_domain_policy") if k in x})
     bundles = simple("pc_vpc_policy_groups", "bundle", {"name", "bundle_type", "aep", "lacp_policy", "description"},
                      lambda x: {"lag_type": "node" if x["bundle_type"] == "vpc" else "link",
                                 **{k: x[k] for k in ("aep", "lacp_policy", "description") if k in x}})

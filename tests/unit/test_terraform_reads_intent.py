@@ -63,3 +63,18 @@ def test_the_bgp_protocol_profile_exists_only_for_explicit_bgp_policies():
     body = _resource_body("aci_l3out_bgp_protocol_profile.this")
     for_each = re.search(r"^\s*for_each\s*=(.*?)^\s*logical_node_profile_dn", body, re.S | re.M).group(1)
     assert "bgp_timers_policy" in for_each and "bgp_best_path_policy" in for_each, for_each
+
+
+def test_every_vpc_domain_gets_a_vpc_domain_policy_default_unless_named():
+    """2026-11-30, the user's rule: the policy is always set -- 'default' unless the domain names
+    another. Unset, APIC resolves to 'default' but the GUI shows an empty field."""
+    body = _resource_body("aci_vpc_explicit_protection_group.this")
+    assert re.search(r"^\s*vpc_domain_policy\s*=", body, re.M), "vpc_domain_policy is never assigned"
+    assert 'lookup(each.value, "vpc_domain_policy", "default")' in body
+    assert "aci_vpc_domain_policy.this[each.value.vpc_domain_policy]" in body
+
+
+def test_a_named_vpc_domain_policy_sets_its_dead_interval_and_description():
+    body = _resource_body("aci_vpc_domain_policy.this")
+    assert re.search(r"^\s*dead_intvl\s*=.*peer_dead_interval", body, re.M)
+    assert re.search(r"^\s*description\s*=", body, re.M)

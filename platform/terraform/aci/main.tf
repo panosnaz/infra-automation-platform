@@ -549,6 +549,10 @@ locals {
     for d in lookup(lookup(local.nac.apic, "access_policies", {}), "vpc_domains", []) :
     d.name => d
   }
+  vpc_domain_policies = {
+    for p in lookup(lookup(local.nac.apic, "access_policies", {}), "vpc_domain_policies", []) :
+    p.name => p
+  }
   pc_vpc_policy_groups = {
     for g in lookup(lookup(local.nac.apic, "access_policies", {}), "pc_vpc_policy_groups", []) :
     g.name => g
@@ -2426,7 +2430,21 @@ resource "aci_lacp_policy" "this" {
   ctrl      = lookup(each.value, "controls", null)
 }
 
-# NOT-SETTABLE[NS-05]: vpc_domain_policy not set -- APIC's 'default' vPC domain policy applies.
+# vPC domain policies (2026-11-30): the peer dead interval a vPC pair uses. Only
+# named ones are declared; APIC's built-in 'default' is never managed here.
+# EVIDENCE: plan-verified 2026-11-30 (tests/fixtures/vpc-domain-policy.yaml); apply + destroy pending.
+resource "aci_vpc_domain_policy" "this" {
+  for_each = local.vpc_domain_policies
+
+  name        = each.value.name
+  dead_intvl  = try(tostring(each.value.peer_dead_interval), null)
+  description = lookup(each.value, "description", null)
+}
+
+# The vPC domain policy is always set (2026-11-30, user's rule): 'default' unless
+# the domain names another. Left unset, APIC resolves to 'default' anyway but the
+# GUI shows an empty field. Changing it is an in-place update (plan-checked
+# 2026-11-30 against the live Leaf101-102_vPC), never a replacement.
 resource "aci_vpc_explicit_protection_group" "this" {
   for_each = local.vpc_domains
 
@@ -2434,6 +2452,10 @@ resource "aci_vpc_explicit_protection_group" "this" {
   switch1                          = tostring(each.value.node1)
   switch2                          = tostring(each.value.node2)
   vpc_explicit_protection_group_id = tostring(each.value.domain_id)
+  vpc_domain_policy = (
+    lookup(each.value, "vpc_domain_policy", "default") == "default" ? "default"
+    : aci_vpc_domain_policy.this[each.value.vpc_domain_policy].name
+  )
 }
 
 # NOT-SETTABLE[NS-02]: only AEP and LACP are wired; CDP/LLDP/link/MCP/STP/storm control/port security are APIC defaults.

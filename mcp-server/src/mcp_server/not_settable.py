@@ -7,6 +7,7 @@ operator expected silently stays at an APIC default -- or, worse, a setting
 that IS stored has no effect because the switch that would enable it is the
 missing one (NS-01, closed 2026-10-15: EPG preferred-group membership did
 nothing until the VRF's preferred group was enabled, which nothing could set).
+NS-05 (vPC domain policy) closed 2026-11-30: always set, 'default' unless named.
 
 One catalogue, one ID per gap. A tool declares the IDs that apply to it
 (`registry.register(..., not_settable=("NS-02",))`) and the agent is told
@@ -50,12 +51,6 @@ NOT_SETTABLE: dict[str, Gap] = {
         "No tool or Terraform resource models aci_lacp_member_policy.",
         "APIC default member policy: priority 32768, normal transmit rate.",
         "create_lacp_member_policy and an override on the PC/vPC group.",
-    ),
-    "NS-05": Gap(
-        "vPC domain policy (peer dead interval)",
-        "aci_vpc_explicit_protection_group's vpc_domain_policy is not set, and aci_vpc_domain_policy is not modelled.",
-        "Every vPC domain uses APIC's 'default' vPC domain policy.",
-        "A vpc_domain_policy field on create/update_vpc_domain backed by aci_vpc_domain_policy.",
     ),
     "NS-06": Gap(
         "Static path deployment immediacy and primary (micro-segmentation) encap",

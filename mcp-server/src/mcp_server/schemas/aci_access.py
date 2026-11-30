@@ -69,15 +69,61 @@ class UpdateLacpPolicyRequest(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# vPC domain
+# vPC domain policy and vPC domain (2026-11-30: the domain's policy is always
+# set -- 'default' unless another one is named)
 # ---------------------------------------------------------------------------
+
+APIC_DEFAULT_VPC_DOMAIN_POLICY = "default"
+_VPC_POLICY_DESC = (
+    "vPC domain policy (Fabric > Access Policies > Policies > Switch > vPC Domain). Omitted = 'default', "
+    "APIC's built-in policy (peer dead interval 200 s), which is then set explicitly. Any other name must "
+    "exist: create it with create_vpc_domain_policy."
+)
+
+
+def _vpc_policy_name(v: str | None) -> str | None:
+    return None if v is None else _validate_aci_name(v)
+
+
+class CreateVpcDomainPolicyRequest(_Named):
+    name: str = Field(description="vPC domain policy name, e.g. 'vPC_Dead_120'. Not 'default': that is APIC's own policy.")
+    peer_dead_interval: int = Field(default=200, ge=5, le=600, description="Seconds a leaf waits for its vPC peer before taking over (APIC default 200).")
+    description: str = ""
+    location: str | None = _LOCATION
+
+    @field_validator("name")
+    @classmethod
+    def _not_default(cls, v: str) -> str:
+        if v == APIC_DEFAULT_VPC_DOMAIN_POLICY:
+            raise ValueError("'default' is APIC's built-in vPC domain policy, not one the platform creates; "
+                             "a vPC domain uses it when no other policy is named")
+        return v
+
+
+class UpdateVpcDomainPolicyRequest(BaseModel):
+    name: str = Field(description="Existing vPC domain policy (one created with create_vpc_domain_policy).")
+    peer_dead_interval: int | None = Field(default=None, ge=5, le=600)
+    description: str | None = None
+    location: str | None = _LOCATION
+
+    @model_validator(mode="after")
+    def _something_changes(self):
+        _require_a_change(self, {"name", "location"})
+        return self
+
 
 class CreateVpcDomainRequest(_Named):
     name: str = Field(description="vPC explicit protection group name, e.g. 'Leaf101_102_vPC'.")
     domain_id: int = Field(ge=1, le=1000, description="Logical vPC domain ID (1-1000), unique in the fabric.")
     node1: int = Field(ge=1, le=4000, description="First leaf node ID.")
     node2: int = Field(ge=1, le=4000, description="Second leaf node ID.")
+    vpc_domain_policy: str | None = Field(default=None, description=_VPC_POLICY_DESC)
     location: str | None = _LOCATION
+
+    @field_validator("vpc_domain_policy")
+    @classmethod
+    def _policy(cls, v: str | None) -> str | None:
+        return _vpc_policy_name(v)
 
     @model_validator(mode="after")
     def _two_leaves(self):
@@ -91,7 +137,15 @@ class UpdateVpcDomainRequest(BaseModel):
     domain_id: int | None = Field(default=None, ge=1, le=1000)
     node1: int | None = Field(default=None, ge=1, le=4000)
     node2: int | None = Field(default=None, ge=1, le=4000)
+    vpc_domain_policy: str | None = Field(default=None, description=(
+        "vPC domain policy to select. Omitted = unchanged. 'default' returns the domain to APIC's built-in "
+        "policy; any other name must exist (create_vpc_domain_policy)."))
     location: str | None = _LOCATION
+
+    @field_validator("vpc_domain_policy")
+    @classmethod
+    def _policy(cls, v: str | None) -> str | None:
+        return _vpc_policy_name(v)
 
     @model_validator(mode="after")
     def _something_changes(self):

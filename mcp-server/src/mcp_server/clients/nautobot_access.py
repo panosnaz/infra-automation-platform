@@ -27,6 +27,7 @@ from mcp_server.clients.nautobot_lifecycle import DEPLOY_NOT_TRIGGERED, _nautobo
 from mcp_server.errors import NautobotError
 
 MGMT_INTERFACE = {"out_of_band": "mgmt0", "in_band": "inband-mgmt"}
+VPC_DEFAULT_POLICY = "default"   # APIC's built-in vPC domain policy (uni/fabric/vpcInst-default)
 _DEPLOY_LOCATION = DEPLOY_NOT_TRIGGERED.format(what="Location (fabric-wide policy)")
 _DEPLOY_IP = DEPLOY_NOT_TRIGGERED.format(what="IP Address (node management)")
 
@@ -137,28 +138,92 @@ class AccessMixin:
                     "an ACI leaf can be in only one vPC pair"
                 )
 
-    def create_vpc_domain(self, location, name, domain_id, node1, node2) -> dict:
+    # vPC domain policy (2026-11-30). A domain is always deployed with a policy:
+    # the one it names, else APIC's built-in 'default'. Only a name other than
+    # 'default' is stored, so a domain without the key IS on 'default'.
+
+    def create_vpc_domain_policy(self, location, name, peer_dead_interval=200, description="") -> dict:
+        if name == VPC_DEFAULT_POLICY:
+            raise NautobotError("'default' is APIC's built-in vPC domain policy; the platform does not create it")
+        entry = {"name": name, "peer_dead_interval": peer_dead_interval}
+        if description:
+            entry["description"] = description
+        with _nautobot_errors(f"vPC domain policy '{name}'"):
+            return self._add_named(location, "vpc_domain_policies", entry, "vPC domain policy")
+
+    def update_vpc_domain_policy(self, location, name, peer_dead_interval=None, description=None) -> dict:
+        with _nautobot_errors(f"vPC domain policy '{name}'"):
+            return self._update_named(location, "vpc_domain_policies", name, "vPC domain policy",
+                                      {"peer_dead_interval": peer_dead_interval, "description": description})
+
+    def _check_vpc_domain_policy(self, fabric: dict, policy: str | None) -> None:
+        if policy and policy != VPC_DEFAULT_POLICY and self._named(fabric, "vpc_domain_policies", policy) is None:
+            known = ", ".join(sorted(p.get("name", "") for p in fabric.get("vpc_domain_policies") or [])) or "none"
+            raise NautobotError(
+                f"vPC domain policy '{policy}' does not exist (known: {known}, plus APIC's 'default') -- "
+                "create it with create_vpc_domain_policy first"
+            )
+
+    def create_vpc_domain(self, location, name, domain_id, node1, node2, vpc_domain_policy=None) -> dict:
         entry = {"name": name, "domain_id": domain_id, "node1": node1, "node2": node2}
+        if vpc_domain_policy and vpc_domain_policy != VPC_DEFAULT_POLICY:
+            entry["vpc_domain_policy"] = vpc_domain_policy
         with _nautobot_errors(f"vPC domain '{name}'"):
             _, _, fabric = self._fabric(location)
             self._check_vpc_domain(fabric, entry, None)
-            return self._add_named(location, "vpc_domains", entry, "vPC domain")
+            self._check_vpc_domain_policy(fabric, vpc_domain_policy)
+            result = self._add_named(location, "vpc_domains", entry, "vPC domain")
+        result["vpc_domain_policy"] = entry.get("vpc_domain_policy", VPC_DEFAULT_POLICY)
+        return result
 
-    def update_vpc_domain(self, location, name, domain_id=None, node1=None, node2=None) -> dict:
-        def _check(fabric, candidate, old):
-            self._check_vpc_domain(fabric, candidate, old)
-            if {candidate["node1"], candidate["node2"]} != {old["node1"], old["node2"]}:
-                # Moving the pair orphans every vPC binding built on the old one.
-                found = refs.fabric_references("vpc_domain", name, {"aci_fabric_policies": fabric},
-                                               self._all_tenants_snapshot())
-                if found:
-                    raise NautobotError(
-                        f"Refusing to change the switches of vPC domain '{name}': {'; '.join(found)}. "
-                        "Unbind those static paths first."
-                    )
+    def update_vpc_domain(self, location, name, domain_id=None, node1=None, node2=None,
+                          vpc_domain_policy=None) -> dict:
+        if vpc_domain_policy is not None:
+            return self._set_vpc_domain_policy(location, name, vpc_domain_policy,
+                                               {"domain_id": domain_id, "node1": node1, "node2": node2})
+        return self._update_vpc_domain(location, name, domain_id, node1, node2)
+
+    def _set_vpc_domain_policy(self, location, name, policy, other_changes) -> dict:
+        """Select a policy, together with any other change in the same write. 'default' removes the key."""
+        with _nautobot_errors(f"vPC domain '{name}'"):
+            location_obj, fields, fabric = self._fabric(location)
+            entry = self._require_named(fabric, "vpc_domains", name, "vPC domain", location_obj)
+            self._check_vpc_domain_policy(fabric, policy)
+            applied = {k: v for k, v in other_changes.items() if v is not None}
+            if applied:
+                self._validate_vpc_domain_update(fabric, name, {**entry, **applied}, entry)
+            before = entry.get("vpc_domain_policy", VPC_DEFAULT_POLICY)
+            entry.update(applied)
+            if policy == VPC_DEFAULT_POLICY:
+                entry.pop("vpc_domain_policy", None)
+            else:
+                entry["vpc_domain_policy"] = policy
+            if before != policy:
+                applied["vpc_domain_policy"] = policy
+            if not applied:
+                raise NautobotError(f"vPC domain '{name}' already uses vPC domain policy '{policy}': nothing to change")
+            location_obj.update({"custom_fields": fields})
+            return {"location": location_obj.name, "vpc_domain": entry, "changed": applied,
+                    "vpc_domain_policy": policy, "deploy": _DEPLOY_LOCATION}
+
+    def _validate_vpc_domain_update(self, fabric, name, candidate, old) -> None:
+        self._check_vpc_domain(fabric, candidate, old)
+        if {candidate["node1"], candidate["node2"]} != {old["node1"], old["node2"]}:
+            # Moving the pair orphans every vPC binding built on the old one.
+            found = refs.fabric_references("vpc_domain", name, {"aci_fabric_policies": fabric},
+                                           self._all_tenants_snapshot())
+            if found:
+                raise NautobotError(
+                    f"Refusing to change the switches of vPC domain '{name}': {'; '.join(found)}. "
+                    "Unbind those static paths first."
+                )
+
+    def _update_vpc_domain(self, location, name, domain_id=None, node1=None, node2=None) -> dict:
         with _nautobot_errors(f"vPC domain '{name}'"):
             return self._update_named(location, "vpc_domains", name, "vPC domain",
-                                      {"domain_id": domain_id, "node1": node1, "node2": node2}, _check)
+                                      {"domain_id": domain_id, "node1": node1, "node2": node2},
+                                      lambda fabric, candidate, old: self._validate_vpc_domain_update(
+                                          fabric, name, candidate, old))
 
     # ------------------------------------------------------------------
     # PC / vPC interface policy group

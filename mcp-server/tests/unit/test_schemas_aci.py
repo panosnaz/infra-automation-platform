@@ -1934,6 +1934,33 @@ def test_vpc_domain_needs_two_different_leaves_and_a_valid_id():
         CreateVpcDomainRequest(name="v", domain_id=1001, node1=101, node2=102)
 
 
+def test_vpc_domain_policy_is_optional_and_defaults_to_none():
+    """Omitted = the APIC 'default' policy; the client and Terraform set it explicitly (2026-11-30)."""
+    assert CreateVpcDomainRequest(name="v", domain_id=1, node1=101, node2=102).vpc_domain_policy is None
+    assert CreateVpcDomainRequest(name="v", domain_id=1, node1=101, node2=102,
+                                  vpc_domain_policy="default").vpc_domain_policy == "default"
+    with pytest.raises(ValidationError, match="not a valid ACI object name"):
+        CreateVpcDomainRequest(name="v", domain_id=1, node1=101, node2=102, vpc_domain_policy="dead 120")
+    # selecting a policy is a change on its own
+    assert UpdateVpcDomainRequest(name="v", vpc_domain_policy="default").vpc_domain_policy == "default"
+
+
+def test_vpc_domain_policy_dead_interval_bounds_and_name():
+    from mcp_server.schemas.aci_access import CreateVpcDomainPolicyRequest, UpdateVpcDomainPolicyRequest
+    assert CreateVpcDomainPolicyRequest(name="vPC_Dead_120").peer_dead_interval == 200
+    CreateVpcDomainPolicyRequest(name="P", peer_dead_interval=5)
+    CreateVpcDomainPolicyRequest(name="P", peer_dead_interval=600)
+    for bad in (4, 601):
+        with pytest.raises(ValidationError):
+            CreateVpcDomainPolicyRequest(name="P", peer_dead_interval=bad)
+    with pytest.raises(ValidationError, match="built-in"):
+        CreateVpcDomainPolicyRequest(name="default")
+    with pytest.raises(ValidationError, match="nothing to update"):
+        UpdateVpcDomainPolicyRequest(name="P")
+    with pytest.raises(ValidationError):
+        UpdateVpcDomainPolicyRequest(name="P", peer_dead_interval=700)
+
+
 def test_pc_vpc_group_bundle_type_is_restricted():
     CreatePcVpcPolicyGroupRequest(name="G", bundle_type="vpc")
     with pytest.raises(ValidationError):

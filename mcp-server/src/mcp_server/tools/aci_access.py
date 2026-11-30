@@ -19,6 +19,7 @@ from mcp_server.schemas.aci_access import (
     CreateLldpInterfacePolicyRequest,
     CreateNodeMgmtAddressRequest,
     CreatePcVpcPolicyGroupRequest,
+    CreateVpcDomainPolicyRequest,
     CreateVpcDomainRequest,
     DeleteNodeMgmtAddressRequest,
     UnbindEpgStaticPathRequest,
@@ -27,6 +28,7 @@ from mcp_server.schemas.aci_access import (
     UpdateLeafInterfacePolicyGroupRequest,
     UpdateNodeMgmtAddressRequest,
     UpdatePcVpcPolicyGroupRequest,
+    UpdateVpcDomainPolicyRequest,
     UpdateVpcDomainRequest,
 )
 from mcp_server.tools.registry import registry
@@ -69,23 +71,46 @@ def update_lacp_policy(request: UpdateLacpPolicyRequest, *, nautobot: NautobotCl
                                        controls=request.controls)
 
 
-# --- vPC domain -----------------------------------------------------------------
+# --- vPC domain policy and vPC domain ---------------------------------------------
+
+@registry.register(
+    name="create_vpc_domain_policy", domain="cisco_aci", schema=CreateVpcDomainPolicyRequest,
+    description="Create a named vPC domain policy (Fabric > Access Policies > Policies > Switch > vPC Domain): "
+                "the peer dead interval a vPC pair uses. Select it with create_vpc_domain or "
+                "update_vpc_domain(vpc_domain_policy=...). Needed only when a pair must NOT use APIC's built-in "
+                "'default' policy (200 s), which every vPC domain gets otherwise.",
+)
+def create_vpc_domain_policy(request: CreateVpcDomainPolicyRequest, *, nautobot: NautobotClient) -> dict:
+    return nautobot.create_vpc_domain_policy(request.location, request.name, request.peer_dead_interval,
+                                             request.description)
+
+
+@registry.register(
+    name="update_vpc_domain_policy", domain="cisco_aci", schema=UpdateVpcDomainPolicyRequest,
+    description="Change a vPC domain policy's peer dead interval or description. Every vPC domain that selects "
+                "it changes with it. APIC's built-in 'default' policy is not managed by the platform.",
+)
+def update_vpc_domain_policy(request: UpdateVpcDomainPolicyRequest, *, nautobot: NautobotClient) -> dict:
+    return nautobot.update_vpc_domain_policy(request.location, request.name, request.peer_dead_interval,
+                                             request.description)
+
 
 @_register("create_vpc_domain", CreateVpcDomainRequest,
            "Pair two leaves into a vPC domain (an explicit VPC protection group, Fabric > Access Policies > "
-           "Policies > Switch > Virtual Port Channel default). Refuses a leaf that is not in the Nautobot fabric "
-           "inventory, a leaf already in another vPC pair, and a domain ID already in use.",
-           not_settable=("NS-05",))
+           "Policies > Switch > Virtual Port Channel default). Its vPC domain policy is always set: 'default' "
+           "unless vpc_domain_policy names another one. Refuses a leaf that is not in the Nautobot fabric "
+           "inventory, a leaf already in another vPC pair, a domain ID already in use, and an unknown policy.")
 def create_vpc_domain(request: CreateVpcDomainRequest, *, nautobot: NautobotClient) -> dict:
-    return nautobot.create_vpc_domain(request.location, request.name, request.domain_id, request.node1, request.node2)
+    return nautobot.create_vpc_domain(request.location, request.name, request.domain_id, request.node1,
+                                      request.node2, request.vpc_domain_policy)
 
 
 @_register("update_vpc_domain", UpdateVpcDomainRequest,
-           "Change a vPC domain's ID or its leaves. Changing the leaves is refused while any EPG is still bound "
-           "to a vPC on the old pair.",
-           not_settable=("NS-05",))
+           "Change a vPC domain's ID, its leaves or its vPC domain policy ('default' returns it to APIC's "
+           "built-in one). Changing the leaves is refused while any EPG is still bound to a vPC on the old pair.")
 def update_vpc_domain(request: UpdateVpcDomainRequest, *, nautobot: NautobotClient) -> dict:
-    return nautobot.update_vpc_domain(request.location, request.name, request.domain_id, request.node1, request.node2)
+    return nautobot.update_vpc_domain(request.location, request.name, request.domain_id, request.node1,
+                                      request.node2, request.vpc_domain_policy)
 
 
 # --- PC / vPC policy group --------------------------------------------------------
