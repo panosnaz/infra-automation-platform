@@ -1402,7 +1402,8 @@ The first try on eth1/40–41 found that **leaf-a eth1/41 is the APIC's own port
 - Plan-verified: fixture `vpc-domain-policy.yaml`, 3 to add; the unnamed pair plans `default`, the named one its 300 s policy. The first apply, with 120 s, was refused by the APIC ("deadIntvl out of range"; probing showed 200-600), so the schema was corrected from 5-600.
 - An import + plan of the live `Leaf101-102_vPC` in a throwaway local state: **in-place update**, no replacement, so deploying it does not tear down the vPC pair.
 - **Live-verified apply + destroy (fixture):** 3 added, read back `tnVpcInstPolName` `default` on the unnamed pair and `zz-vpcpol-dead300` (deadIntvl 300) on the named one, both formed; 3 destroyed. Faults 1080 → 1082 → 1080: two F0749 "Both Nodes in VPC Not in Fabric" from the fixture's non-existent switches 903–906, gone with the destroy.
-- **Not yet:** the tools over MCP (the VM's MCP server needs rebuilding); the lab pipeline, whose plan should show exactly one in-place change on `Leaf101-102_vPC`.
+- **Live-verified over MCP** on the lab VM after the MCP server rebuild: 16/16 checks with a throwaway policy `zz-vpcpol-mcp` (create, update, select on `Leaf101-102_vPC`, back to `default` removes the key, delete refused while selected, four refusals writing nothing, fabric intent identical at the end). One finding: the input schema the server advertises carries types and defaults only, not ranges or field descriptions (platform-wide, not specific to these tools), so the 200–600 s range is in the tool descriptions.
+- **Not yet:** the lab pipeline, whose plan should show exactly one in-place change on `Leaf101-102_vPC`.
 
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 

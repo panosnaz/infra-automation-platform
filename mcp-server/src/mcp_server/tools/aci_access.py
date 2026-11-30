@@ -73,12 +73,26 @@ def update_lacp_policy(request: UpdateLacpPolicyRequest, *, nautobot: NautobotCl
 
 # --- vPC domain policy and vPC domain ---------------------------------------------
 
+_LIVE_VPCPOL = (
+    "2026-11-30. Over the real MCP protocol against live Nautobot on the lab VM (16/16 checks, throwaway "
+    "policy zz-vpcpol-mcp): created (300 s) and updated (400 s, description kept), each read back via "
+    "get_fabric_intent; selected on Leaf101-102_vPC with update_vpc_domain and returned to 'default', which "
+    "removed the key; deleting it refused while selected, then deleted; refusals ('default' as a name, 120 s, "
+    "an unknown policy, 'default' on a domain already on it) wrote nothing; the fabric intent ended identical. "
+    "Terraform: fixture vpc-domain-policy.yaml applied and destroyed against the lab APIC (tnVpcInstPolName "
+    "'default' stored on the unnamed pair, the named pair on its 300 s policy, both formed; faults unchanged "
+    "after the destroy)."
+)
+
+
 @registry.register(
     name="create_vpc_domain_policy", domain="cisco_aci", schema=CreateVpcDomainPolicyRequest,
     description="Create a named vPC domain policy (Fabric > Access Policies > Policies > Switch > vPC Domain): "
-                "the peer dead interval a vPC pair uses. Select it with create_vpc_domain or "
-                "update_vpc_domain(vpc_domain_policy=...). Needed only when a pair must NOT use APIC's built-in "
-                "'default' policy (200 s), which every vPC domain gets otherwise.",
+                "the peer dead interval a vPC pair uses, 200-600 seconds (the APIC refuses less than its default, "
+                "200). Select it with create_vpc_domain or update_vpc_domain(vpc_domain_policy=...). Needed only "
+                "when a pair must NOT use APIC's built-in 'default' policy (200 s), which every vPC domain gets "
+                "otherwise. The name 'default' is refused.",
+    evidence="live-verified", evidence_note=_LIVE_VPCPOL,
 )
 def create_vpc_domain_policy(request: CreateVpcDomainPolicyRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.create_vpc_domain_policy(request.location, request.name, request.peer_dead_interval,
@@ -87,8 +101,10 @@ def create_vpc_domain_policy(request: CreateVpcDomainPolicyRequest, *, nautobot:
 
 @registry.register(
     name="update_vpc_domain_policy", domain="cisco_aci", schema=UpdateVpcDomainPolicyRequest,
-    description="Change a vPC domain policy's peer dead interval or description. Every vPC domain that selects "
-                "it changes with it. APIC's built-in 'default' policy is not managed by the platform.",
+    description="Change a vPC domain policy's peer dead interval (200-600 seconds) or description. Every vPC "
+                "domain that selects it changes with it. APIC's built-in 'default' policy is not managed by the "
+                "platform.",
+    evidence="live-verified", evidence_note=_LIVE_VPCPOL,
 )
 def update_vpc_domain_policy(request: UpdateVpcDomainPolicyRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.update_vpc_domain_policy(request.location, request.name, request.peer_dead_interval,

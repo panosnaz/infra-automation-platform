@@ -272,14 +272,18 @@ def test_live_verified_tools_match_the_documented_count():
     153 -> 155 and unit-tested 29 -> 31 on 2026-11-30: create_vpc_domain_policy
     and update_vpc_domain_policy. A vPC domain's policy is now always set --
     'default' unless one is named (NS-05 closed).
+
+    Live 124 -> 126 and unit-tested 31 -> 29 the same day: both called over
+    the real MCP protocol on the lab VM (16/16 checks, throwaway policy), and
+    the Terraform behind them applied and destroyed against the APIC.
     """
     import mcp_server.tools.aci  # noqa: F401
     import mcp_server.tools.evpn  # noqa: F401
     import mcp_server.tools.generic  # noqa: F401
     from mcp_server.tools.registry import registry
 
-    assert len(registry.by_evidence("live-verified")) == 124
-    assert len(registry.by_evidence("unit-tested")) == 31
+    assert len(registry.by_evidence("live-verified")) == 126
+    assert len(registry.by_evidence("unit-tested")) == 29
     assert len(registry.catalogue()) == 155
 
 
