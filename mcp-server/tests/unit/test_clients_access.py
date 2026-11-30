@@ -464,3 +464,78 @@ def test_create_concrete_device_sends_a_new_object_not_the_edited_original(lab):
     stored = lab.tenant.updates[-1]["custom_fields"]["aci_l4l7_services"]["devices"][0]
     assert stored["concrete_devices"][0]["name"] == "FW_concrete"
     assert stored["logical_interfaces"][0]["concrete_interfaces"] == ["FW_concrete/c_db"]
+
+
+# --- PC/vPC CDP / LLDP and APIC built-in policies (2026-11-30) ------------------------------
+
+def test_a_pc_vpc_group_selects_cdp_lldp_and_a_built_in_port_channel_policy(lab):
+    """Server_IPG, user's request 2026-11-30: Enable_CDP, Enable_LLDP and APIC's system-static-on."""
+    lab.client.create_cdp_interface_policy(None, "Enable_CDP", "enabled")
+    lab.client.create_lldp_interface_policy(None, "Enable_LLDP", "enabled", "enabled")
+    result = lab.client.create_pc_vpc_policy_group(None, "Server_IPG", "vpc", aep="AEP1", lacp_policy="system-static-on",
+                                                   cdp_policy="Enable_CDP", lldp_policy="Enable_LLDP")
+    assert _fabric(lab)["pc_vpc_policy_groups"] == [
+        {"name": "Server_IPG", "bundle_type": "vpc", "aep": "AEP1", "lacp_policy": "system-static-on",
+         "cdp_policy": "Enable_CDP", "lldp_policy": "Enable_LLDP"}
+    ]
+    assert "lacp_policies" not in _fabric(lab), "a built-in policy is never declared"
+    assert "warning" not in result
+
+
+def test_a_pc_vpc_group_without_policies_stores_no_keys_and_warns_about_static_default(lab):
+    """No key = 'default', which main.tf sets explicitly."""
+    result = lab.client.create_pc_vpc_policy_group(None, "G", "vpc", aep="AEP1", lacp_policy="default",
+                                                   cdp_policy="default")
+    assert _fabric(lab)["pc_vpc_policy_groups"] == [{"name": "G", "bundle_type": "vpc", "aep": "AEP1"}]
+    assert "'default'" in result["warning"] and "static" in result["warning"]
+
+
+@pytest.mark.parametrize("kwargs,message", [
+    ({"cdp_policy": "Nope"}, "CDP interface policy 'Nope' does not exist"),
+    ({"lldp_policy": "Nope"}, "LLDP interface policy 'Nope' does not exist"),
+    ({"lacp_policy": "system-nope"}, "LACP policy 'system-nope' does not exist"),
+])
+def test_a_pc_vpc_group_refuses_an_unknown_policy_and_writes_nothing(lab, kwargs, message):
+    before = copy.deepcopy(_fabric(lab))
+    with pytest.raises(NautobotError, match=message):
+        lab.client.create_pc_vpc_policy_group(None, "G", "vpc", aep="AEP1", **kwargs)
+    assert _fabric(lab) == before
+
+
+def test_updating_a_pc_vpc_group_switches_to_a_built_in_and_back_to_default(lab):
+    _vpc_ready(lab)
+    lab.client.create_cdp_interface_policy(None, "Enable_CDP", "enabled")
+    result = lab.client.update_pc_vpc_policy_group(None, "Srv1_vPC", lacp_policy="system-static-on", cdp_policy="Enable_CDP")
+    assert result["changed"] == {"lacp_policy": "system-static-on", "cdp_policy": "Enable_CDP"}
+    group = next(g for g in _fabric(lab)["pc_vpc_policy_groups"] if g["name"] == "Srv1_vPC")
+    assert group == {"name": "Srv1_vPC", "bundle_type": "vpc", "aep": "AEP1", "lacp_policy": "system-static-on",
+                     "cdp_policy": "Enable_CDP"}
+    result = lab.client.update_pc_vpc_policy_group(None, "Srv1_vPC", lacp_policy="default", cdp_policy="")
+    assert result["changed"] == {"lacp_policy": "default", "cdp_policy": "default"}
+    group = next(g for g in _fabric(lab)["pc_vpc_policy_groups"] if g["name"] == "Srv1_vPC")
+    assert group == {"name": "Srv1_vPC", "bundle_type": "vpc", "aep": "AEP1"}
+
+
+def test_an_update_that_changes_nothing_is_refused(lab):
+    _vpc_ready(lab)
+    with pytest.raises(NautobotError, match="nothing to change"):
+        lab.client.update_pc_vpc_policy_group(None, "Srv2_PC", lldp_policy="default")
+    with pytest.raises(NautobotError, match="nothing to change"):
+        lab.client.update_leaf_interface_policy_group(None, "Access_IPG", cdp_policy="default")
+
+
+def test_an_access_port_group_selects_a_built_in_policy_without_declaring_it(lab):
+    lab.client.update_leaf_interface_policy_group(None, "Access_IPG", cdp_policy="system-cdp-enabled")
+    assert _fabric(lab)["leaf_interface_policy_groups"] == [
+        {"name": "Access_IPG", "aep": "AEP1", "cdp_policy": "system-cdp-enabled"}
+    ]
+    assert "cdp_interface_policies" not in _fabric(lab)
+    lab.client.update_leaf_interface_policy_group(None, "Access_IPG", cdp_policy="default")
+    assert _fabric(lab)["leaf_interface_policy_groups"] == [{"name": "Access_IPG", "aep": "AEP1"}]
+
+
+def test_a_cdp_policy_selected_by_a_pc_vpc_group_cannot_be_deleted(lab):
+    lab.client.create_cdp_interface_policy(None, "Enable_CDP", "enabled")
+    lab.client.create_pc_vpc_policy_group(None, "G", "vpc", aep="AEP1", cdp_policy="Enable_CDP")
+    with pytest.raises(NautobotError, match="PC/vPC policy group 'G' uses this CDP policy"):
+        lab.client.delete_fabric_object("cdp_interface_policy", "Enable_CDP")

@@ -14,6 +14,7 @@ from __future__ import annotations
 import pytest
 
 from generator.transformer import (
+    APIC_BUILTIN_POLICIES,
     FabricInventoryError,
     PolicyReferenceError,
     build_netascode_yaml,
@@ -2433,3 +2434,51 @@ def test_l4l7_concrete_interface_on_a_known_vpc_pair_is_accepted():
         "name": "FW", "concrete_devices": [{"name": "c", "interfaces": [
             {"name": "i", "path_type": "vpc", "node_id": 101, "node_id2": 102, "policy_group": "g"}]}]}]}}}]
     build_netascode_yaml(tenants=tenants, prefixes=[], devices=[_device("leaf-a", 101, "leaf"), _device("leaf-b", 102, "leaf")])
+
+
+# PC/vPC CDP / LLDP and APIC built-in interface policies (2026-11-30).
+
+_SERVER_IPG = {"name": "Server_IPG", "bundle_type": "vpc", "aep": "AEP1", "lacp_policy": "system-static-on",
+               "cdp_policy": "Enable_CDP", "lldp_policy": "Enable_LLDP"}
+
+
+def test_a_pc_vpc_group_passes_its_cdp_lldp_and_built_in_lacp_policy_through():
+    access = _build(extra={
+        "cdp_interface_policies": [{"name": "Enable_CDP", "admin_state": "enabled"}],
+        "lldp_interface_policies": [{"name": "Enable_LLDP", "receive_state": "enabled", "transmit_state": "enabled"}],
+        "pc_vpc_policy_groups": [_SERVER_IPG],
+        "access_port_profiles": [],
+    })["apic"]["access_policies"]
+    assert access["pc_vpc_policy_groups"] == [_SERVER_IPG]
+
+
+def test_pc_vpc_cdp_lldp_keys_are_absent_when_unset():
+    """The negative case: a group on 'default' carries no key (Terraform sets 'default')."""
+    for group in _build()["apic"]["access_policies"]["pc_vpc_policy_groups"]:
+        assert "cdp_policy" not in group and "lldp_policy" not in group
+
+
+def test_every_apic_built_in_policy_needs_no_declaration():
+    groups = [{"name": f"G{i}", "bundle_type": "vpc", "lacp_policy": lacp, "cdp_policy": cdp, "lldp_policy": lldp}
+              for i, (lacp, cdp, lldp) in enumerate(zip(APIC_BUILTIN_POLICIES["lacp"],
+                                                        APIC_BUILTIN_POLICIES["cdp"] * 2,
+                                                        APIC_BUILTIN_POLICIES["lldp"] * 2))]
+    _build(extra={"pc_vpc_policy_groups": groups, "access_port_profiles": [],
+                  "leaf_interface_policy_groups": [{"name": "Acc", "cdp_policy": "system-cdp-enabled",
+                                                    "lldp_policy": "default"}]})  # nothing raised
+
+
+@pytest.mark.parametrize("patch,message", [
+    ({"pc_vpc_policy_groups": [{"name": "G", "bundle_type": "vpc", "cdp_policy": "Ghost"}], "access_port_profiles": []},
+     "PC/vPC policy group 'G' uses undeclared CDP interface policy 'Ghost'"),
+    ({"pc_vpc_policy_groups": [{"name": "G", "bundle_type": "vpc", "lldp_policy": "Ghost"}], "access_port_profiles": []},
+     "PC/vPC policy group 'G' uses undeclared LLDP interface policy 'Ghost'"),
+    ({"pc_vpc_policy_groups": [{"name": "G", "bundle_type": "vpc", "lacp_policy": "system-ghost"}],
+      "access_port_profiles": []}, "undeclared LACP policy 'system-ghost'"),
+    ({"lacp_policies": [{"name": "system-static-on", "mode": "off"}]}, "LACP policy 'system-static-on' is one of APIC's built-in"),
+    ({"cdp_interface_policies": [{"name": "default"}]}, "CDP interface policy 'default' is one of APIC's built-in"),
+    ({"lldp_interface_policies": [{"name": "system-lldp-enabled"}]}, "LLDP interface policy 'system-lldp-enabled' is one"),
+])
+def test_interface_policy_references_and_built_in_names_are_checked(patch, message):
+    with pytest.raises(PolicyReferenceError, match=message):
+        _build(extra=patch)

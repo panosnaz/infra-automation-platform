@@ -309,9 +309,11 @@ def access_policies(delta, unsupported, old_apic, new_apic):
            lambda x: {k: x[k] for k in ("mode", "min_links", "max_links") if k in x})
     simple("vpc_domains", "vpc_domain", {"name", "domain_id", "node1", "node2", "vpc_domain_policy"},
            lambda x: {k: x[k] for k in ("domain_id", "node1", "node2", "vpc_domain_policy") if k in x})
-    bundles = simple("pc_vpc_policy_groups", "bundle", {"name", "bundle_type", "aep", "lacp_policy", "description"},
+    bundles = simple("pc_vpc_policy_groups", "bundle",
+                     {"name", "bundle_type", "aep", "lacp_policy", "cdp_policy", "lldp_policy", "description"},
                      lambda x: {"lag_type": "node" if x["bundle_type"] == "vpc" else "link",
-                                **{k: x[k] for k in ("aep", "lacp_policy", "description") if k in x}})
+                                **{k: x[k] for k in ("aep", "lacp_policy", "cdp_policy", "lldp_policy", "description")
+                                   if k in x}})
 
     def interface_type(policy_group):
         b = bundles.get(policy_group)

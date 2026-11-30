@@ -1452,6 +1452,20 @@ def _validate_fabric_references(data: dict[str, Any]) -> None:
         raise PolicyReferenceError("Fabric policy references do not resolve:\n" + "\n".join(f"  - {p}" for p in problems))
 
 
+# APIC's own interface policies (2026-11-30): always present, never declared. A policy
+# group may name one without a declaration; declaring one would make Terraform own (and
+# on a destroy delete) an APIC system object. Same lists as mcp_server/apic_builtins.py
+# and main.tf's local.apic_builtin_policies -- the unit tests pin all three.
+APIC_BUILTIN_POLICIES = {
+    "lacp": ("default", "system-static-on", "system-lacp-active", "system-lacp-passive",
+             "system-mac-pinning", "system-mac-pinning-physical-nic-load"),
+    "cdp": ("default", "system-cdp-enabled", "system-cdp-disabled"),
+    "lldp": ("default", "system-lldp-enabled", "system-lldp-disabled"),
+}
+_POLICY_LISTS = {"lacp": "lacp_policies", "cdp": "cdp_interface_policies", "lldp": "lldp_interface_policies"}
+_POLICY_LABELS = {"lacp": "LACP", "cdp": "CDP interface", "lldp": "LLDP interface"}
+
+
 def _validate_access_references(data: dict[str, Any]) -> None:
     """Port-channel / vPC / management references must resolve (2026-10-12).
 
@@ -1466,27 +1480,37 @@ def _validate_access_references(data: dict[str, Any]) -> None:
     problems: list[str] = []
 
     aeps = {a.get("name") for a in access.get("aeps", [])}
-    lacps = {p.get("name") for p in access.get("lacp_policies", [])}
     access_groups = {g.get("name") for g in access.get("leaf_interface_policy_groups", [])}
     bundles = {g.get("name"): g for g in access.get("pc_vpc_policy_groups", [])}
 
     for name in sorted(access_groups & set(bundles)):
         problems.append(f"'{name}' is both an access-port and a PC/vPC policy group -- selectors resolve groups by name")
-    # Named CDP / LLDP policies (2026-10-30). An unresolved name would leave
-    # the relation on the APIC default with no error anywhere.
+    # Named CDP / LLDP / LACP policies (2026-10-30; built-ins and PC/vPC CDP/LLDP
+    # 2026-11-30). An unresolved name would leave the relation unresolved with no
+    # error anywhere; an APIC built-in name needs no declaration and must have none.
+    declared_policies = {k: {p.get("name") for p in access.get(lst, [])} for k, lst in _POLICY_LISTS.items()}
+    for key, names in declared_policies.items():
+        for name in sorted(names & set(APIC_BUILTIN_POLICIES[key])):
+            problems.append(f"{_POLICY_LABELS[key]} policy '{name}' is one of APIC's built-in ones and must not be declared")
+
+    def _undeclared(key: str, ref) -> bool:
+        return bool(ref) and ref not in declared_policies[key] and ref not in APIC_BUILTIN_POLICIES[key]
+
     for key, label in (("cdp", "CDP"), ("lldp", "LLDP")):
-        declared = {p.get("name") for p in access.get(f"{key}_interface_policies", [])}
         for group in access.get("leaf_interface_policy_groups", []):
             ref = group.get(f"{key}_policy")
-            if ref and ref not in declared:
+            if _undeclared(key, ref):
                 problems.append(f"leaf interface policy group '{group.get('name')}' uses undeclared {label} interface policy '{ref}'")
             if ref and (group.get("policies") or {}).get(key) is not None:
                 problems.append(f"leaf interface policy group '{group.get('name')}' has both a named {label} policy and an inline one")
     for name, group in bundles.items():
         if group.get("aep") and group["aep"] not in aeps:
             problems.append(f"PC/vPC policy group '{name}' uses undeclared AEP '{group['aep']}'")
-        if group.get("lacp_policy") and group["lacp_policy"] not in lacps:
+        if _undeclared("lacp", group.get("lacp_policy")):
             problems.append(f"PC/vPC policy group '{name}' uses undeclared LACP policy '{group['lacp_policy']}'")
+        for key, label in (("cdp", "CDP"), ("lldp", "LLDP")):
+            if _undeclared(key, group.get(f"{key}_policy")):
+                problems.append(f"PC/vPC policy group '{name}' uses undeclared {label} interface policy '{group[key + '_policy']}'")
 
     selectors = [(s.get("name"), s.get("policy_group")) for s in access.get("interface_selectors", [])]
     for profile in access.get("access_port_profiles", []):

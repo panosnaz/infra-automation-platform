@@ -597,6 +597,19 @@ locals {
   cdp_interface_policies  = { for p in lookup(lookup(local.nac.apic, "access_policies", {}), "cdp_interface_policies", []) : p.name => p }
   lldp_interface_policies = { for p in lookup(lookup(local.nac.apic, "access_policies", {}), "lldp_interface_policies", []) : p.name => p }
 
+  # APIC's own interface policies (2026-11-30): always present, never declared or
+  # managed here, selected by DN. The same lists are in mcp_server/apic_builtins.py
+  # and the generator's APIC_BUILTIN_POLICIES; their unit tests pin all three.
+  # A policy group's CDP, LLDP and port-channel relations are always set: the
+  # policy it names, else 'default' (user's rule: the GUI must not show an empty
+  # field). Left unset, APIC resolves them to 'default' anyway (stateQual
+  # default-target) but stores no name.
+  apic_builtin_policies = {
+    lacp = ["default", "system-static-on", "system-lacp-active", "system-lacp-passive", "system-mac-pinning", "system-mac-pinning-physical-nic-load"]
+    cdp  = ["default", "system-cdp-enabled", "system-cdp-disabled"]
+    lldp = ["default", "system-lldp-enabled", "system-lldp-disabled"]
+  }
+
   ipg_cdp_policies = {
     for g in lookup(lookup(local.nac.apic, "access_policies", {}), "leaf_interface_policy_groups", []) :
     g.name => merge(lookup(g, "policies", {}).cdp, { ipg_name = g.name })
@@ -2395,13 +2408,22 @@ resource "aci_leaf_access_port_policy_group" "this" {
     ? aci_attachable_access_entity_profile.this[each.value.aep].id
     : null
   )
+  # Named policy, else the inline `policies` one, else 'default' -- never unset (2026-11-30).
   relation_infra_rs_cdp_if_pol = (
-    lookup(each.value, "cdp_policy", null) != null ? aci_cdp_interface_policy.named[each.value.cdp_policy].id
-    : lookup(local.ipg_cdp_policies, each.key, null) != null ? aci_cdp_interface_policy.this[each.key].id : null
+    lookup(each.value, "cdp_policy", null) != null ? (
+      contains(local.apic_builtin_policies.cdp, each.value.cdp_policy) ? "uni/infra/cdpIfP-${each.value.cdp_policy}"
+      : aci_cdp_interface_policy.named[each.value.cdp_policy].id
+    )
+    : lookup(local.ipg_cdp_policies, each.key, null) != null ? aci_cdp_interface_policy.this[each.key].id
+    : "uni/infra/cdpIfP-default"
   )
   relation_infra_rs_lldp_if_pol = (
-    lookup(each.value, "lldp_policy", null) != null ? aci_lldp_interface_policy.named[each.value.lldp_policy].id
-    : lookup(local.ipg_lldp_policies, each.key, null) != null ? aci_lldp_interface_policy.this[each.key].id : null
+    lookup(each.value, "lldp_policy", null) != null ? (
+      contains(local.apic_builtin_policies.lldp, each.value.lldp_policy) ? "uni/infra/lldpIfP-${each.value.lldp_policy}"
+      : aci_lldp_interface_policy.named[each.value.lldp_policy].id
+    )
+    : lookup(local.ipg_lldp_policies, each.key, null) != null ? aci_lldp_interface_policy.this[each.key].id
+    : "uni/infra/lldpIfP-default"
   )
   relation_infra_rs_l2_if_pol            = lookup(local.ipg_link_policies, each.key, null) != null ? aci_link_level_interface_policy.this[each.key].id : null
   relation_infra_rs_stp_if_pol           = lookup(local.ipg_stp_policies, each.key, null) != null ? aci_spanning_tree_interface_policy.this[each.key].id : null
@@ -2459,7 +2481,9 @@ resource "aci_vpc_explicit_protection_group" "this" {
   )
 }
 
-# NOT-SETTABLE[NS-02]: only AEP and LACP are wired; CDP/LLDP/link/MCP/STP/storm control/port security are APIC defaults.
+# NOT-SETTABLE[NS-02]: AEP, LACP, CDP and LLDP are wired; link/MCP/STP/storm control/port security stay APIC defaults, unset.
+# The port-channel, CDP and LLDP relations are always set (2026-11-30): the policy
+# named -- declared here, or one of APIC's built-in ones -- else 'default'.
 resource "aci_leaf_access_bundle_policy_group" "this" {
   for_each = local.pc_vpc_policy_groups
 
@@ -2474,9 +2498,19 @@ resource "aci_leaf_access_bundle_policy_group" "this" {
     : null
   )
   relation_infra_rs_lacp_pol = (
-    lookup(each.value, "lacp_policy", null) != null
-    ? aci_lacp_policy.this[each.value.lacp_policy].id
-    : null
+    contains(local.apic_builtin_policies.lacp, lookup(each.value, "lacp_policy", "default"))
+    ? "uni/infra/lacplagp-${lookup(each.value, "lacp_policy", "default")}"
+    : aci_lacp_policy.this[each.value.lacp_policy].id
+  )
+  relation_infra_rs_cdp_if_pol = (
+    contains(local.apic_builtin_policies.cdp, lookup(each.value, "cdp_policy", "default"))
+    ? "uni/infra/cdpIfP-${lookup(each.value, "cdp_policy", "default")}"
+    : aci_cdp_interface_policy.named[each.value.cdp_policy].id
+  )
+  relation_infra_rs_lldp_if_pol = (
+    contains(local.apic_builtin_policies.lldp, lookup(each.value, "lldp_policy", "default"))
+    ? "uni/infra/lldpIfP-${lookup(each.value, "lldp_policy", "default")}"
+    : aci_lldp_interface_policy.named[each.value.lldp_policy].id
   )
 }
 

@@ -1,0 +1,33 @@
+# Policy-group interface policies (2026-11-30): a group's port-channel, CDP and LLDP
+# relations are always set -- the policy named (declared, or one of APIC's built-in
+# ones), else 'default'.
+#
+# Throwaway objects only, all prefixed zz-ifpol-: three named policies and three policy
+# groups with no selector, so no port and no switch uses them. Fabric-wide only: applying it
+# touches nothing that exists. APIC's built-in policies are referenced, never declared.
+#
+# What it proves (read back tnLacpLagPolName / tnCdpIfPolName / tnLldpIfPolName):
+#   zz-ifpol-vpc-builtin  -> system-static-on, system-cdp-enabled, default (unset in intent)
+#   zz-ifpol-pc-named     -> zz-ifpol-lacp, zz-ifpol-cdp, zz-ifpol-lldp
+#   zz-ifpol-access       -> (access-port group) CDP default, LLDP default, both unset in intent
+#
+# EVIDENCE: live-verified 2026-11-30 in an isolated local state (plan 6 to add; apply 6 added; destroy
+# 6 destroyed): every relation read back from the APIC with the name above, formed/none (a stored
+# name, not a default-target); faults 1080 -> 1080 -> 1080, none on zz-ifpol objects; after the
+# destroy the built-in policies used (system-static-on, system-cdp-enabled, the defaults) still exist.
+# Never the lab's own state: this fixture as config would plan to destroy everything else.
+apic:
+  tenants: []   # fabric-wide only; the module expects the key
+  access_policies:
+    lacp_policies:
+      - {name: zz-ifpol-lacp, mode: active}
+    cdp_interface_policies:
+      - {name: zz-ifpol-cdp, admin_state: enabled}
+    lldp_interface_policies:
+      - {name: zz-ifpol-lldp, receive_state: enabled, transmit_state: disabled}
+    pc_vpc_policy_groups:
+      - {name: zz-ifpol-vpc-builtin, bundle_type: vpc, lacp_policy: system-static-on, cdp_policy: system-cdp-enabled}
+      - {name: zz-ifpol-pc-named, bundle_type: port_channel, lacp_policy: zz-ifpol-lacp, cdp_policy: zz-ifpol-cdp,
+         lldp_policy: zz-ifpol-lldp}
+    leaf_interface_policy_groups:
+      - {name: zz-ifpol-access}

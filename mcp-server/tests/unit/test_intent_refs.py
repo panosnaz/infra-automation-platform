@@ -381,3 +381,17 @@ def test_cdp_and_lldp_policy_references_are_found(kind, key):
     cf = {"aci_fabric_policies": {"leaf_interface_policy_groups": [{"name": "ExtL3_IPG", key: "P"}, {"name": "Other"}]}}
     assert r.fabric_references(kind, "P", cf) == [f"leaf interface policy group 'ExtL3_IPG' uses this {kind.split('_')[0].upper()} policy"]
     assert r.fabric_references(kind, "Unused", cf) == []
+
+
+def test_cdp_and_lldp_policies_are_referenced_by_pc_vpc_groups_too():
+    """2026-11-30: a PC/vPC policy group can select CDP / LLDP policies."""
+    cf = {"aci_fabric_policies": {
+        "cdp_interface_policies": [{"name": "Enable_CDP"}], "lldp_interface_policies": [{"name": "Enable_LLDP"}],
+        "pc_vpc_policy_groups": [{"name": "Server_IPG", "bundle_type": "vpc", "cdp_policy": "Enable_CDP",
+                                  "lldp_policy": "Enable_LLDP"}],
+    }}
+    assert r.fabric_references("cdp_interface_policy", "Enable_CDP", cf, []) == [
+        "PC/vPC policy group 'Server_IPG' uses this CDP policy"]
+    assert r.fabric_references("lldp_interface_policy", "Enable_LLDP", cf, []) == [
+        "PC/vPC policy group 'Server_IPG' uses this LLDP policy"]
+    assert r.fabric_references("cdp_interface_policy", "Other", cf, []) == []

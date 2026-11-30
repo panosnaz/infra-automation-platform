@@ -78,3 +78,27 @@ def test_a_named_vpc_domain_policy_sets_its_dead_interval_and_description():
     body = _resource_body("aci_vpc_domain_policy.this")
     assert re.search(r"^\s*dead_intvl\s*=.*peer_dead_interval", body, re.M)
     assert re.search(r"^\s*description\s*=", body, re.M)
+
+
+def test_a_pc_vpc_group_always_sets_its_lacp_cdp_and_lldp_policy():
+    """2026-11-30, the user's rule: each slot is the policy named -- declared, or one of APIC's
+    built-in ones, by DN -- else 'default'. Never null, which would leave the GUI field empty."""
+    body = _resource_body("aci_leaf_access_bundle_policy_group.this")
+    for kind, dn, resource in (("lacp", "lacplagp", "aci_lacp_policy.this"),
+                               ("cdp", "cdpIfP", "aci_cdp_interface_policy.named"),
+                               ("lldp", "lldpIfP", "aci_lldp_interface_policy.named")):
+        attr = {"lacp": "relation_infra_rs_lacp_pol", "cdp": "relation_infra_rs_cdp_if_pol",
+                "lldp": "relation_infra_rs_lldp_if_pol"}[kind]
+        block = re.search(rf"^\s*{attr}\s*=\s*\((.*?)^\s*\)", body, re.S | re.M)
+        assert block, f"{attr} is never assigned"
+        text = block.group(1)
+        assert f'lookup(each.value, "{kind}_policy", "default")' in text, attr
+        assert f"local.apic_builtin_policies.{kind}" in text and f'"uni/infra/{dn}-$' in text, attr
+        assert f"{resource}[each.value.{kind}_policy]" in text, attr
+        assert "null" not in text, f"{attr} can still be left unset"
+
+
+def test_an_access_port_group_falls_back_to_default_cdp_and_lldp():
+    body = _resource_body("aci_leaf_access_port_policy_group.this")
+    assert '"uni/infra/cdpIfP-default"' in body and '"uni/infra/lldpIfP-default"' in body
+    assert "local.apic_builtin_policies.cdp" in body and "local.apic_builtin_policies.lldp" in body

@@ -13,6 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from mcp_server import apic_builtins
 from mcp_server.schemas.aci import _validate_aci_name
 
 LacpMode = Literal["active", "passive", "off", "mac-pin", "mac-pin-nicload", "explicit-failover"]
@@ -46,6 +47,11 @@ class CreateLacpPolicyRequest(_Named):
     max_links: int | None = Field(default=None, ge=1, le=16, description="Maximum active links. ACI default: 16.")
     controls: list[LacpControl] | None = Field(default=None, description="LACP control flags. ACI default: fast-sel-hot-stdby, graceful-conv, susp-individual.")
     location: str | None = _LOCATION
+
+    @field_validator("name")
+    @classmethod
+    def _not_builtin(cls, v: str) -> str:
+        return apic_builtins.refuse_builtin_name("lacp", v)
 
     @model_validator(mode="after")
     def _links(self):
@@ -159,11 +165,25 @@ class UpdateVpcDomainRequest(BaseModel):
 # PC / vPC interface policy group
 # ---------------------------------------------------------------------------
 
+_BUILTINS = "APIC's built-in policies ({}) need no create call."
+_BUNDLE_LACP = ("Port-channel (LACP) policy: one created with create_lacp_policy, or an APIC built-in one, e.g. "
+                "'system-static-on' (static channel, mode on), 'system-lacp-active'. Omitted = 'default' (mode off, "
+                "static), always set explicitly. " + _BUILTINS.format(", ".join(apic_builtins.LACP)))
+_GROUP_CDP = ("CDP interface policy: one created with create_cdp_interface_policy, or an APIC built-in one. Omitted = "
+              "'default' (CDP disabled), always set explicitly. " + _BUILTINS.format(", ".join(apic_builtins.CDP)))
+_GROUP_LLDP = ("LLDP interface policy: one created with create_lldp_interface_policy, or an APIC built-in one. "
+               "Omitted = 'default' (LLDP receive and transmit enabled), always set explicitly. "
+               + _BUILTINS.format(", ".join(apic_builtins.LLDP)))
+_BACK_TO_DEFAULT = " On an update, 'default' (or an empty string) returns the slot to APIC's 'default' policy."
+
+
 class CreatePcVpcPolicyGroupRequest(_Named):
     name: str = Field(description="Policy group name. Must not clash with an access-port policy group.")
     bundle_type: Literal["port_channel", "vpc"] = Field(description="'port_channel' (one leaf) or 'vpc' (two leaves).")
     aep: str | None = Field(default=None, description="Existing AEP -- what lets the bundle carry EPG VLANs.")
-    lacp_policy: str | None = Field(default=None, description="Existing LACP policy. Omitted = APIC default, mode 'off' (static).")
+    lacp_policy: str | None = Field(default=None, description=_BUNDLE_LACP)
+    cdp_policy: str | None = Field(default=None, description=_GROUP_CDP)
+    lldp_policy: str | None = Field(default=None, description=_GROUP_LLDP)
     description: str = ""
     location: str | None = _LOCATION
 
@@ -171,7 +191,9 @@ class CreatePcVpcPolicyGroupRequest(_Named):
 class UpdatePcVpcPolicyGroupRequest(BaseModel):
     name: str = Field(description="Existing PC/vPC policy group. Its bundle type cannot change -- bindings depend on it.")
     aep: str | None = None
-    lacp_policy: str | None = None
+    lacp_policy: str | None = Field(default=None, description=_BUNDLE_LACP + _BACK_TO_DEFAULT)
+    cdp_policy: str | None = Field(default=None, description=_GROUP_CDP + _BACK_TO_DEFAULT)
+    lldp_policy: str | None = Field(default=None, description=_GROUP_LLDP + _BACK_TO_DEFAULT)
     description: str | None = None
     location: str | None = _LOCATION
 
@@ -194,6 +216,11 @@ class CreateCdpInterfacePolicyRequest(_Named):
     description: str = ""
     location: str | None = _LOCATION
 
+    @field_validator("name")
+    @classmethod
+    def _not_builtin(cls, v: str) -> str:
+        return apic_builtins.refuse_builtin_name("cdp", v)
+
 
 class CreateLldpInterfacePolicyRequest(_Named):
     name: str = Field(description="LLDP interface policy name, e.g. 'Enable_LLDP'. No spaces: ACI names allow letters, digits, _ . : -")
@@ -202,12 +229,17 @@ class CreateLldpInterfacePolicyRequest(_Named):
     description: str = ""
     location: str | None = _LOCATION
 
+    @field_validator("name")
+    @classmethod
+    def _not_builtin(cls, v: str) -> str:
+        return apic_builtins.refuse_builtin_name("lldp", v)
+
 
 class UpdateLeafInterfacePolicyGroupRequest(BaseModel):
     name: str = Field(description="Existing leaf access-port policy group, e.g. 'ExtL3_IPG'.")
     aep: str | None = Field(default=None, description="Existing AEP. Empty string removes it.")
-    cdp_policy: str | None = Field(default=None, description="Existing CDP interface policy (create_cdp_interface_policy). Empty string returns the group to the APIC default policy.")
-    lldp_policy: str | None = Field(default=None, description="Existing LLDP interface policy (create_lldp_interface_policy). Empty string returns the group to the APIC default policy.")
+    cdp_policy: str | None = Field(default=None, description=_GROUP_CDP + _BACK_TO_DEFAULT)
+    lldp_policy: str | None = Field(default=None, description=_GROUP_LLDP + _BACK_TO_DEFAULT)
     location: str | None = _LOCATION
 
     @model_validator(mode="after")

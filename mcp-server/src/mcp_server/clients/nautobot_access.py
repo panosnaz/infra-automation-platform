@@ -22,12 +22,20 @@ import ipaddress
 
 import pynautobot
 
+from mcp_server import apic_builtins
 from mcp_server import intent_refs as refs
 from mcp_server.clients.nautobot_lifecycle import DEPLOY_NOT_TRIGGERED, _nautobot_errors
 from mcp_server.errors import NautobotError
 
 MGMT_INTERFACE = {"out_of_band": "mgmt0", "in_band": "inband-mgmt"}
 VPC_DEFAULT_POLICY = "default"   # APIC's built-in vPC domain policy (uni/fabric/vpcInst-default)
+# A policy group's interface-policy slots (2026-11-30): key -> (kind, intent list, label, create tool).
+# Always set on the APIC -- 'default' unless named; 'default' is stored as no key at all.
+_GROUP_POLICY_SLOTS = {
+    "lacp_policy": ("lacp", "lacp_policies", "LACP policy", "create_lacp_policy"),
+    "cdp_policy": ("cdp", "cdp_interface_policies", "CDP interface policy", "create_cdp_interface_policy"),
+    "lldp_policy": ("lldp", "lldp_interface_policies", "LLDP interface policy", "create_lldp_interface_policy"),
+}
 _DEPLOY_LOCATION = DEPLOY_NOT_TRIGGERED.format(what="Location (fabric-wide policy)")
 _DEPLOY_IP = DEPLOY_NOT_TRIGGERED.format(what="IP Address (node management)")
 
@@ -229,18 +237,28 @@ class AccessMixin:
     # PC / vPC interface policy group
     # ------------------------------------------------------------------
 
+    def _check_group_policy(self, fabric: dict, key: str, value) -> None:
+        """A selected policy must be declared, unless it is one of APIC's built-in ones."""
+        kind, list_key, label, tool = _GROUP_POLICY_SLOTS[key]
+        if value and not apic_builtins.is_builtin(kind, value) and self._named(fabric, list_key, value) is None:
+            raise NautobotError(
+                f"{label} '{value}' does not exist -- create it with {tool} first, or name one of APIC's "
+                f"built-in ones ({', '.join(apic_builtins.BY_KIND[kind])})"
+            )
+
     def _check_bundle_group(self, fabric: dict, candidate: dict) -> None:
         if candidate.get("aep") and self._named(fabric, "aeps", candidate["aep"]) is None:
             raise NautobotError(f"AEP '{candidate['aep']}' does not exist -- create it with create_aep first")
-        if candidate.get("lacp_policy") and self._named(fabric, "lacp_policies", candidate["lacp_policy"]) is None:
-            raise NautobotError(
-                f"LACP policy '{candidate['lacp_policy']}' does not exist -- create it with create_lacp_policy first"
-            )
+        for key in _GROUP_POLICY_SLOTS:
+            self._check_group_policy(fabric, key, candidate.get(key))
 
-    def create_pc_vpc_policy_group(self, location, name, bundle_type, aep=None, lacp_policy=None, description="") -> dict:
+    def create_pc_vpc_policy_group(self, location, name, bundle_type, aep=None, lacp_policy=None, description="",
+                                   cdp_policy=None, lldp_policy=None) -> dict:
+        """Each policy slot not named stays 'default', which main.tf sets explicitly (2026-11-30)."""
         entry = {"name": name, "bundle_type": bundle_type}
-        for k, v in (("aep", aep), ("lacp_policy", lacp_policy), ("description", description)):
-            if v:
+        for k, v in (("aep", aep), ("lacp_policy", lacp_policy), ("cdp_policy", cdp_policy),
+                     ("lldp_policy", lldp_policy), ("description", description)):
+            if v and not (k in _GROUP_POLICY_SLOTS and v == apic_builtins.DEFAULT):
                 entry[k] = v
         with _nautobot_errors(f"PC/vPC policy group '{name}'"):
             location_obj, _, fabric = self._fabric(location)
@@ -251,18 +269,43 @@ class AccessMixin:
                 )
             self._check_bundle_group(fabric, entry)
             result = self._add_named(location, "pc_vpc_policy_groups", entry, "PC/vPC policy group")
-        if not lacp_policy:
+        if "lacp_policy" not in entry:
             result["warning"] = (
-                "No LACP policy: APIC uses its default, which is mode 'off' (a static channel). "
+                "Port-channel policy 'default': APIC's built-in one, mode 'off' (a static channel). "
                 "Set lacp_policy for an LACP active/passive bundle."
             )
         return result
 
-    def update_pc_vpc_policy_group(self, location, name, aep=None, lacp_policy=None, description=None) -> dict:
+    def _set_group_policies(self, location, key: str, name: str, label: str, changes: dict, validate) -> dict:
+        """Update a policy group. Only the fields passed change; for a policy slot, 'default' or an
+        empty string removes the key, which main.tf renders as APIC's 'default' policy."""
+        location_obj, fields, fabric = self._fabric(location)
+        group = self._require_named(fabric, key, name, label, location_obj)
+        applied = {k: v for k, v in changes.items() if v is not None}
+        candidate = dict(group)
+        for k, v in applied.items():
+            if k in _GROUP_POLICY_SLOTS and v in ("", apic_builtins.DEFAULT):
+                candidate.pop(k, None)
+                applied[k] = apic_builtins.DEFAULT
+            elif v == "":
+                candidate.pop(k, None)
+            else:
+                candidate[k] = v
+        if candidate == group:
+            raise NautobotError(f"{label} '{name}' already has these settings -- nothing to change")
+        validate(fabric, candidate, group)
+        group.clear()
+        group.update(candidate)
+        location_obj.update({"custom_fields": fields})
+        return {"location": location_obj.name, key[:-1]: group, "changed": applied, "deploy": _DEPLOY_LOCATION}
+
+    def update_pc_vpc_policy_group(self, location, name, aep=None, lacp_policy=None, description=None,
+                                   cdp_policy=None, lldp_policy=None) -> dict:
         with _nautobot_errors(f"PC/vPC policy group '{name}'"):
-            return self._update_named(
+            return self._set_group_policies(
                 location, "pc_vpc_policy_groups", name, "PC/vPC policy group",
-                {"aep": aep, "lacp_policy": lacp_policy, "description": description},
+                {"aep": aep, "lacp_policy": lacp_policy, "cdp_policy": cdp_policy, "lldp_policy": lldp_policy,
+                 "description": description},
                 lambda fabric, candidate, _old: self._check_bundle_group(fabric, candidate),
             )
 
@@ -288,39 +331,27 @@ class AccessMixin:
             return self._add_named(location, "lldp_interface_policies", entry, "LLDP interface policy")
 
     def update_leaf_interface_policy_group(self, location, name, aep=None, cdp_policy=None, lldp_policy=None) -> dict:
-        """Only the fields passed change; an empty string removes the reference,
-        which returns that slot to the APIC default policy."""
-        changes = {"aep": aep, "cdp_policy": cdp_policy, "lldp_policy": lldp_policy}
-        checks = {
-            "aep": ("aeps", "AEP", "create_aep"),
-            "cdp_policy": ("cdp_interface_policies", "CDP interface policy", "create_cdp_interface_policy"),
-            "lldp_policy": ("lldp_interface_policies", "LLDP interface policy", "create_lldp_interface_policy"),
-        }
-        with _nautobot_errors(f"leaf interface policy group '{name}'"):
-            location_obj, fields, fabric = self._fabric(location)
-            group = self._require_named(fabric, "leaf_interface_policy_groups", name,
-                                        "Leaf interface policy group", location_obj)
-            for key, value in changes.items():
-                if not value:
+        """Only the fields passed change. An empty string removes the AEP; for CDP / LLDP, 'default' or an
+        empty string returns the slot to APIC's 'default' policy, which main.tf sets explicitly."""
+        def _check(fabric, candidate, old):
+            if candidate.get("aep") and self._named(fabric, "aeps", candidate["aep"]) is None:
+                raise NautobotError(f"AEP '{candidate['aep']}' does not exist -- create it with create_aep first")
+            for key in ("cdp_policy", "lldp_policy"):
+                value = candidate.get(key)
+                if value == old.get(key):
                     continue
-                list_key, label, tool = checks[key]
-                if self._named(fabric, list_key, value) is None:
-                    raise NautobotError(f"{label} '{value}' does not exist -- create it with {tool} first")
+                self._check_group_policy(fabric, key, value)
                 inline = key.split("_")[0]
-                if inline in ("cdp", "lldp") and (group.get("policies") or {}).get(inline) is not None:
+                if value and (candidate.get("policies") or {}).get(inline) is not None:
                     raise NautobotError(
                         f"'{name}' already has an inline {inline.upper()} policy in its `policies` block; "
                         "a group gets one CDP and one LLDP relation, so remove that first"
                     )
-            applied = {k: v for k, v in changes.items() if v is not None}
-            for key, value in applied.items():
-                if value == "":
-                    group.pop(key, None)
-                else:
-                    group[key] = value
-            location_obj.update({"custom_fields": fields})
-            return {"location": location_obj.name, "leaf_interface_policy_group": group, "changed": applied,
-                    "deploy": _DEPLOY_LOCATION}
+
+        with _nautobot_errors(f"leaf interface policy group '{name}'"):
+            return self._set_group_policies(
+                location, "leaf_interface_policy_groups", name, "Leaf interface policy group",
+                {"aep": aep, "cdp_policy": cdp_policy, "lldp_policy": lldp_policy}, _check)
 
     # ------------------------------------------------------------------
     # In-band management EPG (in tenant mgmt)

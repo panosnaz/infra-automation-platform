@@ -484,6 +484,9 @@ def fabric_references(
         for group in _list(fabric, "leaf_interface_policy_groups"):
             if group.get(f"{key}_policy") == name:
                 refs.append(f"leaf interface policy group '{group.get('name')}' uses this {key.upper()} policy")
+        for group in _list(fabric, "pc_vpc_policy_groups"):   # 2026-11-30
+            if group.get(f"{key}_policy") == name:
+                refs.append(f"PC/vPC policy group '{group.get('name')}' uses this {key.upper()} policy")
 
     elif kind == "vpc_domain_policy":
         for domain in _list(fabric, "vpc_domains"):

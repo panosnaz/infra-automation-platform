@@ -2603,3 +2603,35 @@ def test_a_concrete_interface_can_sit_on_a_vpc():
 def test_a_vpc_concrete_interface_is_refused_when_incomplete_or_mixed(kwargs):
     with pytest.raises(ValidationError):
         ConcreteInterfaceSpec(name="c", logical_interface="db_int", **kwargs)
+
+
+# --- APIC built-in interface policies (2026-11-30) ------------------------------------------
+
+from mcp_server.schemas.aci_access import CreateLacpPolicyRequest as _CreateLacp  # noqa: E402
+from mcp_server.schemas.aci_access import (  # noqa: E402
+    CreateLldpInterfacePolicyRequest as _CreateLldp,
+)
+
+
+@pytest.mark.parametrize("cls,name", [
+    (_CreateLacp, "default"), (_CreateLacp, "system-static-on"), (_CreateLacp, "system-lacp-active"),
+    (CreateCdpInterfacePolicyRequest, "default"), (CreateCdpInterfacePolicyRequest, "system-cdp-enabled"),
+    (_CreateLldp, "default"), (_CreateLldp, "system-lldp-disabled"),
+])
+def test_an_apic_built_in_policy_name_cannot_be_created(cls, name):
+    """Declaring one would make Terraform own -- and on a destroy delete -- an APIC system object."""
+    with pytest.raises(ValidationError, match="built-in"):
+        cls(name=name)
+
+
+def test_ordinary_policy_names_are_still_accepted():
+    _CreateLacp(name="LACP_Active")
+    CreateCdpInterfacePolicyRequest(name="Enable_CDP")
+    _CreateLldp(name="Enable_LLDP")
+
+
+def test_a_pc_vpc_group_takes_cdp_and_lldp_policies():
+    req = CreatePcVpcPolicyGroupRequest(name="Server_IPG", bundle_type="vpc", lacp_policy="system-static-on",
+                                        cdp_policy="Enable_CDP", lldp_policy="Enable_LLDP")
+    assert (req.lacp_policy, req.cdp_policy, req.lldp_policy) == ("system-static-on", "Enable_CDP", "Enable_LLDP")
+    assert UpdatePcVpcPolicyGroupRequest(name="G", cdp_policy="default").cdp_policy == "default"
