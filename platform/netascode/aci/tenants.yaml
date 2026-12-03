@@ -216,7 +216,8 @@ apic:
         - Basic_Fltr
         reverse_filter_ports: true
         apply_both_directions: true
-      description: Redirect only HTTP/HTTPS DB and Backup via ASAv
+      description: Redirect only HTTP/HTTPS between DB and Backup through the physical
+        firewall FW
     - name: FileServices_Ct
       scope: context
       subjects:
@@ -368,7 +369,7 @@ apic:
       - name: FW
         managed: false
         trunking: false
-        description: ASAv logical firewall (Steps 21-25)
+        description: ASA physical firewall on two vPCs (FW_DB_vPC, FW_Backup_vPC)
         device_type: PHYSICAL
         service_type: FW
         context_aware: single-Context
@@ -419,22 +420,22 @@ apic:
       - name: DB_PBR
         anycast: false
         pod_aware: false
-        description: Redirect DB to Backup to ASAv
+        description: Redirect DB to Backup through the physical firewall FW
         destinations:
         - ip: 10.0.2.253
           mac: 00:50:56:00:00:AA
-          description: ASAv Gi0/0
+          description: ASA Po1 (DB)
         destination_type: L3
         threshold_enable: false
         resilient_hashing: false
       - name: Backup_PBR
         anycast: false
         pod_aware: false
-        description: Redirect Backup to DB to ASAv
+        description: Redirect Backup to DB through the physical firewall FW
         destinations:
         - ip: 10.0.9.253
           mac: 00:50:56:00:00:BB
-          description: ASAv Gi0/1
+          description: ASA Po2 (Backup)
         destination_type: L3
         threshold_enable: false
         resilient_hashing: false
