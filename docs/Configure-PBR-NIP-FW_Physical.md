@@ -7,7 +7,7 @@
 | Document | Network Implementation Plan (NIP) |
 | Change | Policy-based redirect (PBR) of the web traffic between the DB and Backup tiers through an L4-L7 firewall, from the source of truth |
 | Variant | **FW_Physical**: the firewall as a physical device on two vPCs across leaf-a and leaf-b (eth1/6 and eth1/7 on both). The variant with the guide's virtual ASAv is Configure-PBR-NIP-FW_Virtual (it needs vCenter). |
-| Version / date | 1.4 · 30 November 2026 (revision history: Section 4.5) |
+| Version / date | 1.5 · 3 December 2026 (revision history: Section 4.5) |
 | Prepared by | Network Platform Engineering |
 | Reference | Configure Policy-Based Redirect to Layer 4–Layer 7 Service Node — LAB (guide Steps 1–61). Where this document differs from the guide, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -79,7 +79,7 @@ FW_Ct has a second subject, **SSH_Subj**, with the filter **Basic_Fltr** (SSH, T
 
 | Traffic between DB_VM and BACKUP_VM | Subject | Path |
 |---|---|---|
-| HTTP (TCP 80), HTTPS (TCP 443) | FW_Ct-subj (Web_Fltr) | **Through the firewall**, both directions (the ASAv's own ACL then decides) |
+| HTTP (TCP 80), HTTPS (TCP 443) | FW_Ct-subj (Web_Fltr) | **Through the firewall**, both directions (the firewall's own access list then decides) |
 | SSH (TCP 22), ICMP | SSH_Subj (Basic_Fltr) | **Direct**, routed by the fabric |
 | Anything else (e.g. Telnet, FTP) | none | **Dropped** by the fabric |
 
@@ -155,7 +155,7 @@ Each port-channel carries its shadow EPG's VLAN, which the APIC allocates from F
 | # | The lab guide | This design | Reason |
 |---|---|---|---|
 | D1 | Tenant Sales | Tenant **sales** (lower case) | The platform's naming policy allows lower-case letters, digits and hyphens only. Same decision as the other NIPs. |
-| D2 | Backup_BD 10.0.4.254/24; ASAv Gi0/1 10.0.4.253; BACKUP_VM 10.0.4.1 | Backup_BD **10.0.9.254/24**; Backup_PBR to **10.0.9.253**; ASAv Gi0/1 10.0.9.253 and BACKUP_VM 10.0.9.1 (outside ACI) | 10.0.4.254/24 is SharedServices_EPG's subnet in the VRF route-leaking NIP, leaked into Presales_VRF. Change-owner decision, 26 November 2026. |
+| D2 | Backup_BD 10.0.4.254/24; ASAv Gi0/1 10.0.4.253; BACKUP_VM 10.0.4.1 | Backup_BD **10.0.9.254/24**; Backup_PBR to **10.0.9.253**; the ASA's Port-channel2 10.0.9.253 and BACKUP_VM 10.0.9.1 (outside ACI) | 10.0.4.254/24 is SharedServices_EPG's subnet in the VRF route-leaking NIP, leaked into Presales_VRF. Change-owner decision, 26 November 2026. |
 | D3 | Interface profiles LEAF101_IFP, LEAF102_IFP, LEAF101-102_IFP; protection group LEAF101-102_ProtectionGroup; Steps 6–7 delete the selector Server from the single-leaf profiles; Steps 9–11 delete the static paths of APP_EPG, DB_EPG and Web_EPG (leaf-a e1/3) | **Leaf101-102_IntProf**, **Leaf101-102_SwProf**, **Leaf101-102_vPC**, following the naming of the other NIPs. Steps 6–7 and 9–11 are not needed | The objects those steps delete do not exist in this design: the single-leaf profiles carry no Server selector, there is no APP_EPG, DB_EPG has no static path, and Web_EPG uses eth1/5 (VRF route-leaking NIP). |
 | D4 | Server_IPG exists already; its port-channel policy is not shown | Server_IPG: vPC with the port-channel policy **system-static-on** (APIC's built-in static channel, mode on), CDP **Enable_CDP** and LLDP **Enable_LLDP** | Change-owner decisions, 26 and 30 November 2026 (until 30 November: LACP_Active, CDP and LLDP not set). Enable_CDP and Enable_LLDP are the fabric's standard CDP and LLDP policies, shared by every lab. A static channel runs no LACP: the ESXi side must be a static channel too. LACP_Active stays: the firewall's vPCs use it (D11). |
 | D5 | FW is a virtual device with the concrete device FW_concrete on the VM ASAv (adapters 2 and 3) | FW is a **physical** device on FW_PhyDom with the concrete device **FW_concrete**: concrete_db_int on the vPC **FW_DB_vPC** (eth1/6 on both leaves) → db_int, concrete_backup_int on the vPC **FW_Backup_vPC** (eth1/7 on both leaves) → backup_int | The lab has no vCenter, so a virtual device can never become valid; a physical device on the registered leaves can (measured). One vPC per leg (Option B): each bridge domain on its own links, no leaf a single point of failure, no sub-interfaces on the ASA. Change-owner decisions, 27 November 2026 (FW_Virtual keeps the guide's virtual ASAv). |
@@ -165,14 +165,14 @@ Each port-channel carries its shadow EPG's VLAN, which the APIC allocates from F
 | D9 | DB_BD, DB_EPG, the VMM domain, Server_IPG and the filters treated as preconfigured | **Every object specified**; nothing assumed | The APIC may be rebuilt from empty. |
 | D10 | Basic_Fltr and Web_Fltr exist from earlier labs; their entries are not shown | Web_Fltr: HTTP (80) and HTTPS (443). Basic_Fltr: SSH (TCP 22) and ICMP | Taken from the guide's described results (Steps 57 and 61). |
 | D11 | — (the guide's virtual device uses the VMM domain) | The firewall's vPCs: dynamic VLAN pool **FW_PhyPool** 200–219, physical domain **FW_PhyDom**, AAEP **FW_AAEP**, vPC policy groups **FW_DB_vPC** and **FW_Backup_vPC** (LACP_Active), selectors **FW_DB** (eth1/6) and **FW_Backup** (eth1/7) in Leaf101-102_IntProf | A physical device needs a domain on its ports; the pool is dynamic because the APIC allocates each connector's VLAN from it. The vPC pair and the interface profile are the ESXi host's (Steps 9, 11, 12). Change-owner decision, 27 November 2026. |
-| D12 | Redirect MACs 00:50:56:00:00:AA / BB, the ASAv's adapters | **Kept** | The guide's values. A real ASA has its own interface MACs: on a physical fabric they replace these before deployment (rule R8). |
+| D12 | Redirect MACs 00:50:56:00:00:AA / BB, the ASAv's adapters | **Kept** | The guide's values. A real ASA has its own interface MACs: on a physical fabric they replace these before deployment (rule R8); the platform changes them in place. |
 
 ### 4.2  Design rules
 
 - **No protocol or policy defaults are configured explicitly.** A setting appears as a value in Section 6 only when it differs from the APIC default or the design depends on it. "Not set" means the APIC default applies: the PBR hashing algorithm (source IP, destination IP and protocol), the LACP minimum and maximum links and control flags, trunking and promiscuous mode on FW (off), both directions and reverse filter ports on the subjects (on).
 - **The fabric stays the default gateway** of both tiers. PBR changes the path of selected traffic, not the endpoints' gateways.
 - **Only HTTP and HTTPS pass the firewall.** SSH and ICMP are permitted directly; nothing else is permitted.
-- **The firewall is unmanaged.** ACI never configures the ASAv; its addresses must match Section 3.3.
+- **The firewall is unmanaged.** ACI never configures the ASA; its addresses must match Section 3.3.
 
 ### 4.3  Coexistence with the other labs
 
@@ -216,6 +216,7 @@ C3 keeps FW's name, its two cluster interfaces and the service graph. On the API
 | 1.2 | 27 November 2026 | The firewall on two vPCs, one per leg, across leaf-a and leaf-b (D5, D11; change-owner decision, Option B): vPC policy groups FW_DB_vPC and FW_Backup_vPC with selectors FW_DB and FW_Backup in Leaf101-102_IntProf replace FW_Access_IPG and the selector FW_Ports on leaf-a; the concrete interfaces sit on the two vPCs. Step 19 added; later steps renumbered. | Pipeline 319 |
 | 1.3 | 30 November 2026 | Step 9: the vPC domain policy of Leaf101-102_vPC is set explicitly to default. Before, it was left unset: the pair used default either way, but the APIC GUI showed an empty VPC Domain Policy. The platform now always sets it, default unless another policy is named. | Pipeline 335 |
 | 1.4 | 30 November 2026 | Server_IPG: port-channel policy system-static-on (APIC's built-in static channel), CDP policy Enable_CDP and LLDP policy Enable_LLDP (D4, change-owner decision). Steps 9 and 10 added for the shared policies Enable_CDP and Enable_LLDP; later steps renumbered. | Pipeline 341 |
+| 1.5 | 3 December 2026 | Descriptions that still named the guide's virtual ASAv name the physical firewall: DB_PBR, Backup_PBR and their destinations (Steps 32, 33), FW_Ct (Step 37); the description of FW (Step 30) is now also written when an existing virtual FW is changed (C3). Wording in Sections 2.3, 4.1 (D2), 4.2 and Figure 2. Descriptions only: addresses, MACs and behaviour are unchanged. | Pipeline 370 |
 
 ## 5  Implementation rules
 
@@ -586,8 +587,8 @@ APIC location: Tenants > sales > Services > L4-L7, and Policies > Protocol > L4-
 |---|---|
 | Name | DB_PBR |
 | Destination type | L3 |
-| L3 destination | IP 10.0.2.253, MAC 00:50:56:00:00:AA (firewall Gi0/0, D12) |
-| Description | Redirect DB to Backup to ASAv |
+| L3 destination | IP 10.0.2.253, MAC 00:50:56:00:00:AA (D12), description ASA Po1 (DB) |
+| Description | Redirect DB to Backup through the physical firewall FW |
 | Hashing, anycast, resilient hashing, Pod-aware redirection, rewrite source MAC, IP SLA | not set (APIC defaults, as the guide's screenshot) |
 
 #### Step 33 — Create the redirect policy Backup_PBR
@@ -596,8 +597,8 @@ APIC location: Tenants > sales > Services > L4-L7, and Policies > Protocol > L4-
 |---|---|
 | Name | Backup_PBR |
 | Destination type | L3 |
-| L3 destination | IP **10.0.9.253** (D2), MAC 00:50:56:00:00:BB (firewall Gi0/1, D12) |
-| Description | Redirect Backup to DB to ASAv |
+| L3 destination | IP **10.0.9.253** (D2), MAC 00:50:56:00:00:BB (D12), description ASA Po2 (Backup) |
+| Description | Redirect Backup to DB through the physical firewall FW |
 | Other options | not set (APIC defaults) |
 
 #### Step 34 — Create the service graph template FW_SGT
@@ -644,7 +645,7 @@ APIC location: Tenants > sales > Services > L4-L7, and Policies > Protocol > L4-
 |---|---|
 | Name | FW_Ct |
 | Scope | **Tenant** (C2, guide Step 60) |
-| Description | Redirect only HTTP/HTTPS DB and Backup via ASAv |
+| Description | Redirect only HTTP/HTTPS between DB and Backup through the physical firewall FW |
 | Consumer / provider | DB_EPG consumes, Backup_EPG provides (Steps 38–39) |
 
 | Subject | Filter | Service graph | Apply both directions | Reverse filter ports |

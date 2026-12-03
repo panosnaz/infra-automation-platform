@@ -326,3 +326,9 @@ def test_every_step_a_change_set_note_names_exists_and_is_the_right_one():
             m = re.search(r"[Ww]ritten by step (\d+) \(create_pbr_contract", s.get("note") or "")
             if m:
                 assert int(m.group(1)) == by_tool["create_pbr_contract"], (path.name, s["step"])
+
+
+def test_the_physical_firewall_nip_writes_no_virtual_asav():
+    """2026-12-03: the physical variant still wrote the guide's "ASAv" descriptions to the APIC."""
+    cs = _load(DOCS / "Configure-PBR-NIP-FW_Physical.changeset.yaml")
+    assert [(step, tool) for step, tool, args in _calls(cs) if "asav" in str(args).lower()] == []

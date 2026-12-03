@@ -32,7 +32,7 @@
 
 format: 1
 nip: Configure-PBR-NIP-FW_Physical
-nip_version: "1.4"
+nip_version: "1.5"
 nip_document: docs/Configure-PBR-NIP-FW_Physical.md
 title: Policy-based redirect through the physical firewall FW, tenant sales
 tenant: sales
@@ -294,7 +294,8 @@ steps:
     what: L4-L7 device FW (firewall, physical on FW_PhyDom, GoTo, single context, interfaces db_int and backup_int)
     check: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=FW]",
             expect: {device_type: PHYSICAL, physical_domain: FW_PhyDom, service_type: FW, function_type: GoTo,
-                     context_aware: single-Context, managed: false, logical_interfaces: [{name: db_int}, {name: backup_int}]}}
+                     context_aware: single-Context, managed: false, logical_interfaces: [{name: db_int}, {name: backup_int}],
+                     description: "ASA physical firewall on two vPCs (FW_DB_vPC, FW_Backup_vPC)"}}
     note: >-
       A physical device (NIP decision D5). On an existing virtual FW the type and domain are the
       change C3; Terraform then replaces the device and its two logical interfaces.
@@ -316,20 +317,22 @@ steps:
                                               {name: concrete_backup_int, logical_interface: backup_int, path_type: vpc, node_id: 101, node_id2: 102, pod_id: 1, policy_group: FW_Backup_vPC}]}
 
   - step: 32
-    what: PBR policy DB_PBR, destination 10.0.2.253 / 00:50:56:00:00:AA (ASAv Gi0/0)
+    what: PBR policy DB_PBR, destination 10.0.2.253 / 00:50:56:00:00:AA (ASA Po1)
     check: {source: tenant, path: "json_intent.aci_l4l7_services.redirect_policies[name=DB_PBR]",
-            expect: {destination_type: L3, destinations: [{ip: 10.0.2.253, mac: "00:50:56:00:00:AA"}]}}
+            expect: {destination_type: L3, description: Redirect DB to Backup through the physical firewall FW,
+                     destinations: [{ip: 10.0.2.253, mac: "00:50:56:00:00:AA", description: ASA Po1 (DB)}]}}
     write:
-      - create_pbr_policy: {tenant: sales, name: DB_PBR, description: Redirect DB to Backup to ASAv,
-                            destinations: [{ip: 10.0.2.253, mac: "00:50:56:00:00:AA", description: ASAv Gi0/0}]}
+      - create_pbr_policy: {tenant: sales, name: DB_PBR, description: Redirect DB to Backup through the physical firewall FW,
+                            destinations: [{ip: 10.0.2.253, mac: "00:50:56:00:00:AA", description: ASA Po1 (DB)}]}
 
   - step: 33
-    what: PBR policy Backup_PBR, destination 10.0.9.253 / 00:50:56:00:00:BB (ASAv Gi0/1)
+    what: PBR policy Backup_PBR, destination 10.0.9.253 / 00:50:56:00:00:BB (ASA Po2)
     check: {source: tenant, path: "json_intent.aci_l4l7_services.redirect_policies[name=Backup_PBR]",
-            expect: {destination_type: L3, destinations: [{ip: 10.0.9.253, mac: "00:50:56:00:00:BB"}]}}
+            expect: {destination_type: L3, description: Redirect Backup to DB through the physical firewall FW,
+                     destinations: [{ip: 10.0.9.253, mac: "00:50:56:00:00:BB", description: ASA Po2 (Backup)}]}}
     write:
-      - create_pbr_policy: {tenant: sales, name: Backup_PBR, description: Redirect Backup to DB to ASAv,
-                            destinations: [{ip: 10.0.9.253, mac: "00:50:56:00:00:BB", description: ASAv Gi0/1}]}
+      - create_pbr_policy: {tenant: sales, name: Backup_PBR, description: Redirect Backup to DB through the physical firewall FW,
+                            destinations: [{ip: 10.0.9.253, mac: "00:50:56:00:00:BB", description: ASA Po2 (Backup)}]}
 
   - step: 34
     what: Service graph FW_SGT (node N1 on FW, routed, PBR on both arms) for the contract FW_Ct
@@ -369,7 +372,8 @@ steps:
   - step: 37
     what: Contract FW_Ct, scope Tenant, subject FW_Ct-subj (Web_Fltr, service graph FW_SGT); DB_EPG consumes it, Backup_EPG provides it
     check: {source: tenant, path: "json_intent.aci_contracts.contracts[name=FW_Ct]",
-            expect: {scope: tenant, subjects: [{name: FW_Ct-subj, filters: [Web_Fltr], service_graph: FW_SGT}]}}
+            expect: {scope: tenant, description: Redirect only HTTP/HTTPS between DB and Backup through the physical firewall FW,
+                     subjects: [{name: FW_Ct-subj, filters: [Web_Fltr], service_graph: FW_SGT}]}}
     note: >-
       create_pbr_contract writes the contract with scope VRF ('context'), its one subject with the
       service graph, and both EPG bindings (steps 38 and 39); update_contract then sets the scope
@@ -377,7 +381,7 @@ steps:
     write:
       - create_pbr_contract: {tenant: sales, name: FW_Ct, filter_name: Web_Fltr, service_graph: FW_SGT,
                               consumer_epg: DB_EPG, provider_epg: Backup_EPG,
-                              description: Redirect only HTTP/HTTPS DB and Backup via ASAv}
+                              description: Redirect only HTTP/HTTPS between DB and Backup through the physical firewall FW}
       - update_contract: {tenant: sales, name: FW_Ct, scope: tenant}
 
   - step: 38
@@ -436,9 +440,10 @@ change_existing:
       engineer allows that replacement. Change it?
     check: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=FW]",
             from: {device_type: VIRTUAL}, expect: {device_type: PHYSICAL, physical_domain: FW_PhyDom}}
-    note: update_l4l7_device changes the type and domain only; interfaces and the graph stay. Step 31 follows it.
+    note: update_l4l7_device changes the type, domain and description; interfaces and the graph stay. Step 31 follows it.
     write:
-      - update_l4l7_device: {tenant: sales, name: FW, device_type: PHYSICAL, physical_domain: FW_PhyDom}
+      - update_l4l7_device: {tenant: sales, name: FW, device_type: PHYSICAL, physical_domain: FW_PhyDom,
+                             description: "ASA physical firewall on two vPCs (FW_DB_vPC, FW_Backup_vPC)"}
 
 # The NIP's Section 8.1 ("Configuration on the APIC"), as read-back checks after the apply
 # (get_apic_readback, `contains` = the text that finds the object's DN).
@@ -468,14 +473,17 @@ verify_on_apic:
   - row: "PBR policies DB_PBR (10.0.2.253) and Backup_PBR (10.0.9.253)"
     contains: "svcCont/svcRedirectPol-"
     expect:
-      - {object: svcRedirectPol-DB_PBR, values: {destType: L3}}
-      - {object: "RedirectDest_ip-[10.0.2.253]", values: {ip: 10.0.2.253, mac: "00:50:56:00:00:AA"}}
-      - {object: svcRedirectPol-Backup_PBR, values: {destType: L3}}
-      - {object: "RedirectDest_ip-[10.0.9.253]", values: {ip: 10.0.9.253, mac: "00:50:56:00:00:BB"}}
+      - {object: svcRedirectPol-DB_PBR, values: {destType: L3, descr: Redirect DB to Backup through the physical firewall FW}}
+      - {object: "RedirectDest_ip-[10.0.2.253]", values: {ip: 10.0.2.253, mac: "00:50:56:00:00:AA", descr: ASA Po1 (DB)}}
+      - {object: svcRedirectPol-Backup_PBR, values: {destType: L3, descr: Redirect Backup to DB through the physical firewall FW}}
+      - {object: "RedirectDest_ip-[10.0.9.253]", values: {ip: 10.0.9.253, mac: "00:50:56:00:00:BB", descr: ASA Po2 (Backup)}}
   - row: "Service graph FW_SGT: node N1 on FW, routed, redirect"
     contains: "AbsGraph-FW_SGT"
     expect:   # funcTemplateType is what the APIC GUI shows as the node's "Firewall: routed"
       - {object: AbsGraph-FW_SGT, values: {uiTemplateType: ONE_NODE_FW_ROUTED}}
       - {object: AbsNode-N1, values: {funcTemplateType: FW_ROUTED, funcType: GoTo, routingMode: Redirect}}
-  - {row: "FW_Ct: scope Tenant; FW_Ct-subj (Web_Fltr, FW_SGT) and SSH_Subj (Basic_Fltr)", contains: "brc-FW_Ct"}
+  - row: "FW_Ct: scope Tenant; FW_Ct-subj (Web_Fltr, FW_SGT) and SSH_Subj (Basic_Fltr)"
+    contains: "brc-FW_Ct"
+    expect:
+      - {object: brc-FW_Ct, values: {scope: tenant, descr: Redirect only HTTP/HTTPS between DB and Backup through the physical firewall FW}}
   - {row: "Filters Web_Fltr (http, https) and Basic_Fltr (ssh, icmp)",            contains: "flt-"}
