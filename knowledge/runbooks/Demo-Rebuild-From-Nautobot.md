@@ -114,6 +114,10 @@ terraform plan          # expect: 0 to add, 0 to destroy
 
 ## 5. The one scenario that will not come back clean
 
+> **Only for a virtual firewall (PBR NIP FW_Virtual).** The lab runs FW_Physical, whose graph returns
+> clean: pipeline 358 rebuilt all three labs on an empty APIC on 2026-12-03, graph instance `applied`, no
+> new configuration fault. In CI the rebuild is one approved pipeline; nothing is run by hand.
+
 **The L4-L7 / PBR service graph will return with 10 faults.** Expected, measured, and not a regression.
 
 An ACI service graph needs a *concrete device* — the actual firewall. For a VIRTUAL device, APIC resolves it through vCenter's inventory to find the VM and its vNICs. This lab has no vCenter, so there is nothing to resolve, and the logical device is flagged `vnsConfIssue-missing-cdev`.

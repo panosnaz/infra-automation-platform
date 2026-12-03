@@ -1478,6 +1478,9 @@ cannot be tested in the simulator.
 (`local.graph_node_template_types`; one-arm and two-arm ADC templates are mapped too). Live-verified on a
 throwaway graph: an in-place update, no replacement.
 
+**Deployed** by pipeline 358 (2026-12-03), which rebuilt all three labs on an empty APIC: N1 reads
+`FW_ROUTED`, the graph instance `applied`, no new configuration fault.
+
 **Checking values, not only existence.** A change set's `verify_on_apic` row may now carry `expect`: an
 object and the attribute values the APIC must hold. `nip_demo.py verify <change set>` compares them with
 the pipeline's APIC read-back, and the agent is told to do the same. A service graph row must have one
