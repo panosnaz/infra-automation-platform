@@ -993,6 +993,14 @@ def create_pbr_policy(request: CreatePbrPolicyRequest, *, nautobot: NautobotClie
         "destination, or values already set. Stored on the Tenant, so the tenant webhook starts a pipeline."
     ),
     schema=UpdatePbrPolicyRequest,
+    evidence="live-verified",
+    evidence_note=(
+        "Live 2026-12-03 over the real MCP protocol on the lab VM: DB_PBR's and Backup_PBR's descriptions and "
+        "their destinations' descriptions changed (13/13 checks; the tenant's intent compared before and after: "
+        "only descriptions differ), five wrong requests refused with nothing written. Applied in place by "
+        "pipeline 370 and read back from the APIC, no new fault. The MAC: the tool's write is unit-tested only; "
+        "Terraform changed one in place on a throwaway policy (create, change, destroy)."
+    ),
 )
 def update_pbr_policy(request: UpdatePbrPolicyRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.update_pbr_policy(

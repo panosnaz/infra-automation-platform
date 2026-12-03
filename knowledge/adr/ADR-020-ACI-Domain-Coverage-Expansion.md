@@ -1492,6 +1492,24 @@ the other NIPs, still check existence and faults only.
 `configIssues: missing-peer-conn` although both its connection relations are formed; a fresh throwaway
 graph shows the same. The graph and its instance report no issue and no fault.
 
+## A redirect policy in place: `update_pbr_policy` (2026-12-03)
+
+**Why.** The physical variant of the PBR NIP kept the lab guide's descriptions, so the APIC showed
+"ASAv Gi0/1" for a physical ASA (found by the user). An existing redirect policy could only be deleted
+and recreated, which first needs the service graph and the contract's subject removed.
+
+**What.** `update_pbr_policy(tenant, name, description?, destinations?)` changes the policy's description
+and, for existing destinations found by their IP, the description and/or the MAC address. Destinations are
+neither added nor removed; every other setting stays. An unknown policy or destination, or values already
+set, is refused with nothing written. The MAC matters on real hardware: the NIP's MACs are the guide's
+(decision D12) and have to become the real firewall's own.
+
+**Evidence.** Live over MCP: the descriptions of both policies and their destinations (13/13 checks, only
+descriptions differ in the tenant's intent), applied in place by pipeline 370 together with the
+descriptions of FW_Ct and FW, read back, faults 1080 before and after. The MAC: tool write unit-tested,
+Terraform live-verified in place on a throwaway policy. FW's description is not kept by the APIC's
+logical device object; it is in Nautobot and in Terraform's state only.
+
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
 The catalogue had drifted badly out of sync with the code: this ADR and the status tracker both still described 18 tools while 48 were registered, because the work that added the last 30 arrived as live-debugging commits rather than phase increments and nothing prompted a catalogue update. This section is the single consolidated index, so a reader never has to reconstruct the catalogue by grepping `tools/aci.py`. **Query the registry, not this list, if the two ever disagree** — `registry.catalogue()` is authoritative:
@@ -1500,7 +1518,7 @@ The catalogue had drifted badly out of sync with the code: this ADR and the stat
 cd mcp-server && PYTHONPATH=src python -c "import mcp_server.tools.aci, mcp_server.tools.evpn, mcp_server.tools.generic; from mcp_server.tools.registry import registry; print(len(registry.catalogue()))"
 ```
 
-**155 tools: 150 `cisco_aci`, 3 `vxlan_evpn`, 2 generic** (153 until 2026-11-30, when `create_vpc_domain_policy` and `update_vpc_domain_policy` were added; 152 until 2026-11-27, when `update_l4l7_device` was added; 151 until 2026-11-23, when `update_contract` was added; 150 until 2026-11-20, when `get_apic_readback` was added; 149 until 2026-11-17, when `create_whole_l3out` was added; 146 until later on 2026-11-13, when `delete_filter_entry`, `delete_contract_subject` and `remove_external_epg_subnet` were added; 145 until `start_pipeline` was added the same day; 143 until 2026-11-12, when the two approved-adoption tools were added; 65 until 2026-10-12; 76 after the lifecycle tools; 88 after port-channel / vPC / management; 107 after the fabric-wide policies; 111 after the BGP route reflector policy; 121 after ESG / vzAny; 135 after L3Out depth; 137 after the diagnosis reads; 138 after `get_plan_changes`; 141 after CDP / LLDP). Grouped by the phase that introduced them:
+**156 tools: 151 `cisco_aci`, 3 `vxlan_evpn`, 2 generic** (155 until 2026-12-03, when `update_pbr_policy` was added; 153 until 2026-11-30, when `create_vpc_domain_policy` and `update_vpc_domain_policy` were added; 152 until 2026-11-27, when `update_l4l7_device` was added; 151 until 2026-11-23, when `update_contract` was added; 150 until 2026-11-20, when `get_apic_readback` was added; 149 until 2026-11-17, when `create_whole_l3out` was added; 146 until later on 2026-11-13, when `delete_filter_entry`, `delete_contract_subject` and `remove_external_epg_subnet` were added; 145 until `start_pipeline` was added the same day; 143 until 2026-11-12, when the two approved-adoption tools were added; 65 until 2026-10-12; 76 after the lifecycle tools; 88 after port-channel / vPC / management; 107 after the fabric-wide policies; 111 after the BGP route reflector policy; 121 after ESG / vzAny; 135 after L3Out depth; 137 after the diagnosis reads; 138 after `get_plan_changes`; 141 after CDP / LLDP). Grouped by the phase that introduced them:
 
 | Group | Tools |
 |---|---|
@@ -1510,7 +1528,7 @@ cd mcp-server && PYTHONPATH=src python -c "import mcp_server.tools.aci, mcp_serv
 | Phase D — VMM + EPG binding | `create_vmm_domain`, `bind_epg_domain` |
 | Phase E — pod policy | `create_pod_policy_group` |
 | Phase F — RBAC | `create_security_domain`, `create_local_user` |
-| Phase H — L4-L7 / PBR | `create_l4l7_device`, `create_concrete_device`, `create_service_graph`, `create_one_arm_service_graph`, `create_pbr_policy`, `create_pbr_contract`, `create_pbr_health_group`, `create_ip_sla_policy` |
+| Phase H — L4-L7 / PBR | `create_l4l7_device`, `create_concrete_device`, `create_service_graph`, `create_one_arm_service_graph`, `create_pbr_policy`, `update_pbr_policy`, `create_pbr_contract`, `create_pbr_health_group`, `create_ip_sla_policy` |
 | L3Out interface policies (2026-09-16) | `create_nd_interface_policy`, `create_dpp_policy`, `create_pim_interface_policy`, `create_igmp_interface_policy`, `create_custom_qos_policy`, `bind_l3out_interface_profile_policies` |
 | Route control (2026-09-16) | `create_match_rule`, `create_route_control_profile`, `bind_external_epg_route_control_profile`, `set_external_epg_subnet_scope` |
 | Transit-lab corrections (2026-09-16) | `bind_external_epg_contract`, `add_external_epg_subnet`, `add_match_rule_prefix`, `create_l3_domain` |

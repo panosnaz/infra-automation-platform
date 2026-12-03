@@ -279,14 +279,17 @@ def test_live_verified_tools_match_the_documented_count():
 
     155 -> 156 and unit-tested 29 -> 30 on 2026-12-03: update_pbr_policy, a
     redirect policy's texts and destination MACs in place.
+
+    Live 126 -> 127, unit-tested 30 -> 29 the same day: called over the real
+    MCP protocol for the PBR NIP FW_Physical 1.5 and applied by pipeline 370.
     """
     import mcp_server.tools.aci  # noqa: F401
     import mcp_server.tools.evpn  # noqa: F401
     import mcp_server.tools.generic  # noqa: F401
     from mcp_server.tools.registry import registry
 
-    assert len(registry.by_evidence("live-verified")) == 126
-    assert len(registry.by_evidence("unit-tested")) == 30
+    assert len(registry.by_evidence("live-verified")) == 127
+    assert len(registry.by_evidence("unit-tested")) == 29
     assert len(registry.catalogue()) == 156
 
 
