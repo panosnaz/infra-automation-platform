@@ -836,3 +836,51 @@ def test_a_concrete_interface_on_a_vpc_is_stored_with_its_pair_and_policy_group(
     assert cdev["interfaces"][0] == {"name": "concrete_db_int", "path_type": "vpc", "node_id": 101, "node_id2": 102,
                                      "pod_id": 1, "policy_group": "FW_DB_vPC"}
     assert cdev["interfaces"][1] == {"name": "concrete_backup_int", "node_id": 101, "pod_id": 1, "module": 1, "port": 7}
+
+
+# ---- update_pbr_policy (2026-12-03): a redirect policy's texts and MACs in place --------------
+
+def _pbr():
+    return {"devices": [{"name": "FW"}], "redirect_policies": [
+        {"name": "DB_PBR", "destination_type": "L3", "description": "Redirect DB to Backup to ASAv",
+         "destinations": [{"ip": "10.0.2.253", "mac": "00:50:56:00:00:AA", "description": "ASAv Gi0/0"},
+                          {"ip": "10.0.2.254", "mac": "00:50:56:00:00:AC"}]},
+        {"name": "Backup_PBR", "destination_type": "L3",
+         "destinations": [{"ip": "10.0.9.253", "mac": "00:50:56:00:00:BB"}]}]}
+
+
+def test_update_pbr_policy_changes_only_what_was_given():
+    client, record = _tenant_client({"aci_l4l7_services": _pbr()})
+    result = client.update_pbr_policy("sales", "DB_PBR", description="Through FW",
+                                      destinations=[{"ip": "10.0.2.253", "description": "ASA Po1 (DB)"}])
+    stored = record.updates[0]["custom_fields"]["aci_l4l7_services"]
+    want = _pbr()
+    want["redirect_policies"][0]["description"] = "Through FW"
+    want["redirect_policies"][0]["destinations"][0]["description"] = "ASA Po1 (DB)"
+    assert stored == want
+    assert result["changed"] == {
+        "description": {"before": "Redirect DB to Backup to ASAv", "after": "Through FW"},
+        "10.0.2.253": {"description": {"before": "ASAv Gi0/0", "after": "ASA Po1 (DB)"}}}
+
+
+def test_update_pbr_policy_replaces_a_mac():
+    client, record = _tenant_client({"aci_l4l7_services": _pbr()})
+    client.update_pbr_policy("sales", "Backup_PBR", destinations=[{"ip": "10.0.9.253", "mac": "00:1B:2C:3D:4E:5F"}])
+    assert record.updates[0]["custom_fields"]["aci_l4l7_services"]["redirect_policies"][1]["destinations"] == [
+        {"ip": "10.0.9.253", "mac": "00:1B:2C:3D:4E:5F"}]
+
+
+def test_update_pbr_policy_refuses_and_writes_nothing():
+    import pytest
+    from mcp_server.errors import NautobotError
+    for name, kw, why in (
+        ("Nope", {"description": "x"}, "not found"),
+        ("DB_PBR", {"destinations": [{"ip": "10.9.9.9", "description": "x"}]}, "no destination 10.9.9.9"),
+        ("DB_PBR", {"description": "Redirect DB to Backup to ASAv"}, "nothing to change"),
+        # one valid change and one unknown destination: nothing may be written
+        ("DB_PBR", {"description": "new", "destinations": [{"ip": "10.9.9.9", "description": "x"}]}, "no destination"),
+    ):
+        client, record = _tenant_client({"aci_l4l7_services": _pbr()})
+        with pytest.raises(NautobotError, match=why):
+            client.update_pbr_policy("sales", name, **kw)
+        assert record.updates == []

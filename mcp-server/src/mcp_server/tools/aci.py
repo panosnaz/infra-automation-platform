@@ -60,6 +60,7 @@ from mcp_server.schemas.aci import (
     CreatePimInterfacePolicyRequest,
     CreateL4L7DeviceRequest,
     UpdateL4L7DeviceRequest,
+    UpdatePbrPolicyRequest,
     CreateLeafInterfacePolicyGroupRequest,
     CreateLeafInterfaceProfileRequest,
     CreatePodPolicyGroupRequest,
@@ -979,6 +980,24 @@ def create_pbr_policy(request: CreatePbrPolicyRequest, *, nautobot: NautobotClie
             "(create_pbr_health_group) and an IP SLA policy (create_ip_sla_policy), then reference them."
         )
     return {"pbr_policy": result, "note": note}
+
+
+@registry.register(
+    name="update_pbr_policy",
+    domain="cisco_aci",
+    description=(
+        "Change an existing PBR redirect policy in place: its description, and the description and/or MAC "
+        "address of its existing destinations, each found by its IP. Use it to replace a lab's placeholder "
+        "MACs with the real firewall's interface MACs. Only what is given changes; destinations are neither "
+        "added nor removed, and the other settings stay. Refused, writing nothing, for an unknown policy or "
+        "destination, or values already set. Stored on the Tenant, so the tenant webhook starts a pipeline."
+    ),
+    schema=UpdatePbrPolicyRequest,
+)
+def update_pbr_policy(request: UpdatePbrPolicyRequest, *, nautobot: NautobotClient) -> dict:
+    return nautobot.update_pbr_policy(
+        tenant=request.tenant, name=request.name, description=request.description,
+        destinations=[d.model_dump(exclude_none=True) for d in request.destinations])
 
 
 @registry.register(

@@ -2635,3 +2635,21 @@ def test_a_pc_vpc_group_takes_cdp_and_lldp_policies():
                                         cdp_policy="Enable_CDP", lldp_policy="Enable_LLDP")
     assert (req.lacp_policy, req.cdp_policy, req.lldp_policy) == ("system-static-on", "Enable_CDP", "Enable_LLDP")
     assert UpdatePcVpcPolicyGroupRequest(name="G", cdp_policy="default").cdp_policy == "default"
+
+
+# --- update_pbr_policy (2026-12-03) ------------------------------------------------------
+
+def test_update_pbr_policy_needs_a_change_and_valid_values():
+    from mcp_server.schemas.aci import UpdatePbrPolicyRequest as Req
+    Req(tenant="sales", name="DB_PBR", description="Through FW")
+    Req(tenant="sales", name="DB_PBR", destinations=[{"ip": "10.0.2.253", "mac": "00:1B:2C:3D:4E:5F"}])
+    for bad, why in (
+        ({}, "nothing to change"),
+        ({"description": ""}, "at least 1"),
+        ({"description": "x" * 129}, "at most 128"),
+        ({"destinations": [{"ip": "10.0.2.253"}]}, "description and/or mac"),
+        ({"destinations": [{"ip": "10.0.2.253", "mac": "0050.5600.00aa"}]}, "mac"),
+        ({"destinations": [{"ip": "10.0.2.253", "description": "a"}, {"ip": "10.0.2.253", "description": "b"}]}, "twice"),
+    ):
+        with pytest.raises(ValidationError, match=why):
+            Req(tenant="sales", name="DB_PBR", **bad)

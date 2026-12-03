@@ -276,6 +276,9 @@ def test_live_verified_tools_match_the_documented_count():
     Live 124 -> 126 and unit-tested 31 -> 29 the same day: both called over
     the real MCP protocol on the lab VM (16/16 checks, throwaway policy), and
     the Terraform behind them applied and destroyed against the APIC.
+
+    155 -> 156 and unit-tested 29 -> 30 on 2026-12-03: update_pbr_policy, a
+    redirect policy's texts and destination MACs in place.
     """
     import mcp_server.tools.aci  # noqa: F401
     import mcp_server.tools.evpn  # noqa: F401
@@ -283,8 +286,8 @@ def test_live_verified_tools_match_the_documented_count():
     from mcp_server.tools.registry import registry
 
     assert len(registry.by_evidence("live-verified")) == 126
-    assert len(registry.by_evidence("unit-tested")) == 29
-    assert len(registry.catalogue()) == 155
+    assert len(registry.by_evidence("unit-tested")) == 30
+    assert len(registry.catalogue()) == 156
 
 
 def test_live_verified_tools_carry_a_note_saying_how():

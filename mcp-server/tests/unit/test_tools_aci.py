@@ -3244,3 +3244,13 @@ def test_update_l4l7_device_passes_only_what_was_given():
     update_l4l7_device(UpdateL4L7DeviceRequest(tenant="sales", name="FW", device_type="PHYSICAL", physical_domain="FW_PhyDom"), nautobot=fake)
     assert fake.calls == [("update_l4l7_device", {"tenant": "sales", "name": "FW", "device_type": "PHYSICAL",
                                                   "physical_domain": "FW_PhyDom", "vmm_domain": None, "description": None})]
+
+
+def test_update_pbr_policy_passes_only_the_fields_given():
+    from mcp_server.schemas.aci import UpdatePbrPolicyRequest
+    from mcp_server.tools.aci import update_pbr_policy
+    fake = _Recorder()
+    update_pbr_policy(UpdatePbrPolicyRequest(tenant="sales", name="DB_PBR", description="Through FW",
+                                             destinations=[{"ip": "10.0.2.253", "description": "ASA Po1 (DB)"}]), nautobot=fake)
+    assert fake.calls == [("update_pbr_policy", {"tenant": "sales", "name": "DB_PBR", "description": "Through FW",
+                                                 "destinations": [{"ip": "10.0.2.253", "description": "ASA Po1 (DB)"}]})]

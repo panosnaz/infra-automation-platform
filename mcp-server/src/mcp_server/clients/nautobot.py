@@ -2316,6 +2316,44 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
             raise NautobotError(f"Nautobot unreachable or auth failed: {exc}") from exc
         return {"tenant": tenant, "pbr_policy": name, "redirect_policies": policies}
 
+    def update_pbr_policy(self, tenant: str, name: str, description: str | None = None,
+                          destinations: list[dict] | None = None) -> dict:
+        """Change a redirect policy's description and/or existing destinations' description and MAC.
+        Refused (nothing written) for an unknown policy or destination, or values already set."""
+        try:
+            tenant_obj = self._get_tenant_or_raise(tenant)
+            custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))
+            policies = (custom_fields.get("aci_l4l7_services") or {}).get("redirect_policies") or []
+            policy = next((p for p in policies if p.get("name") == name), None)
+            if policy is None:
+                known = ", ".join(p.get("name", "") for p in policies) or "none"
+                raise NautobotError(f"PBR policy '{name}' not found in tenant '{tenant}' (known: {known})")
+            changed: dict = {}
+            if description is not None and (policy.get("description") or "") != description:
+                changed["description"] = {"before": policy.get("description") or "", "after": description}
+                policy["description"] = description
+            for change in destinations or []:
+                ip = change["ip"]
+                dest = next((d for d in policy.get("destinations") or [] if d.get("ip") == ip), None)
+                if dest is None:
+                    known = ", ".join(d.get("ip", "") for d in policy.get("destinations") or []) or "none"
+                    raise NautobotError(f"PBR policy '{name}' has no destination {ip} (it has: {known})")
+                for key in ("description", "mac"):
+                    if change.get(key) is not None and (dest.get(key) or "") != change[key]:
+                        changed.setdefault(ip, {})[key] = {"before": dest.get(key) or "", "after": change[key]}
+                        dest[key] = change[key]
+            if not changed:
+                raise NautobotError(f"PBR policy '{name}' already has the values given: nothing to change")
+            tenant_obj.update({"custom_fields": custom_fields})
+        except pynautobot.RequestError as exc:
+            raise NautobotError(f"Nautobot rejected changing PBR policy '{name}': {exc}") from exc
+        except NautobotError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise NautobotError(f"Nautobot unreachable or auth failed: {exc}") from exc
+        return {"tenant": tenant, "pbr_policy": name, "changed": changed,
+                "deploy": "Stored on the Tenant: the tenant webhook starts a pipeline."}
+
     def create_one_arm_service_graph(
         self,
         tenant: str,

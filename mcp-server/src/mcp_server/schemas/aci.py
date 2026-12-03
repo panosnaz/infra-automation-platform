@@ -1879,6 +1879,43 @@ class CreatePbrPolicyRequest(BaseModel):
             raise ValueError("min_threshold_percent cannot exceed max_threshold_percent")
         return self
 
+
+class PbrDestinationUpdate(BaseModel):
+    """A change to one existing destination of a PBR policy, found by its IP."""
+
+    ip: str = Field(description="IP address of the existing destination. It identifies the destination and cannot be changed.")
+    description: str | None = Field(default=None, min_length=1, max_length=128, description="New description.")
+    mac: str | None = Field(
+        default=None, pattern=r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$",
+        description="New MAC address, e.g. '00:1B:2C:3D:4E:5F': the firewall's own interface MAC.")
+
+    @model_validator(mode="after")
+    def _some_change(self):
+        if self.description is None and self.mac is None:
+            raise ValueError(f"destination {self.ip}: give description and/or mac")
+        return self
+
+
+class UpdatePbrPolicyRequest(BaseModel):
+    """Change an existing PBR policy's description and/or its destinations' description and MAC, in
+    place (2026-12-03). Adding or removing a destination, and every other setting, is not covered."""
+
+    tenant: str = Field(description="Name of the Tenant that owns the redirect policy.")
+    name: str = Field(description="Name of the existing PBR redirect policy.")
+    description: str | None = Field(default=None, min_length=1, max_length=128, description="New description of the policy.")
+    destinations: list[PbrDestinationUpdate] = Field(
+        default_factory=list, description="Changes to existing destinations, each found by its ip. Destinations not listed stay as they are.")
+
+    @model_validator(mode="after")
+    def _some_change(self):
+        if self.description is None and not self.destinations:
+            raise ValueError("give description and/or destinations: nothing to change")
+        ips = [d.ip for d in self.destinations]
+        if len(ips) != len(set(ips)):
+            raise ValueError("a destination ip is listed twice")
+        return self
+
+
 class CreateOneArmServiceGraphRequest(BaseModel):
     """Create a one-arm ADC/load-balancer Service Graph with one logical
     interface and one consumer-side redirect policy."""
