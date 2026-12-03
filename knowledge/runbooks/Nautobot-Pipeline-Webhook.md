@@ -83,6 +83,11 @@ leaves the manual gate approvable (GitLab does not cancel a waiting manual job) 
 `write_results`, so nothing is recorded. Cancelling the gate job lets `write_results` run and record
 `not_applied`.
 
+**Declining outdated pipelines is safe in any order (since 2026-12-03).** When a newer pipeline has already
+recorded its result on the tenant, an older one leaves it alone and says so in its `write_results` log. Before,
+cancelling an older gate after the newest was applied replaced `stable` with `not_applied`. A run that was applied
+and verified is always recorded.
+
 ## Installing or changing the template
 
 1. Read the current template and keep a copy (Nautobot UI: Extensibility > Webhooks, or

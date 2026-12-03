@@ -19,6 +19,11 @@ validation_status is one of:
                waiting): nothing was applied, so there is nothing to call failed
   unknown      the job statuses could not be read
 
+An older pipeline never overwrites a newer one's result (2026-12-03): every Nautobot
+write starts a pipeline, and the older ones are declined after the newest was applied;
+each would otherwise record not_applied over its stable. A run that was applied and
+verified (stable) is always recorded: that is what the fabric holds.
+
 Usage:
     python3 write_results.py <path-to-yaml> [cisco_aci|vxlan_evpn]   (default cisco_aci)
 
@@ -135,6 +140,32 @@ def _pipeline_jobs() -> list[dict] | None:
         return None
 
 
+def _pipeline_exists(pipeline_id: int) -> bool:
+    """False only when this GitLab clearly has no such pipeline (404): a rebuilt GitLab starts its
+    numbering again, and the old, higher number in Nautobot must not hide the new results."""
+    api_url, project_id = os.environ.get("CI_API_V4_URL"), os.environ.get("CI_PROJECT_ID")
+    status_token = os.environ.get("PIPELINE_STATUS_TOKEN")
+    if not all([api_url, project_id, status_token]):
+        return True
+    req = urllib.request.Request(f"{api_url}/projects/{project_id}/pipelines/{pipeline_id}",
+                                 headers={"PRIVATE-TOKEN": status_token})
+    try:
+        with _open_with_retries(req):
+            return True
+    except urllib.error.HTTPError as exc:
+        return exc.code != 404
+    except Exception:  # noqa: BLE001 -- cannot tell: trust the recorded number
+        return True
+
+
+def newer_result(tenant: dict, pipeline_id: int | None, status: str) -> int | None:
+    """The newer pipeline whose result the tenant already holds, or None when this run's is to be written."""
+    recorded = (tenant.get("custom_fields") or {}).get("last_pipeline_id")
+    if status == "stable" or pipeline_id is None or recorded is None or int(recorded) <= pipeline_id:
+        return None
+    return int(recorded) if _pipeline_exists(int(recorded)) else None
+
+
 def _find_tenant(name: str, prefix: str, bare_name_fallback: bool) -> dict | None:
     # The generator strips the namespace prefix ("ACI:", "EVPN:") when writing
     # NetAsCode YAML -- add it back to find the actual Nautobot object. An ACI
@@ -170,11 +201,15 @@ def main() -> int:
         "validation_status": status,
     }
 
-    updated, missing = [], []
+    updated, missing, kept = [], [], []
     for name in tenant_names:
         tenant = _find_tenant(name, domain["prefix"], domain["bare_name_fallback"])
         if tenant is None:
             missing.append(name)
+            continue
+        newer = newer_result(tenant, custom_fields["last_pipeline_id"], status)
+        if newer is not None:
+            kept.append(f"{name} (pipeline {newer})")
             continue
         try:
             _nautobot_api("PATCH", f"/api/tenancy/tenants/{tenant['id']}/", {"custom_fields": custom_fields})
@@ -183,6 +218,8 @@ def main() -> int:
             print(f"WARNING: failed to write results for tenant '{name}': {exc}", file=sys.stderr)
 
     print(f"Write Results: updated {len(updated)} tenant(s) in Nautobot with status='{status}': {updated}")
+    if kept:
+        print(f"Left alone, a newer pipeline has already recorded its result: {kept}. This run's: '{status}'")
     if missing:
         print(f"WARNING: {len(missing)} tenant(s) from the YAML were not found in Nautobot: {missing}", file=sys.stderr)
 

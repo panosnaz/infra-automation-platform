@@ -219,3 +219,76 @@ def test_an_evpn_file_written_as_aci_writes_nothing(monkeypatch, tmp_path):
     fake = _FakeNautobot({"EVPN:dc1"})
     _write(monkeypatch, tmp_path, fake, {"fabric": {"tenants": [{"name": "dc1"}]}})
     assert fake.patched == []
+
+
+# --- write_results: an older pipeline never overwrites a newer one's result (2026-12-03) --------
+#
+# Every Nautobot write starts a pipeline. Cancelling the older ones' gates after the newest was
+# applied made each record `not_applied` over the newest's `stable`.
+
+_DECLINED = dict(pyats_verify="skipped", terraform_apply="canceled")
+
+
+def _write_as(monkeypatch, tmp_path, pipeline_id, recorded, jobs, exists=True) -> list[dict]:
+    """Run write_results as pipeline `pipeline_id` on a tenant whose fields are `recorded`; the writes made."""
+    written, f = [], tmp_path / "intent.yaml"
+    f.write_text(yaml.safe_dump({"apic": {"tenants": [{"name": "sales"}]}}), encoding="utf-8")
+
+    def api(method, path, body=None):
+        if method == "GET":
+            return {"results": [{"id": "t1", "name": "ACI:sales", "custom_fields": recorded}]}
+        written.append(body["custom_fields"])
+        return {}
+
+    monkeypatch.setenv("CI_PIPELINE_ID", str(pipeline_id))
+    monkeypatch.setattr(write_results, "_nautobot_api", api)
+    monkeypatch.setattr(write_results, "_pipeline_jobs", lambda: _jobs(**jobs))
+    monkeypatch.setattr(write_results, "_pipeline_exists", lambda pid: exists)
+    monkeypatch.setattr(sys, "argv", ["write_results.py", str(f)])
+    assert write_results.main() == 0
+    return written
+
+
+@pytest.mark.parametrize("jobs", [_DECLINED, dict(pyats_verify="skipped", terraform_apply="failed")],
+                         ids=["declined", "stopped-as-superseded"])
+def test_an_older_pipeline_leaves_a_newer_result_alone(monkeypatch, tmp_path, capsys, jobs):
+    assert _write_as(monkeypatch, tmp_path, 366, {"last_pipeline_id": 370, "validation_status": "stable"}, jobs) == []
+    assert "370" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("recorded", [{"last_pipeline_id": 358}, {"last_pipeline_id": 366}, {"last_pipeline_id": None}, {}, None],
+                         ids=["older", "itself", "none", "no-field", "no-fields"])
+def test_a_result_is_written_when_no_newer_one_is_recorded(monkeypatch, tmp_path, recorded):
+    written = _write_as(monkeypatch, tmp_path, 366, recorded, _DECLINED)
+    assert [(w["last_pipeline_id"], w["validation_status"]) for w in written] == [(366, "not_applied")]
+
+
+def test_an_applied_and_verified_run_is_always_recorded(monkeypatch, tmp_path):
+    """370 was being applied while a newer pipeline was declined: what is on the APIC is 370's."""
+    written = _write_as(monkeypatch, tmp_path, 370, {"last_pipeline_id": 375, "validation_status": "not_applied"},
+                        dict(pyats_verify="success", terraform_apply="success"))
+    assert [w["validation_status"] for w in written] == ["stable"]
+
+
+def test_a_recorded_pipeline_this_gitlab_does_not_have_does_not_count(monkeypatch, tmp_path):
+    """A rebuilt GitLab starts its numbering again: an old, higher number must not hide new results."""
+    written = _write_as(monkeypatch, tmp_path, 3, {"last_pipeline_id": 370}, _DECLINED, exists=False)
+    assert [w["last_pipeline_id"] for w in written] == [3]
+
+
+def test_only_a_clear_404_means_the_pipeline_does_not_exist(monkeypatch):
+    import urllib.error
+    for k, v in (("CI_API_V4_URL", "http://gitlab/api/v4"), ("CI_PROJECT_ID", "1"), ("PIPELINE_STATUS_TOKEN", "t")):
+        monkeypatch.setenv(k, v)
+
+    def raising(code):
+        def call(req):
+            assert req.full_url == "http://gitlab/api/v4/projects/1/pipelines/370"
+            raise urllib.error.HTTPError(req.full_url, code, "x", None, None)
+        return call
+
+    for code, expected in ((404, False), (401, True), (500, True)):
+        monkeypatch.setattr(write_results, "_open_with_retries", raising(code))
+        assert write_results._pipeline_exists(370) is expected, code
+    monkeypatch.delenv("PIPELINE_STATUS_TOKEN")
+    assert write_results._pipeline_exists(370) is True
