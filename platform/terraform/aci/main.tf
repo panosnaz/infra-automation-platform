@@ -206,6 +206,19 @@ locals {
     }
   ]...)
 
+  # A graph's `template_type` -> its function node's funcTemplateType (2026-12-03). The
+  # template (uiTemplateType) and the node each carry their own; a node left unset is
+  # OTHER on the APIC, which the GUI shows as an empty "Firewall:" field.
+  graph_node_template_types = {
+    FW_ROUTED                  = "FW_ROUTED"
+    ONE_NODE_FW_ROUTED         = "FW_ROUTED"
+    FW_TRANS                   = "FW_TRANS"
+    ONE_NODE_FW_TRANS          = "FW_TRANS"
+    ONE_NODE_ADC_ONE_ARM       = "ADC_ONE_ARM"
+    ONE_NODE_ADC_ONE_ARM_L3EXT = "ADC_ONE_ARM"
+    ONE_NODE_ADC_TWO_ARM       = "ADC_TWO_ARM"
+  }
+
   service_graphs = merge([
     for tn, t in local.tenants : {
       for graph in lookup(lookup(t, "services", {}), "service_graphs", []) :
@@ -1373,7 +1386,17 @@ resource "aci_function_node" "this" {
   relation_vns_rs_node_to_l_dev = aci_l4_l7_device.this["${each.value.tenant_name}/${each.value.device}"].id
 
   func_type = lookup(each.value, "function_type", "GoTo")
-  managed   = try(each.value.managed ? "yes" : "no", "no")
+  # The node's own template type, from the same `template_type` as the graph's
+  # ui_template_type above. Never set until 2026-12-03, so every node was OTHER.
+  # EVIDENCE: live-verified apply + destroy 2026-12-03 (l4l7-pbr-physical-complete.yaml,
+  # isolated state): deployed with the old code (OTHER), then in-place to FW_ROUTED, graph
+  # instance applied throughout, no new configuration fault; also from a fresh apply.
+  func_template_type = lookup(
+    local.graph_node_template_types,
+    upper(lookup(each.value, "template_type", "UNSPECIFIED")),
+    null,
+  )
+  managed = try(each.value.managed ? "yes" : "no", "no")
   routing_mode = anytrue([
     for side in ["consumer", "provider"] :
     lookup(lookup(each.value, side, {}), "redirect_policy", null) != null

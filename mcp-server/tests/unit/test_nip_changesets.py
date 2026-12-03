@@ -155,6 +155,8 @@ def test_every_entry_is_complete(path):
         assert "from" in c["check"] and (c["check"].get("expect") or c["check"].get("absent")), c.get("id")
     for row in cs.get("verify_on_apic") or []:
         assert row.get("row") and row.get("contains"), row
+        for exp in row.get("expect") or []:
+            assert set(exp) == {"object", "values"} and exp["object"] and exp["values"], (row["row"], exp)
 
 
 @pytest.mark.parametrize("path", CHANGESETS, ids=lambda p: p.name)
@@ -298,3 +300,29 @@ def test_the_standard_policy_check_finds_a_private_name_and_a_missing_shared_fla
     assert "step 2: Enable_LLDP is shared by every lab" in problems
     assert "selects cdp_policy 'My_CDP'" in problems
     assert "system-lldp-enabled" not in problems
+
+
+@pytest.mark.parametrize("path", CHANGESETS, ids=lambda p: p.name)
+def test_a_service_graph_row_checks_the_nodes_values_not_only_that_it_exists(path):
+    """2026-12-03: FW_SGT's node N1 existed, without faults, with funcTemplateType OTHER instead of
+    FW_ROUTED; the row only looked for the object, so nobody noticed until the GUI showed an empty field."""
+    cs = _load(path)
+    graphs = [args for _, tool, args in _calls(cs) if tool == "create_service_graph"]
+    for g in graphs:
+        wanted = {"FW_ROUTED": "FW_ROUTED", "FW_TRANS": "FW_TRANS"}[g["template_type"]]
+        values = [e["values"] for row in cs["verify_on_apic"] for e in row.get("expect") or []
+                  if e["object"] == f"AbsNode-{g['node_name']}"]
+        assert values and values[0].get("funcTemplateType") == wanted, f"{g['name']}: node type not verified"
+
+
+def test_every_step_a_change_set_note_names_exists_and_is_the_right_one():
+    """The notes' step numbers must follow a renumbering (they had not, 2026-11-30)."""
+    for path in CHANGESETS:
+        cs = _load(path)
+        by_tool = {tool: step for step, tool, _ in _calls(cs) if tool == "create_pbr_contract"}
+        if not by_tool:
+            continue
+        for s in cs["steps"]:
+            m = re.search(r"[Ww]ritten by step (\d+) \(create_pbr_contract", s.get("note") or "")
+            if m:
+                assert int(m.group(1)) == by_tool["create_pbr_contract"], (path.name, s["step"])

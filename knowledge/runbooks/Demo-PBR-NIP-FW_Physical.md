@@ -69,6 +69,9 @@ VS Code, Copilot Chat, a new chat, persona **Network Platform Operator**:
 Deterministic cross-check at any point:
 `mcp-server/.venv/Scripts/python platform/workflows/scripts/nip_demo.py check docs/Configure-PBR-NIP-FW_Physical.changeset.yaml`.
 
+After the approved apply, `nip_demo.py verify docs/Configure-PBR-NIP-FW_Physical.changeset.yaml` compares
+the pipeline's APIC read-back with the NIP's Section 8.1 rows, values included.
+
 ## If something is off
 
 - **"FAILED (read back)" or a refusal in the first reset step:** the tenant is not in the state

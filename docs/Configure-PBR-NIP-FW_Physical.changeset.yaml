@@ -24,6 +24,10 @@
 #               check.from is the object as it is now, check.absent: true means done once the
 #               object is gone. The only kind of removal a change set may contain.
 #
+#   verify_on_apic  after an approved apply: `contains` finds the row's objects in the APIC read-back;
+#               `expect`, where given, lists an object (end of its DN) and the values the APIC must
+#               hold. That the object exists is not enough. Checked by `nip_demo.py verify`.
+#
 # Kept in step with the NIP: when the NIP changes, its version and this file change together.
 
 format: 1
@@ -204,7 +208,7 @@ steps:
     check: {source: fabric, path: "fabric_policies.access_port_profiles[name=Leaf101-102_IntProf].selectors[name=FW_DB]",
             expect: {policy_group: FW_DB_vPC, selector_type: range,
                      blocks: [{name: blk1, from_card: 1, from_port: 6, to_card: 1, to_port: 6}]}}
-    note: Leaf101-102_IntProf is this NIP's own (step 11), on both leaves through Leaf101-102_SwProf.
+    note: Leaf101-102_IntProf is this NIP's own (step 13), on both leaves through Leaf101-102_SwProf.
     write:
       - create_access_port_selector: {name: FW_DB, access_port_profile: Leaf101-102_IntProf, policy_group: FW_DB_vPC, selector_type: range}
       - create_access_port_block: {access_port_profile: Leaf101-102_IntProf, selector: FW_DB, name: blk1, from_card: 1, from_port: 6, to_card: 1, to_port: 6}
@@ -333,7 +337,7 @@ steps:
             expect: {device: FW, contract: FW_Ct, node_name: N1, template_type: FW_ROUTED,
                      consumer: {logical_interface: db_int, redirect_policy: DB_PBR, l3_destination: false},
                      provider: {logical_interface: backup_int, redirect_policy: Backup_PBR, l3_destination: false}}}
-    note: The graph names its contract before the contract exists; step 35 creates FW_Ct with this graph on its subject.
+    note: The graph names its contract before the contract exists; step 37 creates FW_Ct with this graph on its subject.
     write:
       - create_service_graph: {tenant: sales, name: FW_SGT, contract: FW_Ct, device: FW, node_name: N1, template_type: FW_ROUTED,
                                consumer_logical_interface: db_int, consumer_redirect_policy: DB_PBR,
@@ -368,7 +372,7 @@ steps:
             expect: {scope: tenant, subjects: [{name: FW_Ct-subj, filters: [Web_Fltr], service_graph: FW_SGT}]}}
     note: >-
       create_pbr_contract writes the contract with scope VRF ('context'), its one subject with the
-      service graph, and both EPG bindings (steps 36 and 37); update_contract then sets the scope
+      service graph, and both EPG bindings (steps 38 and 39); update_contract then sets the scope
       Tenant without touching the subjects. On an existing FW_Ct the scope is the change C2.
     write:
       - create_pbr_contract: {tenant: sales, name: FW_Ct, filter_name: Web_Fltr, service_graph: FW_SGT,
@@ -379,12 +383,12 @@ steps:
   - step: 38
     what: DB_EPG consumes FW_Ct
     derived: true
-    note: Written by step 35 (create_pbr_contract binds both EPGs).
+    note: Written by step 37 (create_pbr_contract binds both EPGs).
 
   - step: 39
     what: Backup_EPG provides FW_Ct
     derived: true
-    note: Written by step 35 (create_pbr_contract binds both EPGs).
+    note: Written by step 37 (create_pbr_contract binds both EPGs).
 
   - step: 40
     what: Subject SSH_Subj of FW_Ct (Basic_Fltr, no service graph)
@@ -432,7 +436,7 @@ change_existing:
       engineer allows that replacement. Change it?
     check: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=FW]",
             from: {device_type: VIRTUAL}, expect: {device_type: PHYSICAL, physical_domain: FW_PhyDom}}
-    note: update_l4l7_device changes the type and domain only; interfaces and the graph stay. Step 29 follows it.
+    note: update_l4l7_device changes the type and domain only; interfaces and the graph stay. Step 31 follows it.
     write:
       - update_l4l7_device: {tenant: sales, name: FW, device_type: PHYSICAL, physical_domain: FW_PhyDom}
 
@@ -457,8 +461,21 @@ verify_on_apic:
   - {row: "Backup_BD: Presales_VRF, subnet 10.0.9.254/24 only",                   contains: "BD-Backup_BD"}
   - {row: "DB_EPG: DB_BD, vCenter_VMM Immediate/Immediate, consumes FW_Ct (formed)",     contains: "epg-DB_EPG"}
   - {row: "Backup_EPG: Backup_BD, vCenter_VMM Immediate/Immediate, provides FW_Ct (formed)", contains: "epg-Backup_EPG"}
-  - {row: "L4-L7 device FW: physical, FW_PhyDom, GoTo, single context; db_int, backup_int; concrete device FW_concrete on the vPCs FW_DB_vPC and FW_Backup_vPC", contains: "lDevVip-FW"}
-  - {row: "PBR policies DB_PBR (10.0.2.253) and Backup_PBR (10.0.9.253)",         contains: "svcCont/svcRedirectPol-"}
-  - {row: "Service graph FW_SGT: node N1 on FW, routed, redirect",                contains: "AbsGraph-FW_SGT"}
+  - row: "L4-L7 device FW: physical, FW_PhyDom, GoTo, single context; db_int, backup_int; concrete device FW_concrete on the vPCs FW_DB_vPC and FW_Backup_vPC"
+    contains: "lDevVip-FW"
+    expect:
+      - {object: lDevVip-FW, values: {devtype: PHYSICAL, svcType: FW, funcType: GoTo, contextAware: single-Context, managed: "no"}}
+  - row: "PBR policies DB_PBR (10.0.2.253) and Backup_PBR (10.0.9.253)"
+    contains: "svcCont/svcRedirectPol-"
+    expect:
+      - {object: svcRedirectPol-DB_PBR, values: {destType: L3}}
+      - {object: "RedirectDest_ip-[10.0.2.253]", values: {ip: 10.0.2.253, mac: "00:50:56:00:00:AA"}}
+      - {object: svcRedirectPol-Backup_PBR, values: {destType: L3}}
+      - {object: "RedirectDest_ip-[10.0.9.253]", values: {ip: 10.0.9.253, mac: "00:50:56:00:00:BB"}}
+  - row: "Service graph FW_SGT: node N1 on FW, routed, redirect"
+    contains: "AbsGraph-FW_SGT"
+    expect:   # funcTemplateType is what the APIC GUI shows as the node's "Firewall: routed"
+      - {object: AbsGraph-FW_SGT, values: {uiTemplateType: ONE_NODE_FW_ROUTED}}
+      - {object: AbsNode-N1, values: {funcTemplateType: FW_ROUTED, funcType: GoTo, routingMode: Redirect}}
   - {row: "FW_Ct: scope Tenant; FW_Ct-subj (Web_Fltr, FW_SGT) and SSH_Subj (Basic_Fltr)", contains: "brc-FW_Ct"}
   - {row: "Filters Web_Fltr (http, https) and Basic_Fltr (ssh, icmp)",            contains: "flt-"}

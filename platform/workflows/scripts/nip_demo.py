@@ -1,6 +1,7 @@
 """Check a NIP change set against the source of truth, and reset a NIP demo to its starting point.
 
     nip_demo.py check docs/<name>-NIP.changeset.yaml
+    nip_demo.py verify docs/<name>-NIP.changeset.yaml [--pipeline N]
     nip_demo.py reset docs/<name>-NIP.demo-reset.yaml [--dry-run]
 
 check: reads get_fabric_intent / get_tenant_intent once and reports every step of the change
@@ -9,6 +10,11 @@ setting as already applied or still to apply; then the subnet clash check (a sub
 that overlaps a subnet another object of the tenant owns). The same comparison the Network Platform Operator
 agent makes, done deterministically -- use it to confirm what the agent should report.
 
+verify: after an approved apply, compares the pipeline's APIC read-back (get_apic_readback) with the
+change set's verify_on_apic rows: every object of a row exists and carries no fault of its own, and
+where the row has `expect`, the values on the APIC are the NIP's. Existence alone is not enough: on
+2026-12-03 a graph node was found that existed, without faults, with the wrong template type.
+
 reset: for each step of the reset file, skips it when `done_when` already holds, otherwise makes
 its MCP calls and reads it back; stops at the first failure. Then runs the check of the NIP and
 compares it with the file's `expected_check`. Writes go through the platform's MCP tools over the
@@ -16,7 +22,7 @@ real MCP protocol, the same calls the agent makes; tenant writes start pipelines
 
 Connection: MCP_PLATFORM_URL (default the lab VM), key from MCP_PLATFORM_API_KEY or the file
 ~/.mcp-platform-vm-key. The key is never printed. Run with the mcp-server venv (needs `mcp`).
-Exit 0: done (check: printed; reset: start state reached and the check as expected). Exit 1: not.
+Exit 0: done (check: printed; verify: every row as the NIP says; reset: start state reached and the check as expected). Exit 1: not.
 """
 from __future__ import annotations
 
@@ -170,6 +176,34 @@ def print_report(report: dict) -> None:
     print("  totals:", report["totals"])
 
 
+def verify_row(row: dict, objects: list[dict]) -> list[str]:
+    """What is wrong with one verify_on_apic row, given the read-back's objects. [] = as the NIP says."""
+    needle = row["contains"].lower()
+    found = [o for o in objects if needle in o.get("dn", "").lower()]
+    if not found:
+        return [f"no object with {row['contains']} in the read-back"]
+    problems, reported = [], set()
+    for exp in row.get("expect") or []:
+        obj = next((o for o in found if o["dn"].endswith("/" + exp["object"])), None)
+        if obj is None:
+            problems.append(f"{exp['object']}: not in the read-back")
+            continue
+        if obj.get("found") is not True:
+            problems.append(f"{exp['object']}: not on the APIC")
+            reported.add(obj["dn"])
+            continue
+        got = obj.get("attributes") or {}
+        problems += [f"{exp['object']}: {k} NIP {json.dumps(v)} / APIC {json.dumps(got.get(k))}"
+                     for k, v in exp["values"].items() if str(got.get(k)) != str(v)]
+    for o in found:
+        if o.get("found") is not True and o["dn"] not in reported:
+            problems.append(f"{o['dn']}: not on the APIC")
+        # A delegated fault belongs to another object; a TCA is a traffic statistic, not configuration.
+        problems += [f"{o['dn']}: fault {f.get('code')}" for f in o.get("faults") or []
+                     if not f.get("delegated") and not str(f.get("descr", "")).startswith("TCA")]
+    return problems
+
+
 # ---- MCP over the real protocol ------------------------------------------------------------
 class Platform:
     def __init__(self, session):
@@ -227,6 +261,29 @@ async def run_check(p: Platform, changeset: dict) -> dict:
     for line in clashes:
         print(f"    CLASH {line}")
     return report
+
+
+async def run_verify(p: Platform, changeset: dict, pipeline: int | None) -> int:
+    bad = 0
+    for i, row in enumerate(changeset.get("verify_on_apic") or []):
+        args = {"contains": row["contains"], "limit": 200, **({"pipeline_id": pipeline} if pipeline else {})}
+        rb = await p.call("get_apic_readback", args)
+        if not rb.get("found"):
+            print(f"No read-back: {rb.get('reason')}")
+            return 1
+        pipeline = rb["pipeline_id"]     # every row from the same read-back
+        if i == 0:
+            print(f"NIP verify: {changeset['nip']} {changeset['nip_version']} against the APIC as read back by "
+                  f"pipeline {pipeline} at {rb.get('read_at')}")
+        problems = (["the read-back was cut short"] if rb.get("truncated") else []) + verify_row(row, rb["objects"])
+        values = sum(len(e["values"]) for e in row.get("expect") or [])
+        compared = f"exists, no faults{f', {values} values compared' if values else ''}"
+        print(f"  WRONG  {row['row']}" if problems else f"  OK     {row['row']}  [{compared}]")
+        for line in problems:
+            print(f"           - {line}")
+        bad += bool(problems)
+    print(f"  {bad} row(s) not as the NIP says" if bad else "  every row as the NIP says")
+    return 1 if bad else 0
 
 
 def expected_ok(report: dict, expected: dict) -> list[str]:
@@ -287,6 +344,7 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("check"); c.add_argument("changeset")
+    v = sub.add_parser("verify"); v.add_argument("changeset"); v.add_argument("--pipeline", type=int)
     r = sub.add_parser("reset"); r.add_argument("reset_file"); r.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     import asyncio
@@ -294,6 +352,9 @@ def main(argv: list[str]) -> int:
         cs = _load(a.changeset)
         asyncio.run(_with_platform(lambda p: run_check(p, cs)))
         return 0
+    if a.cmd == "verify":
+        cs = _load(a.changeset)
+        return asyncio.run(_with_platform(lambda p: run_verify(p, cs, a.pipeline)))
     reset = _load(a.reset_file)
     return asyncio.run(_with_platform(lambda p: run_reset(p, reset, a.dry_run)))
 

@@ -15,6 +15,11 @@
 # answer: there is no real firewall) and traffic-statistics TCAs. Destroy 48 destroyed, faults
 # back to 1041. Without the graph connections and connector BDs the same chain was invalid
 # (invalid-abstract-graph-config, missing-peer-conn); without the port access policies, F0467.
+# Re-run 2026-12-03 for the node's template type: with the old code vnsAbsNode.funcTemplateType read
+# OTHER; the new code changed it in place to FW_ROUTED (1 changed), graph instance "applied" before and
+# after, no new configuration fault, second plan clean; destroyed, re-applied fresh (FW_ROUTED),
+# destroyed again, faults 1080 -> 1080. The instance's own vnsNodeInst.funcTemplateType stays OTHER on
+# this APIC (6.2(1g)) whatever the template says, also on a fresh deployment; the GUI does not read it.
 apic:
   fabric_policies:
     # A service Physical Domain with no VLAN namespace raises

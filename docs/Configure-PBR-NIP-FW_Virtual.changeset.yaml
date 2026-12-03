@@ -23,6 +23,10 @@
 #               check.from is the object as it is now, check.absent: true means done once the
 #               object is gone. The only kind of removal a change set may contain.
 #
+#   verify_on_apic  after an approved apply: `contains` finds the row's objects in the APIC read-back;
+#               `expect`, where given, lists an object (end of its DN) and the values the APIC must
+#               hold. That the object exists is not enough. Checked by `nip_demo.py verify`.
+#
 # Kept in step with the NIP: when the NIP changes, its version and this file change together.
 
 format: 1
@@ -243,7 +247,7 @@ steps:
             expect: {device: FW, contract: FW_Ct, node_name: N1, template_type: FW_ROUTED,
                      consumer: {logical_interface: db_int, redirect_policy: DB_PBR, l3_destination: false},
                      provider: {logical_interface: backup_int, redirect_policy: Backup_PBR, l3_destination: false}}}
-    note: The graph names its contract before the contract exists; step 26 creates FW_Ct with this graph on its subject.
+    note: The graph names its contract before the contract exists; step 27 creates FW_Ct with this graph on its subject.
     write:
       - create_service_graph: {tenant: sales, name: FW_SGT, contract: FW_Ct, device: FW, node_name: N1, template_type: FW_ROUTED,
                                consumer_logical_interface: db_int, consumer_redirect_policy: DB_PBR,
@@ -278,7 +282,7 @@ steps:
             expect: {scope: tenant, subjects: [{name: FW_Ct-subj, filters: [Web_Fltr], service_graph: FW_SGT}]}}
     note: >-
       create_pbr_contract writes the contract with scope VRF ('context'), its one subject with the
-      service graph, and both EPG bindings (steps 27 and 28); update_contract then sets the scope
+      service graph, and both EPG bindings (steps 28 and 29); update_contract then sets the scope
       Tenant without touching the subjects. On an existing FW_Ct the scope is the change C2.
     write:
       - create_pbr_contract: {tenant: sales, name: FW_Ct, filter_name: Web_Fltr, service_graph: FW_SGT,
@@ -289,12 +293,12 @@ steps:
   - step: 28
     what: DB_EPG consumes FW_Ct
     derived: true
-    note: Written by step 26 (create_pbr_contract binds both EPGs).
+    note: Written by step 27 (create_pbr_contract binds both EPGs).
 
   - step: 29
     what: Backup_EPG provides FW_Ct
     derived: true
-    note: Written by step 26 (create_pbr_contract binds both EPGs).
+    note: Written by step 27 (create_pbr_contract binds both EPGs).
 
   - step: 30
     what: Subject SSH_Subj of FW_Ct (Basic_Fltr, no service graph)
@@ -348,8 +352,21 @@ verify_on_apic:
   - {row: "Backup_BD: Presales_VRF, subnet 10.0.9.254/24 only",                   contains: "BD-Backup_BD"}
   - {row: "DB_EPG: DB_BD, vCenter_VMM Immediate/Immediate, consumes FW_Ct (formed)",     contains: "epg-DB_EPG"}
   - {row: "Backup_EPG: Backup_BD, vCenter_VMM Immediate/Immediate, provides FW_Ct (formed)", contains: "epg-Backup_EPG"}
-  - {row: "L4-L7 device FW: virtual, vCenter_VMM, GoTo, single context; db_int, backup_int", contains: "lDevVip-FW"}
-  - {row: "PBR policies DB_PBR (10.0.2.253) and Backup_PBR (10.0.9.253)",         contains: "svcCont/svcRedirectPol-"}
-  - {row: "Service graph FW_SGT: node N1 on FW, routed, redirect",                contains: "AbsGraph-FW_SGT"}
+  - row: "L4-L7 device FW: virtual, vCenter_VMM, GoTo, single context; db_int, backup_int"
+    contains: "lDevVip-FW"
+    expect:
+      - {object: lDevVip-FW, values: {devtype: VIRTUAL, svcType: FW, funcType: GoTo, contextAware: single-Context, managed: "no"}}
+  - row: "PBR policies DB_PBR (10.0.2.253) and Backup_PBR (10.0.9.253)"
+    contains: "svcCont/svcRedirectPol-"
+    expect:
+      - {object: svcRedirectPol-DB_PBR, values: {destType: L3}}
+      - {object: "RedirectDest_ip-[10.0.2.253]", values: {ip: 10.0.2.253, mac: "00:50:56:00:00:AA"}}
+      - {object: svcRedirectPol-Backup_PBR, values: {destType: L3}}
+      - {object: "RedirectDest_ip-[10.0.9.253]", values: {ip: 10.0.9.253, mac: "00:50:56:00:00:BB"}}
+  - row: "Service graph FW_SGT: node N1 on FW, routed, redirect"
+    contains: "AbsGraph-FW_SGT"
+    expect:   # funcTemplateType is what the APIC GUI shows as the node's "Firewall: routed"
+      - {object: AbsGraph-FW_SGT, values: {uiTemplateType: ONE_NODE_FW_ROUTED}}
+      - {object: AbsNode-N1, values: {funcTemplateType: FW_ROUTED, funcType: GoTo, routingMode: Redirect}}
   - {row: "FW_Ct: scope Tenant; FW_Ct-subj (Web_Fltr, FW_SGT) and SSH_Subj (Basic_Fltr)", contains: "brc-FW_Ct"}
   - {row: "Filters Web_Fltr (http, https) and Basic_Fltr (ssh, icmp)",            contains: "flt-"}

@@ -1454,6 +1454,41 @@ Terraform then sees no drift (measured the same day).
   `Enable_CDP` / `Enable_LLDP`, read back formed; faults 1080 before and after. The same pipeline set
   ExtL3_IPG's CDP and Host_Access_IPG's LLDP to an explicit `default`, which the rule above rejects. Both cleared the same day with the user's approval by a direct APIC write of an empty name (the method measured on a throwaway group): read back `''` / `default-target`, faults 1080 before and after; Terraform sees no drift.
 
+## The service graph node's template type was never set (2026-12-03)
+
+**Found by the user** in the APIC GUI (Services > Deployed Graph Instances > FW_Ct-FW_SGT-sales): node
+N1's "Firewall:" field was empty instead of routed.
+
+**Cause.** The template and its function node each carry a template type. `template_type: FW_ROUTED`
+reached the template (`vnsAbsGraph.uiTemplateType`) and never the node: `aci_function_node` did not set
+`func_template_type`, so `vnsAbsNode.funcTemplateType` stayed at the APIC's default, `OTHER`, since the
+node was added (2026-09-15). `OTHER` is valid, so it raised no fault, and the NIP's APIC check only
+looked for the object.
+
+**What the GUI reads** (from the APIC's own page code, 6.2(1g)): the field comes from the *template*
+node's `funcTemplateType`: `FW_ROUTED` is shown as routed, `FW_TRANS` as transparent, anything else as
+nothing. The deployed node's own copy (`vnsNodeInst`) stays `OTHER` whatever the template says, also on
+a fresh deployment, and that field does not read it.
+
+**Effect on the redirect:** none found. N1 and FW were `GoTo`, N1's routing mode `Redirect`, both
+redirect policies formed and the graph instance `applied`, with the old value and the new one. Traffic
+cannot be tested in the simulator.
+
+**Fix.** Terraform sets the node's type from the same `template_type`
+(`local.graph_node_template_types`; one-arm and two-arm ADC templates are mapped too). Live-verified on a
+throwaway graph: an in-place update, no replacement.
+
+**Checking values, not only existence.** A change set's `verify_on_apic` row may now carry `expect`: an
+object and the attribute values the APIC must hold. `nip_demo.py verify <change set>` compares them with
+the pipeline's APIC read-back, and the agent is told to do the same. A service graph row must have one
+(`test_nip_changesets.py`). Run against pipeline 341's read-back it reported exactly this defect. Both
+PBR change sets have `expect` for the device, the redirect policies and the graph; the other rows, and
+the other NIPs, still check existence and faults only.
+
+**Also seen, not explained:** the graph's consumer terminal (`vnsAbsTermConn`) carries
+`configIssues: missing-peer-conn` although both its connection relations are formed; a fresh throwaway
+graph shows the same. The graph and its instance report no issue and no fault.
+
 ## MCP tool catalogue — consolidated index and evidence levels (2026-09-14)
 
 The catalogue had drifted badly out of sync with the code: this ADR and the status tracker both still described 18 tools while 48 were registered, because the work that added the last 30 arrived as live-debugging commits rather than phase increments and nothing prompted a catalogue update. This section is the single consolidated index, so a reader never has to reconstruct the catalogue by grepping `tools/aci.py`. **Query the registry, not this list, if the two ever disagree** — `registry.catalogue()` is authoritative:

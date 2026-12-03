@@ -215,3 +215,40 @@ def test_a_subnet_already_on_its_own_object_is_not_a_clash():
     src = _tenant_with_shared_services()
     src["tenant"]["bridge_domains"].append({"name": "DB_BD", "subnets": [{"gateway_ip": "10.0.2.254/24"}]})
     assert nip_demo.subnet_clashes(PBR_CS, src) == []
+
+
+# ---- verify: the APIC read-back against the change set's verify_on_apic rows (2026-12-03) --------
+
+def _readback(**node):
+    return [
+        {"dn": "uni/tn-sales/AbsGraph-FW_SGT", "found": True, "class": "vnsAbsGraph",
+         "attributes": {"uiTemplateType": "ONE_NODE_FW_ROUTED"}, "children": []},
+        {"dn": "uni/tn-sales/AbsGraph-FW_SGT/AbsNode-N1", "found": True, "class": "vnsAbsNode",
+         "attributes": {"funcTemplateType": "FW_ROUTED", "routingMode": "Redirect", **node}, "children": []},
+    ]
+
+
+_ROW = {"row": "FW_SGT routed", "contains": "AbsGraph-FW_SGT",
+        "expect": [{"object": "AbsNode-N1", "values": {"funcTemplateType": "FW_ROUTED", "routingMode": "Redirect"}}]}
+
+
+def test_verify_passes_when_the_values_are_the_nips():
+    assert nip_demo.verify_row(_ROW, _readback()) == []
+
+
+def test_verify_finds_a_wrong_value_on_an_object_that_exists():
+    """The case that went unnoticed: N1 existed, without faults, with funcTemplateType OTHER."""
+    assert nip_demo.verify_row(_ROW, _readback(funcTemplateType="OTHER")) == [
+        'AbsNode-N1: funcTemplateType NIP "FW_ROUTED" / APIC "OTHER"']
+
+
+def test_verify_finds_a_missing_object_and_a_faulty_one():
+    assert nip_demo.verify_row(_ROW, []) == ["no object with AbsGraph-FW_SGT in the read-back"]
+    gone = _readback()
+    gone[1]["found"] = False
+    assert nip_demo.verify_row(_ROW, gone) == ["AbsNode-N1: not on the APIC"]
+    assert nip_demo.verify_row(_ROW, _readback()[:1]) == ["AbsNode-N1: not in the read-back"]
+    faulty = _readback()
+    faulty[0]["faults"] = [{"code": "F1690", "severity": "minor"}]
+    assert nip_demo.verify_row(_ROW, faulty) == ["uni/tn-sales/AbsGraph-FW_SGT: fault F1690"]
+    assert nip_demo.verify_row({"row": "r", "contains": "AbsGraph-FW_SGT"}, _readback(funcTemplateType="OTHER")) == []

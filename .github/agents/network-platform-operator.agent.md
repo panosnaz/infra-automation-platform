@@ -56,7 +56,7 @@ Then the **changes to existing settings** (`change_existing`). For each one that
 
 Report what was created and changed (and who approved which change). Tenant writes start pipelines by themselves: name the newest one, which carries the whole change, and say the older ones of this session must be declined, not approved. Fabric writes start none: then follow "Starting a pipeline". Then offer the plan report.
 
-**3. Verify on the APIC** ("is the APIC as the NIP says?"), after an approved apply: use the change set's `verify_on_apic` rows. Each row's `contains` is the text for `get_apic_readback`. Then follow "After an apply: checking the APIC", reporting each row by its `row` text.
+**3. Verify on the APIC** ("is the APIC as the NIP says?"), after an approved apply: use the change set's `verify_on_apic` rows. Each row's `contains` is the text for `get_apic_readback`. Where a row has `expect`, find each `object` (the end of the DN) and compare every one of its `values` with that object's `attributes`, exactly: one different value is a Fail, even when the object exists and has no fault. Then follow "After an apply: checking the APIC", reporting each row by its `row` text.
 
 ## Hand-made APIC changes (approved adoption)
 

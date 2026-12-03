@@ -102,3 +102,26 @@ def test_an_access_port_group_leaves_cdp_and_lldp_unset_unless_named():
     body = _resource_body("aci_leaf_access_port_policy_group.this")
     assert '"uni/infra/cdpIfP-default"' not in body and '"uni/infra/lldpIfP-default"' not in body
     assert "local.apic_builtin_policies.cdp" in body and "local.apic_builtin_policies.lldp" in body
+
+
+def test_the_service_graph_node_gets_the_same_template_type_as_the_graph():
+    """Found by the user in the APIC GUI 2026-12-03: FW_SGT's node N1 showed an empty "Firewall:" field.
+    The graph's `template_type` reached the template (uiTemplateType) and never the node, whose
+    funcTemplateType stayed at the APIC's default, OTHER -- valid, so no fault ever showed it."""
+    body = _resource_body("aci_function_node.this")
+    match = re.search(r"^\s*func_template_type\s*=\s*lookup\((.*?)^\s*\)", body, re.S | re.M)
+    assert match, "func_template_type is never assigned"
+    assert "local.graph_node_template_types" in match.group(1) and '"template_type"' in match.group(1)
+
+
+def test_every_one_node_graph_template_maps_to_a_node_template_type():
+    text = _MAIN_TF.read_text(encoding="utf-8")
+    block = re.search(r"graph_node_template_types = \{(.*?)\n  \}", text, re.S)
+    assert block, "local.graph_node_template_types is missing"
+    mapping = dict(re.findall(r"^\s*(\w+)\s*=\s*\"(\w+)\"", block.group(1), re.M))
+    assert mapping == {
+        "FW_ROUTED": "FW_ROUTED", "ONE_NODE_FW_ROUTED": "FW_ROUTED",
+        "FW_TRANS": "FW_TRANS", "ONE_NODE_FW_TRANS": "FW_TRANS",
+        "ONE_NODE_ADC_ONE_ARM": "ADC_ONE_ARM", "ONE_NODE_ADC_ONE_ARM_L3EXT": "ADC_ONE_ARM",
+        "ONE_NODE_ADC_TWO_ARM": "ADC_TWO_ARM",
+    }

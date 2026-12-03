@@ -61,7 +61,10 @@ Optionally `docs/<name>-NIP.demo-reset.yaml`, to return the source of truth to a
    - every C item of Section 4.4 is a `change_existing` entry with a plain yes/no question;
    - a **removal** is a C item with `removes: true`, its own question, and a check that the
      object is gone afterwards; it is the only removal a NIP may make;
-   - Section 8.1 becomes `verify_on_apic` rows (`contains` = text of the object's DN);
+   - Section 8.1 becomes `verify_on_apic` rows (`contains` = text of the object's DN). Where the row
+     states a value, add `expect` (object, APIC attribute values): an object can exist, without
+     faults, with the wrong value (the PBR graph node's template type, 2026-12-03). A service graph
+     row must have one. Check with `nip_demo.py verify` after the apply;
    - figures in draw.io (the existing NIPs' style), exported with `--border 10 --scale 1.6`.
 9. **Validate:** the unit tests (schemas, the never-deletes rule, step coverage, version, the
    fixed form) and `nip_demo.py check` against the live source of truth. The check's report is
