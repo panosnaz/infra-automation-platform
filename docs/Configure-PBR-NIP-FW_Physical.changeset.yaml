@@ -32,7 +32,7 @@
 
 format: 1
 nip: Configure-PBR-NIP-FW_Physical
-nip_version: "1.5"
+nip_version: "1.6"
 nip_document: docs/Configure-PBR-NIP-FW_Physical.md
 title: Policy-based redirect through the physical firewall FW, tenant sales
 tenant: sales
@@ -166,12 +166,14 @@ steps:
 
   # ---- 6.3 Access policies: the firewall's two vPCs ---------------------------------------------------
   - step: 15
-    what: VLAN pool FW_PhyPool (dynamic, 200-219) for the firewall's connectors
+    what: VLAN pool FW_PhyPool (static, 200-219) for the firewall's connectors
     check: {source: fabric, path: "fabric_policies.vlan_pools[name=FW_PhyPool]",
-            expect: {alloc_mode: dynamic, ranges: [{from: 200, to: 219, role: external}]}}
-    note: Dynamic, because the APIC allocates the VLAN of each graph connector from it (NIP decision D11).
+            expect: {alloc_mode: static, ranges: [{from: 200, to: 219, role: external}]}}
+    note: >-
+      Static: the firewall's two VLANs are fixed on its cluster interfaces (step 30), NIP decision D11.
+      On an existing dynamic pool this is the change C4.
     write:
-      - create_vlan_pool: {name: FW_PhyPool, range_from: 200, range_to: 219, alloc_mode: dynamic, range_alloc_mode: dynamic, role: external}
+      - create_vlan_pool: {name: FW_PhyPool, range_from: 200, range_to: 219, alloc_mode: static, range_alloc_mode: inherit, role: external}
 
   - step: 16
     what: Physical domain FW_PhyDom with FW_PhyPool
@@ -294,7 +296,8 @@ steps:
     what: L4-L7 device FW (firewall, physical on FW_PhyDom, GoTo, single context, interfaces db_int and backup_int)
     check: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=FW]",
             expect: {device_type: PHYSICAL, physical_domain: FW_PhyDom, service_type: FW, function_type: GoTo,
-                     context_aware: single-Context, managed: false, logical_interfaces: [{name: db_int}, {name: backup_int}],
+                     context_aware: single-Context, managed: false,
+                     logical_interfaces: [{name: db_int, encap: vlan-200}, {name: backup_int, encap: vlan-201}],
                      description: "ASA physical firewall on two vPCs (FW_DB_vPC, FW_Backup_vPC)"}}
     note: >-
       A physical device (NIP decision D5). On an existing virtual FW the type and domain are the
@@ -303,13 +306,15 @@ steps:
       - create_l4l7_device: {tenant: sales, name: FW, consumer_interface: db_int, provider_interface: backup_int,
                              service_type: FW, device_type: PHYSICAL, function_type: GoTo, context_aware: single-Context,
                              physical_domain: FW_PhyDom, description: "ASA physical firewall on two vPCs (FW_DB_vPC, FW_Backup_vPC)"}
+      - update_l4l7_logical_interface: {tenant: sales, device: FW, name: db_int, encap: vlan-200}
+      - update_l4l7_logical_interface: {tenant: sales, device: FW, name: backup_int, encap: vlan-201}
 
   - step: 31
     what: Concrete device FW_concrete (concrete_db_int on vPC FW_DB_vPC -> db_int, concrete_backup_int on vPC FW_Backup_vPC -> backup_int)
     check: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=FW].concrete_devices[name=FW_concrete]",
             expect: {interfaces: [{name: concrete_db_int, path_type: vpc, node_id: 101, node_id2: 102, policy_group: FW_DB_vPC},
                                   {name: concrete_backup_int, path_type: vpc, node_id: 101, node_id2: 102, policy_group: FW_Backup_vPC}]}}
-    note: No encapsulation is given; the APIC allocates each connector's VLAN from FW_PhyPool.
+    note: No encapsulation here; each connector uses its cluster interface's fixed VLAN (step 30).
     write:
       - create_concrete_device: {tenant: sales, device: FW, name: FW_concrete, device_type: PHYSICAL,
                                  description: "ASA, Po1 on vPC FW_DB_vPC, Po2 on vPC FW_Backup_vPC",
@@ -445,6 +450,31 @@ change_existing:
       - update_l4l7_device: {tenant: sales, name: FW, device_type: PHYSICAL, physical_domain: FW_PhyDom,
                              description: "ASA physical firewall on two vPCs (FW_DB_vPC, FW_Backup_vPC)"}
 
+  - id: C4
+    step: 15
+    question: >-
+      The NIP makes the firewall's VLAN pool FW_PhyPool static (200-219), so that the firewall's
+      two VLANs are fixed instead of chosen by the APIC. The APIC names a pool after its mode:
+      Terraform replaces the pool and its range and points FW_PhyDom at the new one, and the
+      firewall's VLANs drop for the seconds that apply takes. Change it?
+    check: {source: fabric, path: "fabric_policies.vlan_pools[name=FW_PhyPool]",
+            from: {alloc_mode: dynamic}, expect: {alloc_mode: static}}
+    note: Write C4 before C5, or the generator refuses the fixed VLANs (they must lie in a static range).
+    write:
+      - update_vlan_pool: {name: FW_PhyPool, alloc_mode: static}
+
+  - id: C5
+    step: 30
+    question: >-
+      The NIP fixes the firewall's two VLANs: 200 on db_int (Port-channel1, DB) and 201 on
+      backup_int (Port-channel2, Backup). The ASA must then be configured for them. Change it?
+    check: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=FW]",
+            from: {device_type: PHYSICAL},
+            expect: {logical_interfaces: [{name: db_int, encap: vlan-200}, {name: backup_int, encap: vlan-201}]}}
+    write:
+      - update_l4l7_logical_interface: {tenant: sales, device: FW, name: db_int, encap: vlan-200}
+      - update_l4l7_logical_interface: {tenant: sales, device: FW, name: backup_int, encap: vlan-201}
+
 # The NIP's Section 8.1 ("Configuration on the APIC"), as read-back checks after the apply
 # (get_apic_readback, `contains` = the text that finds the object's DN).
 verify_on_apic:
@@ -458,7 +488,7 @@ verify_on_apic:
   - {row: "vPC policy group Server_IPG: system-static-on, Enable_CDP, Enable_LLDP", contains: "accbundle-Server_IPG"}
   - {row: "Leaf101-102_IntProf: selector Server 1/3 -> Server_IPG",               contains: "accportprof-Leaf101-102_IntProf"}
   - {row: "Leaf101-102_SwProf: nodes 101-102, Leaf101-102_IntProf",               contains: "nprof-Leaf101-102_SwProf"}
-  - {row: "VLAN pool FW_PhyPool, dynamic, 200-219",                                contains: "vlanns-[FW_PhyPool]-dynamic"}
+  - {row: "VLAN pool FW_PhyPool, static, 200-219",                                 contains: "vlanns-[FW_PhyPool]-static"}
   - {row: "Physical domain FW_PhyDom with FW_PhyPool",                             contains: "phys-FW_PhyDom"}
   - {row: "AAEP FW_AAEP with FW_PhyDom",                                           contains: "attentp-FW_AAEP"}
   - {row: "vPC policy groups FW_DB_vPC and FW_Backup_vPC with FW_AAEP and LACP_Active", contains: "accbundle-FW_"}
@@ -470,6 +500,8 @@ verify_on_apic:
     contains: "lDevVip-FW"
     expect:
       - {object: lDevVip-FW, values: {devtype: PHYSICAL, svcType: FW, funcType: GoTo, contextAware: single-Context, managed: "no"}}
+      - {object: lIf-db_int, values: {encap: vlan-200}}
+      - {object: lIf-backup_int, values: {encap: vlan-201}}
   - row: "PBR policies DB_PBR (10.0.2.253) and Backup_PBR (10.0.9.253)"
     contains: "svcCont/svcRedirectPol-"
     expect:
