@@ -394,9 +394,11 @@ apic:
         promiscuous_mode: false
         logical_interfaces:
         - name: db_int
+          encap: vlan-200
           concrete_interfaces:
           - FW_concrete/concrete_db_int
         - name: backup_int
+          encap: vlan-201
           concrete_interfaces:
           - FW_concrete/concrete_backup_int
       service_graphs:
@@ -465,8 +467,8 @@ apic:
       - to: 219
         from: 200
         role: external
-        alloc_mode: dynamic
-      alloc_mode: dynamic
+        alloc_mode: inherit
+      alloc_mode: static
     vmm_domains:
     - name: vCenter_VMM
       vendor: VMware
