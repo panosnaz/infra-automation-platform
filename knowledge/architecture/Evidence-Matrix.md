@@ -23,7 +23,7 @@ Three evidence levels, defined in [`mcp-server/src/mcp_server/tools/registry.py`
 | `plan-verified` | The Terraform it drives produces a clean plan against the real APIC. | That the resource is actually produced or valid — a clean plan validates against the provider schema only, never live APIC state (see the OSPF fixture note below). |
 | `live-verified` | Exercised for real — over the MCP protocol against live Nautobot, and/or a genuine Terraform apply + destroy with the APIC fault delta checked. | That it is fault-free forever, or that the current session's containers are up right now — this records a session that *happened*, not a live health check. |
 
-**Live counts** (`registry.by_evidence()`, re-confirmed 2026-12-03): 156 tools total — **127 live-verified, 0 plan-verified, 29 unit-tested**. If these numbers drift from what's below, `mcp-server/tests/unit/test_registry.py::test_live_verified_tools_match_the_documented_count` will fail — that test is the drift guard.
+**Live counts** (`registry.by_evidence()`, re-confirmed 2026-12-07): 158 tools total — **129 live-verified, 0 plan-verified, 29 unit-tested**. If these numbers drift from what's below, `mcp-server/tests/unit/test_registry.py::test_live_verified_tools_match_the_documented_count` will fail — that test is the drift guard.
 
 **What cannot be set at all** — as opposed to how far it is proven — is §6, with one ID per gap.
 
@@ -31,7 +31,7 @@ Three evidence levels, defined in [`mcp-server/src/mcp_server/tools/registry.py`
 
 ---
 
-## 1. MCP Tools — all 156
+## 1. MCP Tools — all 158
 
 ### Live-verified (124)
 
@@ -200,6 +200,8 @@ Rows 144 to 152 (`list_gui_changes`, `adopt_gui_change`, `start_pipeline`, `dele
 | 154 | `create_vpc_domain_policy` | cisco_aci | **Live-verified 2026-11-30** over the real MCP protocol on the lab VM (16/16 checks, throwaway `zz-vpcpol-mcp`): created and read back; selected on `Leaf101-102_vPC` and returned to `default`; delete refused while selected, then deleted; four refusals wrote nothing; fabric intent identical at the end. Terraform `aci_vpc_domain_policy` live-verified apply + destroy (fixture `vpc-domain-policy.yaml`). Dead interval 200–600 s (the APIC's range, measured). Note: the advertised input schema carries no ranges or field descriptions (platform-wide), so the range is stated in the tool description |
 | 155 | `update_vpc_domain_policy` | cisco_aci | **Live-verified 2026-11-30** with row 154: 300 → 400 s, description kept, read back |
 | 156 | `update_pbr_policy` | cisco_aci | **Live-verified 2026-12-03** over the real MCP protocol on the lab VM (13/13 checks): the descriptions of `DB_PBR`, `Backup_PBR` and their destinations changed, nothing else in the tenant's intent; five refusals wrote nothing; applied in place by pipeline 370, read back from the APIC, faults 1080 before and after. A destination's **MAC**: tool write unit-tested only, the Terraform change live-verified in place on a throwaway policy |
+| 157 | `update_vlan_pool` | cisco_aci | **Live-verified 2026-12-07** over the real MCP protocol on the lab VM (13/13 checks): the PBR NIP FW_Physical's C4 / C5 -- FW_PhyPool dynamic -> static, `db_int` vlan-200 / `backup_int` vlan-201 -- only those four values changed; seven refusals wrote nothing. Pipeline 393 replaced the pool and its range (allowed by TF_ALLOW_REPLACE), set the VLANs in place, graph applied on them, no new fault. Terraform also on a throwaway graph (fixture `l4l7-pbr-physical-static.yaml`) |
+| 158 | `update_l4l7_logical_interface` | cisco_aci | **Live-verified 2026-12-07** over the real MCP protocol on the lab VM (13/13 checks): the PBR NIP FW_Physical's C4 / C5 -- FW_PhyPool dynamic -> static, `db_int` vlan-200 / `backup_int` vlan-201 -- only those four values changed; seven refusals wrote nothing. Pipeline 393 replaced the pool and its range (allowed by TF_ALLOW_REPLACE), set the VLANs in place, graph applied on them, no new fault. Terraform also on a throwaway graph (fixture `l4l7-pbr-physical-static.yaml`) |
 
 **On row 35** (`create_fabric_device`) — the one genuinely ambiguous case. Its Nautobot write path is proven correct by direct evidence, but not through the real MCP transport, so it stays at the weaker level by design.
 

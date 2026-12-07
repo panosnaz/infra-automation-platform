@@ -996,6 +996,13 @@ def create_pbr_policy(request: CreatePbrPolicyRequest, *, nautobot: NautobotClie
         "pipeline starts by itself."
     ),
     schema=UpdateVlanPoolRequest,
+    evidence="live-verified",
+    evidence_note=(
+        "Live 2026-12-07 over the real MCP protocol on the lab VM (13/13 checks with update_l4l7_logical_interface, seven refusals "
+        "writing nothing): FW_PhyPool made static and FW's cluster interfaces set to vlan-200 / vlan-201 as the PBR "
+        "NIP FW_Physical's C4 / C5; only those four values changed in the intent. Pipeline 393 replaced the pool and "
+        "its range (TF_ALLOW_REPLACE), set the VLANs in place, graph applied on them, no new fault."
+    ),
 )
 def update_vlan_pool(request: UpdateVlanPoolRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.update_vlan_pool(location=request.location, name=request.name, alloc_mode=request.alloc_mode)
@@ -1013,6 +1020,13 @@ def update_vlan_pool(request: UpdateVlanPoolRequest, *, nautobot: NautobotClient
         "tenant webhook starts a pipeline."
     ),
     schema=UpdateL4L7LogicalInterfaceRequest,
+    evidence="live-verified",
+    evidence_note=(
+        "Live 2026-12-07 over the real MCP protocol on the lab VM (13/13 checks with update_vlan_pool, seven refusals "
+        "writing nothing): FW_PhyPool made static and FW's cluster interfaces set to vlan-200 / vlan-201 as the PBR "
+        "NIP FW_Physical's C4 / C5; only those four values changed in the intent. Pipeline 393 replaced the pool and "
+        "its range (TF_ALLOW_REPLACE), set the VLANs in place, graph applied on them, no new fault."
+    ),
 )
 def update_l4l7_logical_interface(request: UpdateL4L7LogicalInterfaceRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.update_l4l7_logical_interface(tenant=request.tenant, device=request.device, name=request.name,

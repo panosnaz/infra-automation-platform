@@ -285,14 +285,17 @@ def test_live_verified_tools_match_the_documented_count():
 
     156 -> 158 and unit-tested 29 -> 31 on 2026-12-07: update_vlan_pool and
     update_l4l7_logical_interface (a physical firewall on fixed VLANs).
+
+    Live 127 -> 129, unit-tested 31 -> 29 the same day: both called over the
+    real MCP protocol as the PBR NIP FW_Physical's C4 / C5, pipeline 393.
     """
     import mcp_server.tools.aci  # noqa: F401
     import mcp_server.tools.evpn  # noqa: F401
     import mcp_server.tools.generic  # noqa: F401
     from mcp_server.tools.registry import registry
 
-    assert len(registry.by_evidence("live-verified")) == 127
-    assert len(registry.by_evidence("unit-tested")) == 31
+    assert len(registry.by_evidence("live-verified")) == 129
+    assert len(registry.by_evidence("unit-tested")) == 29
     assert len(registry.catalogue()) == 158
 
 
