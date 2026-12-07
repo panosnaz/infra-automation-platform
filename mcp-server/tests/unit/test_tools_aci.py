@@ -3254,3 +3254,15 @@ def test_update_pbr_policy_passes_only_the_fields_given():
                                              destinations=[{"ip": "10.0.2.253", "description": "ASA Po1 (DB)"}]), nautobot=fake)
     assert fake.calls == [("update_pbr_policy", {"tenant": "sales", "name": "DB_PBR", "description": "Through FW",
                                                  "destinations": [{"ip": "10.0.2.253", "description": "ASA Po1 (DB)"}]})]
+
+
+def test_update_vlan_pool_and_logical_interface_dispatch():
+    from mcp_server.schemas.aci import UpdateL4L7LogicalInterfaceRequest, UpdateVlanPoolRequest
+    from mcp_server.tools.aci import update_l4l7_logical_interface, update_vlan_pool
+    fake = _Recorder()
+    update_vlan_pool(UpdateVlanPoolRequest(name="FW_PhyPool", alloc_mode="static"), nautobot=fake)
+    update_l4l7_logical_interface(UpdateL4L7LogicalInterfaceRequest(tenant="sales", device="FW", name="db_int",
+                                                                    encap="vlan-200"), nautobot=fake)
+    assert fake.calls == [("update_vlan_pool", {"location": None, "name": "FW_PhyPool", "alloc_mode": "static"}),
+                          ("update_l4l7_logical_interface", {"tenant": "sales", "device": "FW", "name": "db_int",
+                                                             "encap": "vlan-200"})]

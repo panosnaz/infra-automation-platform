@@ -2653,3 +2653,18 @@ def test_update_pbr_policy_needs_a_change_and_valid_values():
     ):
         with pytest.raises(ValidationError, match=why):
             Req(tenant="sales", name="DB_PBR", **bad)
+
+
+# --- update_vlan_pool / update_l4l7_logical_interface (2026-12-07) -----------------------
+
+def test_update_vlan_pool_and_logical_interface_values():
+    from mcp_server.schemas.aci import UpdateL4L7LogicalInterfaceRequest as Lif
+    from mcp_server.schemas.aci import UpdateVlanPoolRequest as Pool
+    assert Pool(name="FW_PhyPool", alloc_mode="static").alloc_mode == "static"
+    with pytest.raises(ValidationError):
+        Pool(name="FW_PhyPool", alloc_mode="inherit")
+    assert Lif(tenant="sales", device="FW", name="db_int", encap="vlan-200").encap == "vlan-200"
+    assert Lif(tenant="sales", device="FW", name="db_int", encap="").encap == ""
+    for bad in ("200", "vlan-0", "vlan-4095", "vxlan-200"):
+        with pytest.raises(ValidationError):
+            Lif(tenant="sales", device="FW", name="db_int", encap=bad)

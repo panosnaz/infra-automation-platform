@@ -61,6 +61,8 @@ from mcp_server.schemas.aci import (
     CreateL4L7DeviceRequest,
     UpdateL4L7DeviceRequest,
     UpdatePbrPolicyRequest,
+    UpdateVlanPoolRequest,
+    UpdateL4L7LogicalInterfaceRequest,
     CreateLeafInterfacePolicyGroupRequest,
     CreateLeafInterfaceProfileRequest,
     CreatePodPolicyGroupRequest,
@@ -980,6 +982,41 @@ def create_pbr_policy(request: CreatePbrPolicyRequest, *, nautobot: NautobotClie
             "(create_pbr_health_group) and an IP SLA policy (create_ip_sla_policy), then reference them."
         )
     return {"pbr_policy": result, "note": note}
+
+
+@registry.register(
+    name="update_vlan_pool",
+    domain="cisco_aci",
+    description=(
+        "Change an existing fabric-wide VLAN pool's allocation mode, static or dynamic; every range then "
+        "follows the pool. Use static when every VLAN is chosen by the configuration, e.g. a physical firewall's "
+        "cluster interfaces. On the APIC the mode is part of the pool's name, so Terraform REPLACES the pool and "
+        "its ranges and re-points the domains that use it: their VLANs can drop briefly during that apply. "
+        "Refused, writing nothing, for an unknown pool or the mode it already has. Stored on the Location: no "
+        "pipeline starts by itself."
+    ),
+    schema=UpdateVlanPoolRequest,
+)
+def update_vlan_pool(request: UpdateVlanPoolRequest, *, nautobot: NautobotClient) -> dict:
+    return nautobot.update_vlan_pool(location=request.location, name=request.name, alloc_mode=request.alloc_mode)
+
+
+@registry.register(
+    name="update_l4l7_logical_interface",
+    domain="cisco_aci",
+    description=(
+        "Set the VLAN of an existing L4-L7 device's cluster interface (e.g. db_int -> 'vlan-200'), or clear it "
+        "with an empty string. An unmanaged physical firewall needs fixed VLANs: its own port configuration "
+        "must match them. The VLAN must lie in a static range of the device's physical domain pool, or the "
+        "APIC marks the device invalid; the generator refuses such a VLAN before any plan. Refused, writing "
+        "nothing, for an unknown device or interface or the VLAN it already has. Stored on the Tenant, so the "
+        "tenant webhook starts a pipeline."
+    ),
+    schema=UpdateL4L7LogicalInterfaceRequest,
+)
+def update_l4l7_logical_interface(request: UpdateL4L7LogicalInterfaceRequest, *, nautobot: NautobotClient) -> dict:
+    return nautobot.update_l4l7_logical_interface(tenant=request.tenant, device=request.device, name=request.name,
+                                                  encap=request.encap)
 
 
 @registry.register(

@@ -2482,3 +2482,36 @@ def test_every_apic_built_in_policy_needs_no_declaration():
 def test_interface_policy_references_and_built_in_names_are_checked(patch, message):
     with pytest.raises(PolicyReferenceError, match=message):
         _build(extra=patch)
+
+
+# --- A physical L4-L7 device's cluster-interface VLAN (2026-12-07) -----------------------------
+# Measured on the lab APIC: a VLAN outside the domain's pool applies cleanly in Terraform, then the
+# APIC marks the device invalid ("invalid encapsulation on LIf") and the graph fails to apply.
+
+def _l4l7(encaps, pool_mode="static", range_mode="inherit"):
+    from generator.transformer import _validate_l4l7_encaps
+    data = {"apic": {
+        "fabric_policies": {"vlan_pools": [{"name": "FW_PhyPool", "alloc_mode": pool_mode,
+                                            "ranges": [{"from": 200, "to": 219, "alloc_mode": range_mode}]}]},
+        "access_policies": {"physical_domains": [{"name": "FW_PhyDom", "vlan_pool": "FW_PhyPool"}]},
+        "tenants": [{"name": "sales", "services": {"devices": [{
+            "name": "FW", "device_type": "PHYSICAL", "physical_domain": "FW_PhyDom",
+            "logical_interfaces": [{"name": n, **({"encap": e} if e else {})} for n, e in encaps]}]}}]}}
+    _validate_l4l7_encaps(data)
+
+
+def test_cluster_interface_vlans_from_a_static_range_pass():
+    _l4l7([("db_int", "vlan-200"), ("backup_int", "vlan-201")])
+    _l4l7([("db_int", "vlan-219")], pool_mode="dynamic", range_mode="static")
+    _l4l7([("db_int", None), ("backup_int", None)], pool_mode="dynamic", range_mode="dynamic")   # APIC allocates
+
+
+@pytest.mark.parametrize("encaps,pool_mode,range_mode,message", [
+    ([("db_int", "vlan-250")], "static", "inherit", "vlan-250 is not in any range of FW_PhyPool"),
+    ([("db_int", "vlan-200")], "dynamic", "inherit", "a dynamic range"),
+    ([("db_int", "vlan-200")], "static", "dynamic", "a dynamic range"),
+    ([("db_int", "vlan-200"), ("backup_int", "vlan-200")], "static", "inherit", "vlan-200 is used by two"),
+])
+def test_a_cluster_interface_vlan_the_apic_would_refuse_stops_the_generator(encaps, pool_mode, range_mode, message):
+    with pytest.raises(PolicyReferenceError, match=message):
+        _l4l7(encaps, pool_mode, range_mode)

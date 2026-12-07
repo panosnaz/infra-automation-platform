@@ -1880,6 +1880,31 @@ class CreatePbrPolicyRequest(BaseModel):
         return self
 
 
+class UpdateVlanPoolRequest(BaseModel):
+    """Change an existing VLAN pool's allocation mode (2026-12-07). On the APIC the mode is part of the
+    pool's name, so Terraform REPLACES the pool and its ranges and re-points the domains that use it."""
+
+    name: str = Field(description="Name of the existing VLAN pool.")
+    alloc_mode: Literal["static", "dynamic"] = Field(
+        description="New allocation mode. 'static': every VLAN is chosen by the configuration (e.g. a physical "
+                    "firewall's cluster interfaces); 'dynamic': the APIC chooses. Every range of the pool then "
+                    "follows the pool ('inherit').")
+    location: str | None = Field(default=None, description="Nautobot Location holding the fabric intent. Omit to auto-resolve.")
+
+
+class UpdateL4L7LogicalInterfaceRequest(BaseModel):
+    """Set or clear the VLAN of an L4-L7 device's cluster (logical) interface (2026-12-07)."""
+
+    tenant: str = Field(description="Name of the Tenant that owns the L4-L7 device.")
+    device: str = Field(description="Name of the existing logical L4-L7 device.")
+    name: str = Field(description="Name of its existing cluster interface, e.g. 'db_int'.")
+    encap: str = Field(
+        pattern=r"^(vlan-([1-9]\d{0,2}|[1-3]\d{3}|40[0-8]\d|409[0-4]))?$",
+        description="VLAN, e.g. 'vlan-200'; an empty string clears it (the APIC then allocates one from a dynamic "
+                    "pool). For a physical device the VLAN must lie in a static range of its physical domain's "
+                    "pool, or the APIC marks the device invalid; the generator refuses it before any plan.")
+
+
 class PbrDestinationUpdate(BaseModel):
     """A change to one existing destination of a PBR policy, found by its IP."""
 

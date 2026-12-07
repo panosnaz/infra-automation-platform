@@ -884,3 +884,27 @@ def test_update_pbr_policy_refuses_and_writes_nothing():
         with pytest.raises(NautobotError, match=why):
             client.update_pbr_policy("sales", name, **kw)
         assert record.updates == []
+
+
+# ---- update_l4l7_logical_interface (2026-12-07): a cluster interface's VLAN ----------------------
+
+def test_a_cluster_interface_gets_its_vlan_and_loses_it_again():
+    client, record = _tenant_client(_fw(device_type="PHYSICAL", physical_domain="FW_PhyDom"))
+    result = client.update_l4l7_logical_interface("sales", "FW", "db_int", "vlan-200")
+    lifs = record.updates[0]["custom_fields"]["aci_l4l7_services"]["devices"][0]["logical_interfaces"]
+    assert lifs == [{"name": "db_int", "encap": "vlan-200"}, {"name": "backup_int"}]
+    assert result["changed"] == {"encap": {"before": "", "after": "vlan-200"}}
+    client, record = _tenant_client({"aci_l4l7_services": {"devices": [{"name": "FW", "logical_interfaces": lifs}]}})
+    client.update_l4l7_logical_interface("sales", "FW", "db_int", "")
+    assert record.updates[0]["custom_fields"]["aci_l4l7_services"]["devices"][0]["logical_interfaces"][0] == {"name": "db_int"}
+
+
+def test_update_l4l7_logical_interface_refuses_and_writes_nothing():
+    import pytest
+    from mcp_server.errors import NautobotError
+    for device, lif, encap, why in (("Nope", "db_int", "vlan-200", "not found"), ("FW", "nope", "vlan-200", "no cluster interface"),
+                                    ("FW", "db_int", "", "nothing to change")):
+        client, record = _tenant_client(_fw())
+        with pytest.raises(NautobotError, match=why):
+            client.update_l4l7_logical_interface("sales", device, lif, encap)
+        assert record.updates == []

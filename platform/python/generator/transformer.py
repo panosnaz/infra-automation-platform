@@ -221,6 +221,7 @@ def build_netascode_yaml(
     _validate_interface_policy_references(result)
     _validate_route_control_references(result)
     _validate_access_references(result)
+    _validate_l4l7_encaps(result)
     _validate_fabric_references(result)
     _validate_security_references(result)
     _validate_l3out_depth_references(result)
@@ -1464,6 +1465,42 @@ APIC_BUILTIN_POLICIES = {
 }
 _POLICY_LISTS = {"lacp": "lacp_policies", "cdp": "cdp_interface_policies", "lldp": "lldp_interface_policies"}
 _POLICY_LABELS = {"lacp": "LACP", "cdp": "CDP interface", "lldp": "LLDP interface"}
+
+
+def _validate_l4l7_encaps(data: dict[str, Any]) -> None:
+    """A physical L4-L7 device's cluster-interface VLAN must lie in a static range of its domain's pool
+    (2026-12-07). Measured on the lab APIC: outside the pool, Terraform applies cleanly and the APIC then
+    marks the device invalid ("invalid encapsulation on LIf"), so the graph fails to apply. A dynamic
+    range is the APIC's to allocate from. Two cluster interfaces of one device must not share a VLAN."""
+    apic = data.get("apic", {})
+    pools = {p.get("name"): p for p in (apic.get("fabric_policies") or {}).get("vlan_pools", [])}
+    domains = {d.get("name"): d.get("vlan_pool") for d in (apic.get("access_policies") or {}).get("physical_domains", [])}
+    problems: list[str] = []
+    for tenant in apic.get("tenants", []):
+        for device in (tenant.get("services") or {}).get("devices", []):
+            pool = pools.get(domains.get(device.get("physical_domain")))
+            seen: dict[str, str] = {}
+            for lif in device.get("logical_interfaces") or []:
+                encap = lif.get("encap")
+                if not encap:
+                    continue
+                where = f"tenant '{tenant.get('name')}' L4-L7 device '{device.get('name')}' cluster interface '{lif.get('name')}'"
+                if encap in seen:
+                    problems.append(f"{where}: {encap} is used by two cluster interfaces ('{seen[encap]}' too)")
+                seen[encap] = lif.get("name")
+                if pool is None or not str(encap).startswith("vlan-"):
+                    continue
+                vid = int(str(encap)[5:])
+                rng = next((r for r in pool.get("ranges") or [] if int(r.get("from", 0)) <= vid <= int(r.get("to", 0))), None)
+                if rng is None:
+                    problems.append(f"{where}: {encap} is not in any range of {pool.get('name')}")
+                    continue
+                mode = rng.get("alloc_mode") if rng.get("alloc_mode") in ("static", "dynamic") else pool.get("alloc_mode")
+                if mode != "static":
+                    problems.append(f"{where}: {encap} lies in a dynamic range of {pool.get('name')}; a fixed VLAN "
+                                    "needs a static one")
+    if problems:
+        raise PolicyReferenceError("L4-L7 cluster interface VLANs the APIC would refuse:\n  - " + "\n  - ".join(problems))
 
 
 def _validate_access_references(data: dict[str, Any]) -> None:

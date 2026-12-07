@@ -544,3 +544,32 @@ def test_a_cdp_policy_selected_by_a_pc_vpc_group_cannot_be_deleted(lab):
     lab.client.create_pc_vpc_policy_group(None, "G", "vpc", aep="AEP1", cdp_policy="Enable_CDP")
     with pytest.raises(NautobotError, match="PC/vPC policy group 'G' uses this CDP policy"):
         lab.client.delete_fabric_object("cdp_interface_policy", "Enable_CDP")
+
+
+# --- update_vlan_pool (2026-12-07) ------------------------------------------------------------
+
+def _pool_lab(lab):
+    fields = copy.deepcopy(lab.loc.custom_fields)
+    fields["aci_fabric_policies"]["vlan_pools"] = [
+        {"name": "FW_PhyPool", "alloc_mode": "dynamic", "ranges": [{"from": 200, "to": 219, "alloc_mode": "dynamic", "role": "external"}]}]
+    fields["aci_fabric_policies"]["physical_domains"] = [{"name": "FW_PhyDom", "vlan_pool": "FW_PhyPool"}]
+    lab.loc.update({"custom_fields": fields})
+
+
+def test_a_pool_becomes_static_and_its_ranges_follow_it(lab):
+    _pool_lab(lab)
+    result = lab.client.update_vlan_pool(None, "FW_PhyPool", "static")
+    assert _fabric(lab)["vlan_pools"] == [
+        {"name": "FW_PhyPool", "alloc_mode": "static", "ranges": [{"from": 200, "to": 219, "alloc_mode": "inherit", "role": "external"}]}]
+    assert result["changed"] == {"alloc_mode": {"before": "dynamic", "after": "static"},
+                                 "ranges": ["200-219: dynamic -> inherit"]}
+    assert "FW_PhyDom" in result["warning"] and "replace" in result["warning"]
+
+
+def test_update_vlan_pool_refuses_and_writes_nothing(lab):
+    _pool_lab(lab)
+    before = copy.deepcopy(_fabric(lab))
+    for name, mode, why in (("Nope", "static", "not found"), ("FW_PhyPool", "dynamic", "already")):
+        with pytest.raises(NautobotError, match=why):
+            lab.client.update_vlan_pool(None, name, mode)
+    assert _fabric(lab) == before

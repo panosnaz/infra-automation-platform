@@ -125,3 +125,8 @@ def test_every_one_node_graph_template_maps_to_a_node_template_type():
         "ONE_NODE_ADC_ONE_ARM": "ADC_ONE_ARM", "ONE_NODE_ADC_ONE_ARM_L3EXT": "ADC_ONE_ARM",
         "ONE_NODE_ADC_TWO_ARM": "ADC_TWO_ARM",
     }
+
+
+def test_a_logical_interface_sets_its_vlan_from_the_intent():
+    body = _resource_body("aci_l4_l7_logical_interface.this")
+    assert re.search(r'^\s*encap\s*=\s*lookup\(each.value, "encap", null\)', body, re.M)

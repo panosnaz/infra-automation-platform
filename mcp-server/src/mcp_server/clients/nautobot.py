@@ -2316,6 +2316,75 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
             raise NautobotError(f"Nautobot unreachable or auth failed: {exc}") from exc
         return {"tenant": tenant, "pbr_policy": name, "redirect_policies": policies}
 
+    def update_vlan_pool(self, location: str | None, name: str, alloc_mode: str) -> dict:
+        """Change a VLAN pool's allocation mode; every range then inherits it. Refused, writing nothing,
+        for an unknown pool or the mode it already has."""
+        try:
+            location_obj = self._get_location_or_raise(location)
+            fields = copy.deepcopy(dict(location_obj.custom_fields or {}))
+            fabric = fields.get("aci_fabric_policies") or {}
+            pool = next((p for p in fabric.get("vlan_pools") or [] if p.get("name") == name), None)
+            if pool is None:
+                known = ", ".join(p.get("name", "") for p in fabric.get("vlan_pools") or []) or "none"
+                raise NautobotError(f"VLAN pool '{name}' not found on Location '{location_obj.name}' (known: {known})")
+            before = pool.get("alloc_mode") or "dynamic"
+            if before == alloc_mode:
+                raise NautobotError(f"VLAN pool '{name}' is already {alloc_mode}: nothing to change")
+            ranges_changed = []
+            for r in pool.get("ranges") or []:
+                if (r.get("alloc_mode") or "inherit") != "inherit":
+                    ranges_changed.append(f"{r.get('from')}-{r.get('to')}: {r['alloc_mode']} -> inherit")
+                    r["alloc_mode"] = "inherit"
+            pool["alloc_mode"] = alloc_mode
+            location_obj.update({"custom_fields": {"aci_fabric_policies": fabric}})
+        except pynautobot.RequestError as exc:
+            raise NautobotError(f"Nautobot rejected changing VLAN pool '{name}': {exc}") from exc
+        except NautobotError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise NautobotError(f"Nautobot unreachable or auth failed: {exc}") from exc
+        users = [d.get("name") for kind in ("physical_domains", "l3_domains", "vmm_domains")
+                 for d in fabric.get(kind) or [] if d.get("vlan_pool") == name]
+        return {"location": location_obj.name, "vlan_pool": name,
+                "changed": {"alloc_mode": {"before": before, "after": alloc_mode}, "ranges": ranges_changed},
+                "warning": (f"On the APIC the allocation mode is part of the pool's name: Terraform will replace "
+                            f"the pool and its ranges and re-point {', '.join(users) or 'no domain'}. Traffic on "
+                            f"those domains' VLANs can drop briefly during that apply."),
+                "deploy": "Stored on the Location (fabric-wide): no pipeline starts by itself."}
+
+    def update_l4l7_logical_interface(self, tenant: str, device: str, name: str, encap: str) -> dict:
+        """Set (or, with "", clear) the VLAN of an L4-L7 device's cluster interface."""
+        try:
+            tenant_obj = self._get_tenant_or_raise(tenant)
+            custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))
+            devices = (custom_fields.get("aci_l4l7_services") or {}).get("devices") or []
+            dev = next((d for d in devices if d.get("name") == device), None)
+            if dev is None:
+                known = ", ".join(d.get("name", "") for d in devices) or "none"
+                raise NautobotError(f"L4-L7 device '{device}' not found in tenant '{tenant}' (known: {known})")
+            lif = next((li for li in dev.get("logical_interfaces") or [] if li.get("name") == name), None)
+            if lif is None:
+                known = ", ".join(li.get("name", "") for li in dev.get("logical_interfaces") or []) or "none"
+                raise NautobotError(f"L4-L7 device '{device}' has no cluster interface '{name}' (it has: {known})")
+            before = lif.get("encap") or ""
+            if before == encap:
+                raise NautobotError(f"Cluster interface '{name}' already has the VLAN given: nothing to change")
+            if encap:
+                lif["encap"] = encap
+            else:
+                lif.pop("encap", None)
+            tenant_obj.update({"custom_fields": custom_fields})
+        except pynautobot.RequestError as exc:
+            raise NautobotError(f"Nautobot rejected changing cluster interface '{name}': {exc}") from exc
+        except NautobotError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise NautobotError(f"Nautobot unreachable or auth failed: {exc}") from exc
+        return {"tenant": tenant, "l4l7_device": device, "cluster_interface": name,
+                "changed": {"encap": {"before": before, "after": encap}},
+                "deploy": "Stored on the Tenant: the tenant webhook starts a pipeline. The generator refuses a VLAN "
+                          "that is not in a static range of the device's domain pool."}
+
     def update_pbr_policy(self, tenant: str, name: str, description: str | None = None,
                           destinations: list[dict] | None = None) -> dict:
         """Change a redirect policy's description and/or existing destinations' description and MAC.
