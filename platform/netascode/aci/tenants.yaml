@@ -207,13 +207,15 @@ apic:
     - name: FW_Ct
       scope: tenant
       subjects:
+      - name: SSH_Subj
+        filters:
+        - Basic_Fltr
+        reverse_filter_ports: true
+        apply_both_directions: true
       - name: FW_Ct-subj
         filters:
         - Web_Fltr
         service_graph: FW_SGT
-      - name: SSH_Subj
-        filters:
-        - Basic_Fltr
         reverse_filter_ports: true
         apply_both_directions: true
       description: Redirect only HTTP/HTTPS between DB and Backup through the physical
