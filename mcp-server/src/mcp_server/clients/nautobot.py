@@ -576,12 +576,22 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
             raise NautobotError(f"Nautobot unreachable or auth failed: {exc}") from exc
         return {"tenant": tenant, "filter": filter_name, "entries": target["entries"]}
 
-    def create_contract_subject(self, tenant: str, contract: str, subject: dict) -> dict:
+    def create_contract_subject(self, tenant: str, contract: str, subject: dict,
+                                service_graph: str | None = None) -> dict:
         """Append a Subject to an existing Contract. Re-adding the same
-        subject name replaces it in place."""
+        subject name replaces it in place.
+
+        service_graph (2026-12-08): None keeps the graph of the subject being
+        replaced (a new subject gets none), a name attaches that graph, ''
+        removes it. Before this, re-sending a redirect subject to change its
+        filters dropped the graph without a word, and traffic that was meant
+        to go through the firewall was permitted directly instead.
+        """
         try:
             tenant_obj = self._get_tenant_or_raise(tenant)
-            existing = dict(tenant_obj.custom_fields or {}).get("aci_contracts") or {}
+            custom_fields = copy.deepcopy(dict(tenant_obj.custom_fields or {}))
+            existing = custom_fields.get("aci_contracts") or {}
+            subject = dict(subject)
             filters = list(existing.get("filters") or [])
             contracts = list(existing.get("contracts") or [])
 
@@ -598,6 +608,26 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
                     f"Filter(s) {missing} not found in tenant '{tenant}'. Create them first with create_filter."
                 )
 
+            old = next((s for s in target.get("subjects") or [] if s.get("name") == subject["name"]), None)
+            if service_graph is None:
+                if old and old.get("service_graph"):
+                    subject["service_graph"] = old["service_graph"]
+            elif service_graph:
+                graphs = (custom_fields.get("aci_l4l7_services") or {}).get("service_graphs") or []
+                graph = next((g for g in graphs if g.get("name") == service_graph), None)
+                if graph is None:
+                    raise NautobotError(
+                        f"Service graph '{service_graph}' not found in tenant '{tenant}'. "
+                        "Create it first with create_service_graph."
+                    )
+                if graph.get("contract") and graph["contract"] != contract:
+                    raise NautobotError(
+                        f"Service graph '{service_graph}' is deployed for contract '{graph['contract']}' "
+                        f"(its device selection policy names that contract), not '{contract}'. "
+                        f"Add the subject to '{graph['contract']}', or build a graph for '{contract}'."
+                    )
+                subject["service_graph"] = service_graph
+
             subjects = [s for s in list(target.get("subjects") or []) if s.get("name") != subject["name"]]
             subjects.append(subject)
             target["subjects"] = subjects
@@ -609,7 +639,8 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
             raise
         except Exception as exc:  # noqa: BLE001
             raise NautobotError(f"Nautobot unreachable or auth failed: {exc}") from exc
-        return {"tenant": tenant, "contract": contract, "subjects": target["subjects"]}
+        return {"tenant": tenant, "contract": contract, "subjects": target["subjects"],
+                "service_graph": subject.get("service_graph")}
 
     def bind_epg_contract(
         self, tenant: str, application_profile: str, epg: str, contract: str, relation: str

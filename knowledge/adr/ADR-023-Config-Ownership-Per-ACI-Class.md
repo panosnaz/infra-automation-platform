@@ -110,7 +110,7 @@ retyping the change in Nautobot.
    | One filter entry deleted | `delete_filter_entry` (not the filter's last entry) |
    | One filter entry edited | `create_filter_entry` with the entry as the APIC holds it (replaces in place) |
    | One subject deleted | `delete_contract_subject` (not the contract's last subject) |
-   | One subject edited (two-way, no service graph) | `create_contract_subject` with the subject as the APIC holds it (replaces in place) |
+   | One subject edited (two-way) | `create_contract_subject` with the subject as the APIC holds it (replaces in place), its service graph stated explicitly -- `''` when the APIC has none -- since 2026-12-08 |
 
    Reported with the reason, not offered: anything the Ansible executor could not then run
    (port-channel, vPC and FEX static paths; entries with several TCP flags or DSCP; a subject with a

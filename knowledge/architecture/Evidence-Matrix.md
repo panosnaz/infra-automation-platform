@@ -159,7 +159,7 @@ Rows 144 to 152 (`list_gui_changes`, `adopt_gui_change`, `start_pipeline`, `dele
 | # | Tool | Domain | Reason |
 |---|---|---|---|
 | 107 | `create_filter_entry` | cisco_aci | `aci_filter_entry` live-verified via direct Terraform; tool never called live |
-| 108 | `create_contract_subject` | cisco_aci | `aci_contract_subject` live-verified via Phase A; tool never called live |
+| 108 | `create_contract_subject` | cisco_aci | `aci_contract_subject` live-verified via Phase A; tool never called live. `service_graph` (keep / attach / remove a subject's PBR graph, 2026-12-08) unit-tested only |
 | 109 | `bind_epg_contract` | cisco_aci | `aci_epg_to_contract` live-verified via Phase A; tool never called live |
 | 110 | `create_pod_policy_group` | cisco_aci | Terraform (`fabricPodPGrp`) is live-verified, ADR-020 Phase E, including a destroy-safety test; the MCP tool itself was never called live |
 | 111 | `create_access_port_profile` | cisco_aci | XML-compatible access hierarchy, ported 2026-09-08. **Terraform side applied live 2026-09-15** (`infraAccPortP`/`infraHPortS`/`infraPortBlk`/`infraNodeP` present, zero new faults); this MCP tool has still never been called |

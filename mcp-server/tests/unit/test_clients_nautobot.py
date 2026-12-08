@@ -908,3 +908,71 @@ def test_update_l4l7_logical_interface_refuses_and_writes_nothing():
         with pytest.raises(NautobotError, match=why):
             client.update_l4l7_logical_interface("sales", device, lif, encap)
         assert record.updates == []
+
+
+# ---- create_contract_subject and service graphs (2026-12-08) ---------------------------------
+# A subject with a service graph redirects what its filters match (PBR); one without permits it
+# directly. Re-sending a redirect subject to change its filters used to drop the graph silently.
+
+def _pbr_contract():
+    return {
+        "aci_contracts": {
+            "filters": [{"name": "Web_Fltr", "entries": [{"name": "http"}]},
+                        {"name": "Basic_Fltr", "entries": [{"name": "ssh"}]},
+                        {"name": "Sql_Fltr", "entries": [{"name": "sql"}]}],
+            "contracts": [{"name": "FW_Ct", "subjects": [
+                {"name": "FW_Ct-subj", "filters": ["Web_Fltr"], "service_graph": "FW_SGT"},
+                {"name": "SSH_Subj", "filters": ["Basic_Fltr"]}]},
+                {"name": "Other_Ct", "subjects": [{"name": "o", "filters": ["Basic_Fltr"]}]}]},
+        "aci_l4l7_services": {"service_graphs": [{"name": "FW_SGT", "contract": "FW_Ct"},
+                                                 {"name": "Free_SGT"}]},
+    }
+
+
+def _subject(record, contract="FW_Ct", name="FW_Ct-subj"):
+    contracts = record.updates[0]["custom_fields"]["aci_contracts"]["contracts"]
+    ct = next(c for c in contracts if c["name"] == contract)
+    return next(s for s in ct["subjects"] if s["name"] == name)
+
+
+def test_resending_a_redirect_subject_keeps_its_service_graph():
+    client, record = _tenant_client(_pbr_contract())
+    result = client.create_contract_subject("sales", "FW_Ct", {"name": "FW_Ct-subj", "filters": ["Web_Fltr", "Sql_Fltr"]})
+    assert _subject(record) == {"name": "FW_Ct-subj", "filters": ["Web_Fltr", "Sql_Fltr"], "service_graph": "FW_SGT"}
+    assert result["service_graph"] == "FW_SGT"
+
+
+def test_a_subject_gets_a_service_graph_when_named():
+    client, record = _tenant_client(_pbr_contract())
+    client.create_contract_subject("sales", "FW_Ct", {"name": "Sql_Subj", "filters": ["Sql_Fltr"]}, service_graph="FW_SGT")
+    assert _subject(record, name="Sql_Subj")["service_graph"] == "FW_SGT"
+    assert _subject(record)["service_graph"] == "FW_SGT"  # the other redirect subject is untouched
+
+
+def test_an_empty_service_graph_makes_the_subject_permit_directly():
+    client, record = _tenant_client(_pbr_contract())
+    result = client.create_contract_subject("sales", "FW_Ct", {"name": "FW_Ct-subj", "filters": ["Web_Fltr"]}, service_graph="")
+    assert "service_graph" not in _subject(record)
+    assert result["service_graph"] is None
+
+
+def test_a_direct_subject_stays_direct_when_resent():
+    client, record = _tenant_client(_pbr_contract())
+    client.create_contract_subject("sales", "FW_Ct", {"name": "SSH_Subj", "filters": ["Basic_Fltr", "Sql_Fltr"]})
+    assert _subject(record, name="SSH_Subj") == {"name": "SSH_Subj", "filters": ["Basic_Fltr", "Sql_Fltr"]}
+
+
+def test_a_graph_without_a_contract_may_be_attached_anywhere():
+    client, record = _tenant_client(_pbr_contract())
+    client.create_contract_subject("sales", "Other_Ct", {"name": "o", "filters": ["Basic_Fltr"]}, service_graph="Free_SGT")
+    assert _subject(record, contract="Other_Ct", name="o")["service_graph"] == "Free_SGT"
+
+
+def test_create_contract_subject_service_graph_refusals_write_nothing():
+    for contract, graph, why in (("FW_Ct", "Nope_SGT", "Service graph 'Nope_SGT' not found"),
+                                 ("Other_Ct", "FW_SGT", "deployed for contract 'FW_Ct'")):
+        client, record = _tenant_client(_pbr_contract())
+        name = "FW_Ct-subj" if contract == "FW_Ct" else "o"
+        with pytest.raises(NautobotError, match=why):
+            client.create_contract_subject("sales", contract, {"name": name, "filters": ["Basic_Fltr"]}, service_graph=graph)
+        assert record.updates == []

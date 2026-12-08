@@ -401,7 +401,15 @@ def create_filter_entry(request: CreateFilterEntryRequest, *, nautobot: Nautobot
         "Append a Subject (vzSubj) to an existing Contract, binding one or "
         "more existing Filters, with bidirectional/reverse-port/priority/DSCP "
         "control. Use this when a contract needs more than the single "
-        "single-filter subject create_contract emits."
+        "single-filter subject create_contract emits. Re-sending a subject "
+        "name replaces it in place. With service_graph the subject's traffic "
+        "is redirected through that graph (PBR); without one it is permitted "
+        "directly. A re-sent subject keeps its graph unless service_graph is "
+        "given ('' removes it). To steer more traffic to the firewall, add "
+        "entries to the redirect subject's filter (create_filter_entry) or "
+        "re-send that subject with more filters; to permit more traffic "
+        "directly, do the same on a subject without a graph. Keep a port out "
+        "of both kinds of subject in one contract."
     ),
     schema=CreateContractSubjectRequest,
 )
@@ -420,11 +428,15 @@ def create_contract_subject(request: CreateContractSubjectRequest, *, nautobot: 
         subject["description"] = request.description
 
     result = nautobot.create_contract_subject(
-        tenant=request.tenant, contract=request.contract, subject=subject
+        tenant=request.tenant, contract=request.contract, subject=subject,
+        service_graph=request.service_graph,
     )
+    graph = result.get("service_graph") if isinstance(result, dict) else None
+    how = (f"its traffic is redirected through service graph '{graph}'" if graph
+           else "its traffic is permitted directly (no service graph)")
     return {
         "contract": result,
-        "note": f"Subject '{request.name}' added to contract '{request.contract}' in tenant '{request.tenant}'.",
+        "note": f"Subject '{request.name}' added to contract '{request.contract}' in tenant '{request.tenant}'; {how}.",
     }
 
 

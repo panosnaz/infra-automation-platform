@@ -285,6 +285,16 @@ class CreateContractSubjectRequest(BaseModel):
     priority: str | None = Field(default=None, description="QoS priority: 'unspecified', 'level1', 'level2', 'level3'.")
     target_dscp: str | None = Field(default=None, description="Target DSCP marking.")
     description: str = Field(default="", description="Optional free-text description")
+    service_graph: str | None = Field(
+        default=None,
+        description=(
+            "Service graph template (PBR) for this subject: traffic its filters match is redirected "
+            "through the graph's device instead of being permitted directly. Omit to keep what the "
+            "subject has (a re-sent redirect subject stays a redirect subject; a new subject permits "
+            "directly); a name to attach that graph (it must exist in the tenant and, if it was built "
+            "for a contract, for this one); '' to remove the graph so the subject permits directly."
+        ),
+    )
 
     @field_validator("name", "contract")
     @classmethod
@@ -295,6 +305,11 @@ class CreateContractSubjectRequest(BaseModel):
     @classmethod
     def _validate_filters(cls, v: list[str]) -> list[str]:
         return [_validate_aci_name(f) for f in v]
+
+    @field_validator("service_graph")
+    @classmethod
+    def _validate_service_graph(cls, v: str | None) -> str | None:
+        return v if not v else _validate_aci_name(v)
 
 
 class BindEpgContractRequest(BaseModel):

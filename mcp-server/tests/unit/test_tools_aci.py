@@ -3266,3 +3266,15 @@ def test_update_vlan_pool_and_logical_interface_dispatch():
     assert fake.calls == [("update_vlan_pool", {"location": None, "name": "FW_PhyPool", "alloc_mode": "static"}),
                           ("update_l4l7_logical_interface", {"tenant": "sales", "device": "FW", "name": "db_int",
                                                              "encap": "vlan-200"})]
+
+
+@pytest.mark.parametrize("graph", [None, "", "FW_SGT"])
+def test_create_contract_subject_passes_the_service_graph_through(graph):
+    fake = _FakeNautobotClient()
+    request = CreateContractSubjectRequest(tenant="sales", contract="FW_Ct", name="Sql_Subj",
+                                           filters=["Sql_Fltr"], service_graph=graph)
+    create_contract_subject(request, nautobot=fake)
+    name, kwargs = fake.calls[0]
+    assert name == "create_contract_subject"
+    assert kwargs["service_graph"] == graph
+    assert "service_graph" not in kwargs["subject"]

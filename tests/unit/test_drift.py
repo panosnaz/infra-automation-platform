@@ -336,12 +336,13 @@ def test_a_subject_added_to_a_declared_contract():
                     children=kids, declared=[ct])[subj]
     assert e["proposal"] == {"tool": "create_contract_subject", "arguments": {
         "tenant": "acme", "contract": "Ct1", "name": "Extra", "filters": ["F1", "F2"],
-        "apply_both_directions": True, "reverse_filter_ports": False, "priority": "level2"}}
+        "apply_both_directions": True, "reverse_filter_ports": False, "priority": "level2", "service_graph": ""}}
     one_way = _added_with("vzSubj", subj, {}, children=[("vzInTerm", {})], declared=[ct])[subj]
     assert not one_way["adoptable"]
     graph = _added_with("vzSubj", subj, {}, children=[*kids, ("vzRsSubjGraphAtt", {"tnVnsAbsGraphName": "G"})],
                         declared=[ct])[subj]
-    assert not graph["adoptable"] and "service graph" in graph["not_adoptable_reason"]
+    # since 2026-12-08 the tool carries the graph, so the subject is adopted with it
+    assert graph["adoptable"] and graph["proposal"]["arguments"]["service_graph"] == "G"
 
 
 def test_a_hand_made_epg_is_adoptable_once_the_approver_gives_a_vlan_id():
@@ -490,7 +491,7 @@ def test_a_subject_edited_by_hand_is_adopted_by_replacing_it_with_its_filters():
     (e,) = r["changes"]
     assert e["proposal"] == {"tool": "create_contract_subject", "arguments": {
         "tenant": "acme", "contract": "Web_Ct", "name": "s1", "filters": ["web"],
-        "apply_both_directions": True, "reverse_filter_ports": False}}
+        "apply_both_directions": True, "reverse_filter_ports": False, "service_graph": ""}}
 
 
 def test_an_edited_entry_whose_apic_state_cannot_be_read_is_not_offered():
@@ -535,10 +536,10 @@ def test_a_hand_made_contract_is_adopted_as_ordered_steps():
     assert p["then"] == [
         {"tool": "create_contract_subject", "arguments": {
             "tenant": "acme", "contract": "ByHand", "name": "Mgmt", "filters": ["F2"],
-            "apply_both_directions": True, "reverse_filter_ports": False, "priority": "level2"}},
+            "apply_both_directions": True, "reverse_filter_ports": False, "priority": "level2", "service_graph": ""}},
         {"tool": "create_contract_subject", "arguments": {
             "tenant": "acme", "contract": "ByHand", "name": "Web", "filters": ["F1", "F2"],
-            "apply_both_directions": True, "reverse_filter_ports": True}},
+            "apply_both_directions": True, "reverse_filter_ports": True, "service_graph": ""}},
         # create_contract always makes a subject "<name>-subj"; the APIC has none of that name
         {"tool": "delete_contract_subject", "arguments": {"tenant": "acme", "contract": "ByHand", "name": "ByHand-subj"}},
     ]
@@ -601,3 +602,29 @@ def test_the_text_report_shows_every_step_of_a_multi_step_adoption(capsys):
     out = capsys.readouterr().out
     assert "adopt: create_contract" in out
     assert "then (step 2): create_contract_subject" in out and "then (step 3): delete_contract_subject" in out
+
+
+# ---- subjects with a service graph (2026-12-08): create_contract_subject carries the graph ----
+
+def _subject_edited(children):
+    line = _line("changed", {
+        "changed": True, "item": {"tenant": "acme", "contract": "Web_Ct", "subject": "s1"},
+        "previous": [{"vzSubj": {"attributes": {"dn": SUBJ, "name": "s1", "revFltPorts": "yes", "descr": ""}}}],
+        "sent": {"vzSubj": {"attributes": {"revFltPorts": "no"}}}})
+    hand = {"ind": "modification", "user": "jdoe", "created": "2026-11-12T14:02:00", "descr": "Subj modified",
+            "changeSet": "revFltPorts (Old: no, New: yes)"}
+    r = _report(declared=[SUBJ], on_apic={SUBJ}, check_lines=[line], history=_history({SUBJ: [hand]}),
+                apic_attrs=lambda dn: {"name": "s1", "revFltPorts": "yes", "prio": "unspecified", "targetDscp": "unspecified"},
+                apic_children=lambda dn: children)
+    (e,) = r["changes"]
+    return e
+
+
+def test_a_redirect_subject_edited_by_hand_is_adopted_with_its_graph():
+    e = _subject_edited([("vzRsSubjFiltAtt", {"tnVzFilterName": "web"}), ("vzRsSubjGraphAtt", {"tnVnsAbsGraphName": "FW_SGT"})])
+    assert e["adoptable"] and e["proposal"]["arguments"]["service_graph"] == "FW_SGT"
+
+
+def test_a_subject_without_a_graph_is_adopted_as_direct_so_a_graph_removed_by_hand_stays_removed():
+    e = _subject_edited([("vzRsSubjFiltAtt", {"tnVzFilterName": "web"})])
+    assert e["proposal"]["arguments"]["service_graph"] == ""

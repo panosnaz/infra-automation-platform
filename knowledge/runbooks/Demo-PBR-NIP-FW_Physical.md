@@ -72,6 +72,33 @@ Deterministic cross-check at any point:
 After the approved apply, `nip_demo.py verify docs/Configure-PBR-NIP-FW_Physical.changeset.yaml` compares
 the pipeline's APIC read-back with the NIP's Section 8.1 rows, values included.
 
+## Changing what goes through the firewall (any time after the NIP)
+
+FW_Ct decides it per subject: **FW_Ct-subj** (Web_Fltr, service graph FW_SGT) redirects what its filters
+match to the firewall; **SSH_Subj** (Basic_Fltr, no graph) permits what its filters match directly, DB_EPG
+to Backup_EPG. Everything else is dropped by the VRF. Every change below is a Nautobot write that starts a
+tenant pipeline; nothing reaches the APIC before its `terraform_apply` is approved.
+
+| To | Call |
+|---|---|
+| steer one more port to the firewall | `create_filter_entry(tenant=sales, filter_name=Web_Fltr, entry={...})` |
+| steer a new group of traffic to the firewall | `create_filter` (new filter), then `create_contract_subject(contract=FW_Ct, name=FW_Ct-subj, filters=[Web_Fltr, <new>])` -- the subject keeps FW_SGT |
+| permit one more port directly | `create_filter_entry(tenant=sales, filter_name=Basic_Fltr, entry={...})` |
+| permit a new group of traffic directly | `create_filter`, then `create_contract_subject(contract=FW_Ct, name=SSH_Subj, filters=[Basic_Fltr, <new>])`, or a new subject without `service_graph` |
+| stop steering or permitting a port | `delete_filter_entry` (not a filter's last entry) |
+| move a whole subject from the firewall to direct (or back) | `create_contract_subject(..., service_graph="")` (or `service_graph="FW_SGT"`) |
+
+- `create_contract_subject` replaces a subject of the same name and, since 2026-12-08, keeps its service
+  graph unless `service_graph` is given. Before that, re-sending FW_Ct-subj silently made it a direct permit.
+- **Keep a port in one kind of subject only.** The same port in a redirect subject and a direct subject of
+  one contract gives two rules of equal priority; which one the leaf applies is not something to rely on.
+  A broad direct filter (permit any) next to specific redirected ports is different: the specific rule wins.
+- After the firewall, the provider leg permits everything ("Filters After First Node: Allow All", the APIC
+  default; the platform cannot set it yet). It carries only what was redirected.
+- In this lab DB_EPG and Backup_EPG are VMM-only with no vCenter, so the DB-to-Backup rules are not
+  programmed on the leaves; check a change on the contract (Tenants > sales > Contracts > FW_Ct) and in the
+  pipeline's plan and APIC read-back.
+
 ## If something is off
 
 - **"FAILED (read back)" or a refusal in the first reset step:** the tenant is not in the state

@@ -2668,3 +2668,16 @@ def test_update_vlan_pool_and_logical_interface_values():
     for bad in ("200", "vlan-0", "vlan-4095", "vxlan-200"):
         with pytest.raises(ValidationError):
             Lif(tenant="sales", device="FW", name="db_int", encap=bad)
+
+
+def test_contract_subject_service_graph_defaults_to_keep_and_accepts_empty():
+    """None keeps a re-sent subject's graph; '' removes it; a name attaches it (2026-12-08)."""
+    assert CreateContractSubjectRequest(tenant="t", contract="c", name="s", filters=["f"]).service_graph is None
+    assert CreateContractSubjectRequest(tenant="t", contract="c", name="s", filters=["f"], service_graph="").service_graph == ""
+    assert CreateContractSubjectRequest(tenant="t", contract="c", name="s", filters=["f"], service_graph="FW_SGT").service_graph == "FW_SGT"
+
+
+@pytest.mark.parametrize("bad_graph", ["FW SGT", "FW/SGT"])
+def test_contract_subject_rejects_a_bad_service_graph_name(bad_graph):
+    with pytest.raises(ValidationError):
+        CreateContractSubjectRequest(tenant="t", contract="c", name="s", filters=["f"], service_graph=bad_graph)

@@ -1492,6 +1492,28 @@ the other NIPs, still check existence and faults only.
 `configIssues: missing-peer-conn` although both its connection relations are formed; a fresh throwaway
 graph shows the same. The graph and its instance report no issue and no fault.
 
+## Redirected or permitted directly: `create_contract_subject` carries the service graph (2026-12-08)
+
+**Why.** The user wants to change, at any time, which traffic FW_Ct steers to the firewall and which it
+permits directly. That is decided per subject: a subject with a service graph redirects what its filters
+match; one without permits it. `create_contract_subject` could not set a graph, and re-sending a subject
+replaced it without the graph it had: adding a filter to FW_Ct-subj would have turned the redirect into a
+direct permit, with no warning.
+
+**What.** `create_contract_subject` takes `service_graph`: omitted, a re-sent subject keeps its graph (a new
+one gets none); a name attaches that graph, refused when the tenant has no such graph or the graph was built
+for another contract (its device selection policy names that contract); `''` removes it. The reply says
+which of the two the subject now does. The approved-adoption report (`drift.py`) now adopts a hand-edited
+subject with a service graph, and always states the graph (`''` when the APIC has none), so a graph removed in
+the GUI is adopted as removed instead of coming back. No Terraform change: `relation_vz_rs_subj_graph_att` and
+the Ansible executor's `subject_graph_set` were already per subject, and prune removes an undeclared
+`vzRsSubjGraphAtt`.
+
+**Evidence: unit-tested** (client: graph kept, attached, removed, refusals write nothing; schema; dispatch;
+drift adoption with and without a graph). Not yet exercised live; the tool stays `unit-tested` in the
+registry. How to use it on the PBR lab: [Demo-PBR-NIP-FW_Physical.md](../runbooks/Demo-PBR-NIP-FW_Physical.md),
+"Changing what goes through the firewall".
+
 ## A physical firewall on fixed VLANs (2026-12-07)
 
 **Why.** The PBR NIP's physical variant took the lab guide's dynamic pool: the APIC chose the VLAN of each

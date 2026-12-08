@@ -411,8 +411,12 @@ def _subject_proposal(tenant, contract, subj, apic: dict, children: list) -> tup
     kinds = {c for c, _ in children}
     if kinds & {"vzInTerm", "vzOutTerm"}:
         return None, "a one-way subject (separate in and out filters) has no tool"
-    if "vzRsSubjGraphAtt" in kinds:
-        return None, "a subject with a service graph is not adopted by this tool"
+    # Since 2026-12-08 create_contract_subject carries the subject's service graph. State it
+    # explicitly ('' when the APIC has none): left out, the tool keeps Nautobot's graph, and a graph
+    # removed in the GUI would come back with the next apply instead of being adopted.
+    graph = next((a.get("tnVnsAbsGraphName") or "" for c, a in children if c == "vzRsSubjGraphAtt"), "")
+    if "vzRsSubjGraphAtt" in kinds and not graph:
+        return None, "the subject's service graph could not be read by name"
     filters = sorted(a["tnVzFilterName"] for c, a in children if c == "vzRsSubjFiltAtt" and a.get("tnVzFilterName"))
     if not filters:
         return None, "the subject has no filters on the APIC, and Nautobot stores a subject with at least one"
@@ -424,6 +428,7 @@ def _subject_proposal(tenant, contract, subj, apic: dict, children: list) -> tup
         args["priority"] = apic["prio"]
     if apic.get("descr"):
         args["description"] = apic["descr"]
+    args["service_graph"] = graph
     return {"tool": "create_contract_subject", "arguments": args}, ""
 
 
