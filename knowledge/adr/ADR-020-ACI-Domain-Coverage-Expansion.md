@@ -1509,9 +1509,12 @@ the GUI is adopted as removed instead of coming back. No Terraform change: `rela
 the Ansible executor's `subject_graph_set` were already per subject, and prune removes an undeclared
 `vzRsSubjGraphAtt`.
 
-**Evidence: unit-tested** (client: graph kept, attached, removed, refusals write nothing; schema; dispatch;
-drift adoption with and without a graph). Not yet exercised live; the tool stays `unit-tested` in the
-registry. How to use it on the PBR lab: [Demo-PBR-NIP-FW_Physical.md](../runbooks/Demo-PBR-NIP-FW_Physical.md),
+**Evidence.** Unit-tested (client: graph kept, attached, removed, refusals write nothing; schema; dispatch;
+drift adoption with and without a graph). **Live-verified 2026-12-08** on the lab VM over the real MCP
+protocol (7/7 checks): FW_Ct-subj re-sent without `service_graph` kept FW_SGT, the case that used to drop it;
+an unknown graph and a graph built for another contract were refused and wrote nothing. Pipeline 400 planned
+nothing for the APIC: Terraform 0/0/0, Ansible would write and delete nothing (a dropped graph would have
+shown as a prune of `vzRsSubjGraphAtt`). Attaching and removing a graph are unit-tested only. How to use it on the PBR lab: [Demo-PBR-NIP-FW_Physical.md](../runbooks/Demo-PBR-NIP-FW_Physical.md),
 "Changing what goes through the firewall".
 
 ## A physical firewall on fixed VLANs (2026-12-07)

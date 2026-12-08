@@ -412,6 +412,10 @@ def create_filter_entry(request: CreateFilterEntryRequest, *, nautobot: Nautobot
         "of both kinds of subject in one contract."
     ),
     schema=CreateContractSubjectRequest,
+    evidence="live-verified",
+    evidence_note=(
+        "Live 2026-12-08 on the lab VM, over the real MCP protocol (7/7 checks): FW_Ct-subj re-sent without service_graph kept FW_SGT in Nautobot (the case that used to drop it); an unknown graph and a graph built for another contract were refused and wrote nothing. Pipeline 400 planned nothing for the APIC (Terraform 0/0/0, Ansible would write and delete nothing). Attaching a graph and removing one ('') are unit-tested only."
+    ),
 )
 def create_contract_subject(request: CreateContractSubjectRequest, *, nautobot: NautobotClient) -> dict:
     subject: dict = {

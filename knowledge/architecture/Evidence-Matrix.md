@@ -23,7 +23,7 @@ Three evidence levels, defined in [`mcp-server/src/mcp_server/tools/registry.py`
 | `plan-verified` | The Terraform it drives produces a clean plan against the real APIC. | That the resource is actually produced or valid — a clean plan validates against the provider schema only, never live APIC state (see the OSPF fixture note below). |
 | `live-verified` | Exercised for real — over the MCP protocol against live Nautobot, and/or a genuine Terraform apply + destroy with the APIC fault delta checked. | That it is fault-free forever, or that the current session's containers are up right now — this records a session that *happened*, not a live health check. |
 
-**Live counts** (`registry.by_evidence()`, re-confirmed 2026-12-07): 158 tools total — **129 live-verified, 0 plan-verified, 29 unit-tested**. If these numbers drift from what's below, `mcp-server/tests/unit/test_registry.py::test_live_verified_tools_match_the_documented_count` will fail — that test is the drift guard.
+**Live counts** (`registry.by_evidence()`, re-confirmed 2026-12-08): 158 tools total — **130 live-verified, 0 plan-verified, 28 unit-tested**. If these numbers drift from what's below, `mcp-server/tests/unit/test_registry.py::test_live_verified_tools_match_the_documented_count` will fail — that test is the drift guard.
 
 **What cannot be set at all** — as opposed to how far it is proven — is §6, with one ID per gap.
 
@@ -159,7 +159,7 @@ Rows 144 to 152 (`list_gui_changes`, `adopt_gui_change`, `start_pipeline`, `dele
 | # | Tool | Domain | Reason |
 |---|---|---|---|
 | 107 | `create_filter_entry` | cisco_aci | `aci_filter_entry` live-verified via direct Terraform; tool never called live |
-| 108 | `create_contract_subject` | cisco_aci | `aci_contract_subject` live-verified via Phase A; tool never called live. `service_graph` (keep / attach / remove a subject's PBR graph, 2026-12-08) unit-tested only |
+| 108 | `create_contract_subject` | cisco_aci | **Live-verified 2026-12-08** (stays in this table by number): Live 2026-12-08 on the lab VM, over the real MCP protocol (7/7 checks): FW_Ct-subj re-sent without service_graph kept FW_SGT in Nautobot (the case that used to drop it); an unknown graph and a graph built for another contract were refused and wrote nothing. Pipeline 400 planned nothing for the APIC (Terraform 0/0/0, Ansible would write and delete nothing). Attaching a graph and removing one ('') are unit-tested only. `aci_contract_subject` live-verified via Phase A |
 | 109 | `bind_epg_contract` | cisco_aci | `aci_epg_to_contract` live-verified via Phase A; tool never called live |
 | 110 | `create_pod_policy_group` | cisco_aci | Terraform (`fabricPodPGrp`) is live-verified, ADR-020 Phase E, including a destroy-safety test; the MCP tool itself was never called live |
 | 111 | `create_access_port_profile` | cisco_aci | XML-compatible access hierarchy, ported 2026-09-08. **Terraform side applied live 2026-09-15** (`infraAccPortP`/`infraHPortS`/`infraPortBlk`/`infraNodeP` present, zero new faults); this MCP tool has still never been called |
