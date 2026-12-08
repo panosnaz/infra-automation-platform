@@ -1492,6 +1492,10 @@ the other NIPs, still check existence and faults only.
 `configIssues: missing-peer-conn` although both its connection relations are formed; a fresh throwaway
 graph shows the same. The graph and its instance report no issue and no fault.
 
+## The pre-apply backup stops on every APIC `fail-*` state (2026-12-08)
+
+Pipeline 401's apply was refused twice by the pre-apply backup: the APIC's configuration database failed ("Begin Transaction Failed on MitStore"), and its export job ended `fail-no-data` ("No configuration was exported") within a second. `apic_backup.py` recognised only `success`, `fail`, `failed` and `partial-success` as final, so the second attempt polled for the full 600 s until the APIC session expired and logged "Token timeout" instead of the reason. Every `fail-*` state now ends the wait at once with the APIC's own message (unit test, three states). Fail-closed behaviour is unchanged: no backup, no apply.
+
 ## Redirected or permitted directly: `create_contract_subject` carries the service graph (2026-12-08)
 
 **Why.** The user wants to change, at any time, which traffic FW_Ct steers to the firewall and which it

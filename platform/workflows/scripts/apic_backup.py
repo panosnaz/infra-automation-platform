@@ -168,7 +168,9 @@ def _wait(apic: Apic, cls: str, fragment: str, started: str, what: str) -> dict:
     while time.monotonic() < deadline:
         time.sleep(5)
         job = newest_job_after(apic.class_under(cls, fragment), started)
-        if job and job.get("operSt") in _DONE:
+        # Any fail-* state is final too: 'fail-no-data' ended the export of 2026-12-08 within a
+        # second, yet was polled for the full JOB_TIMEOUT until the session expired.
+        if job and (job.get("operSt") in _DONE or str(job.get("operSt", "")).startswith("fail")):
             break
     if not job:
         raise ApicError(f"no {what} job appeared within {JOB_TIMEOUT}s")

@@ -122,6 +122,22 @@ def test_a_failed_job_fails_the_backup():
         apic_backup.create_backup(apic, "x", keep=20)
 
 
+@pytest.mark.parametrize("state", ["fail-no-data", "fail-partial", "failed"])
+def test_a_job_the_apic_failed_stops_the_wait_at_once_with_its_reason(monkeypatch, state):
+    """2026-12-08, pipeline 401: the APIC ended the export 'fail-no-data' ("No configuration was
+    exported") within a second, but only 'fail'/'failed' counted as done, so the script polled for
+    the full 600 s until the APIC session expired and logged "Token timeout" instead of the reason."""
+    monkeypatch.setattr(apic_backup, "JOB_TIMEOUT", 0.3)  # without the fix the wait runs to this
+    job = {**_job(state), "details": "No configuration was exported"}
+    apic = FakeApic(crypt=CONFIGURED, jobs=[job])
+    polls = []
+    real = apic.class_under
+    apic.class_under = lambda cls, frag: (polls.append(cls), real(cls, frag))[1]
+    with pytest.raises(ApicError, match=f"backup job ended '{state}': No configuration was exported"):
+        apic_backup.create_backup(apic, "x", keep=20)
+    assert polls.count("configJob") == 1
+
+
 def test_a_job_that_names_a_missing_snapshot_fails_the_backup():
     apic = FakeApic(crypt=CONFIGURED, jobs=[_job("success")], snapshots=[])
     with pytest.raises(ApicError, match="no snapshot named f-new.tar.gz"):
