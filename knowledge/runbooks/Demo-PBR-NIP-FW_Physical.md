@@ -101,6 +101,10 @@ tenant pipeline; nothing reaches the APIC before its `terraform_apply` is approv
 
 ## If something is off
 
+- **The APIC was restarted or restored and came back empty:** rebuild all three labs with one pipeline,
+  [Demo-Rebuild-From-Nautobot.md](Demo-Rebuild-From-Nautobot.md), "After an APIC reload or restore"
+  (done 2026-12-08, pipeline 408: NIP verified 23/23). Then run the reset below as usual.
+
 - **"FAILED (read back)" or a refusal in the first reset step:** the tenant is not in the state
   FW_Physical leaves (for example FW_Ct has no SSH_Subj, so FW_Ct-subj is its last subject). Read the
   refusal; fix that one object by hand through the agent, then run the reset again.

@@ -6,7 +6,7 @@
 |---|---|
 | Document | Network Implementation Plan (NIP) |
 | Change | VRF route leaking for a shared service (Scenario 1 of the lab guide), from the source of truth |
-| Version / date | 1.7 · 30 November 2026 (revision history: Section 4.5) |
+| Version / date | 1.8 · 8 December 2026 (revision history: Section 4.5) |
 | Prepared by | Network Platform Engineering |
 | Reference | Configure VRF Route Leaking in Shared Services Scenario — LAB, **Scenario 1 only**. Where this document differs from the guide, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -199,6 +199,7 @@ The only attributes of existing objects this change may modify are listed here a
 | 1.5 | 23 November 2026 | Statements about what the source of truth held on a given date, or what the platform could do since a date, removed (security notice, Sections 1.3, 2.3, 4.1 D3/D5/D6, 4.2, 4.4, 7); Section 4.4 renamed Changes to existing objects. The document describes the change only; the pre-check reports the current state. No configuration change. Section 3.4: OSPF_L3Out's VLAN is 55 (transit routing NIP 1.5). | Pipeline 279 |
 | 1.6 | 27 November 2026 | Sections 8.2 and 8.4: leaf-a, leaf-b and both spines are registered in the simulator; the fault families of unregistered switches (F1298 / F0699 / F1299 / F0749) no longer occur; relations to switch objects are shown unformed with no fault. No configuration change. | Not yet deployed |
 | 1.7 | 30 November 2026 | Enable_CDP and Enable_LLDP are the fabric's standard CDP and LLDP policies, shared by every lab, project and NIP (change-owner rule): Section 4.3 and Step 7. No configuration change. | Not deployed (text only) |
+| 1.8 | 8 December 2026 | No change to the design or the objects. Section 7: in the lab the pipeline re-arms the configuration backup itself (Step 31); after an APIC reload one pipeline rebuilds the whole configuration from the source of truth, and the plan to expect. Done on 8 December 2026, after the APIC's configuration database failed, and verified (Section 8.1, 13 of 13). | Pipeline 408 (rebuild) |
 
 ## 5  Implementation rules
 
@@ -572,7 +573,7 @@ Carried out by the engineer, not the AI agent (rule R7). Commands run from the r
 
 #### Step 31 — Re-arm the configuration backup (only after an APIC reload)
 
-Every apply is preceded by an APIC configuration backup, and a reload removes the APIC's AES export passphrase. Without it the backup fails closed and nothing is applied.
+Every apply is preceded by an APIC configuration backup, and a reload removes the APIC's AES export passphrase. Without it the backup fails closed and nothing is applied. In the lab the pipeline does this itself (CI variable APIC_AUTO_ARM_ENCRYPTION=true, never set for a customer APIC); run the commands below only where that variable is not set.
 
 ```
 source platform/terraform/aci/scripts/load-vault-creds.sh
@@ -616,6 +617,8 @@ $env:PLATFORM_ENVIRONMENT = 'simulator'
 ```
 
 Repeat with --object for SharedServices_VRF, SharedServices_BD, SharedServices_EPG, Web_EPG, Presales_BD and WebServices_Ct. See Section 8.2 for the expected result.
+
+**If the APIC is reloaded or restored empty.** Nothing in this document is entered again. Once the APIC is back with its switches registered, one ACI pipeline started from the source of truth (Step 32) recreates the whole configuration: this change and the other labs of Section 4.3 together. In the plan (Step 33) expect creations, and in-place changes only to the registrations of the four switches: the APIC keeps them through a reload but drops the platform's label (annotation), which Terraform sets again; nothing removed, in Terraform or in ansible-prune-plan.txt. Measured on 8 December 2026, after the APIC's configuration database failed and the APIC was restarted empty: pipeline 408 created 67 objects through Terraform and 96 through Ansible, with no new configuration fault, and all 13 checks of Section 8.1 were OK. Procedure: knowledge/runbooks/Demo-Rebuild-From-Nautobot.md.
 
 ## 8  Verification
 

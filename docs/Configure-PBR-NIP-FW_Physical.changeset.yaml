@@ -32,7 +32,7 @@
 
 format: 1
 nip: Configure-PBR-NIP-FW_Physical
-nip_version: "1.6"
+nip_version: "1.7"
 nip_document: docs/Configure-PBR-NIP-FW_Physical.md
 title: Policy-based redirect through the physical firewall FW, tenant sales
 tenant: sales

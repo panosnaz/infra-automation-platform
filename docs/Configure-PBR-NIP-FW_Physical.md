@@ -7,7 +7,7 @@
 | Document | Network Implementation Plan (NIP) |
 | Change | Policy-based redirect (PBR) of the web traffic between the DB and Backup tiers through an L4-L7 firewall, from the source of truth |
 | Variant | **FW_Physical**: the firewall as a physical device on two vPCs across leaf-a and leaf-b (eth1/6 and eth1/7 on both). The variant with the guide's virtual ASAv is Configure-PBR-NIP-FW_Virtual (it needs vCenter). |
-| Version / date | 1.6 · 7 December 2026 (revision history: Section 4.5) |
+| Version / date | 1.7 · 8 December 2026 (revision history: Section 4.5) |
 | Prepared by | Network Platform Engineering |
 | Reference | Configure Policy-Based Redirect to Layer 4–Layer 7 Service Node — LAB (guide Steps 1–61). Where this document differs from the guide, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -84,6 +84,18 @@ FW_Ct has a second subject, **SSH_Subj**, with the filter **Basic_Fltr** (SSH, T
 | Anything else (e.g. Telnet, FTP) | none | **Dropped** by the fabric |
 
 Both subjects apply in both directions with reverse filter ports, the defaults. Figure 3 shows the complete tenant policy of this change.
+
+**Changing the split later.** Which traffic goes through the firewall is decided per subject, so it can be changed without touching the firewall's objects:
+
+| To | Change |
+|---|---|
+| Send one more port through the firewall | Add an entry to Web_Fltr |
+| Send a new group of traffic through the firewall | Add a filter to FW_Ct-subj (the subject keeps its service graph FW_SGT) |
+| Permit one more port directly | Add an entry to Basic_Fltr |
+| Permit a new group of traffic directly | Add a filter to SSH_Subj, or a new subject without a service graph |
+| Stop a port | Remove its entry; the fabric then drops it |
+
+A port belongs in one of the two subjects only: in both, the two rules have the same priority and which one applies is not defined. A broad direct filter beside specific redirected ports is different: the specific rule wins. Each such change is a change to this design: approved by the change owner, written to the source of truth and deployed by the pipeline (Section 7).
 
 ![Figure 3 — Tenant policy model: bridge domains, EPGs, contract, service graph, device and redirect policies](Configure-PBR-NIP-FW_Physical-diagrams/NIP-03-tenant-policy-model.png)
 
@@ -223,6 +235,7 @@ C4: the APIC names a VLAN pool after its allocation mode, so Terraform **replace
 | 1.4 | 30 November 2026 | Server_IPG: port-channel policy system-static-on (APIC's built-in static channel), CDP policy Enable_CDP and LLDP policy Enable_LLDP (D4, change-owner decision). Steps 9 and 10 added for the shared policies Enable_CDP and Enable_LLDP; later steps renumbered. | Pipeline 341 |
 | 1.5 | 3 December 2026 | Descriptions that still named the guide's virtual ASAv name the physical firewall: DB_PBR, Backup_PBR and their destinations (Steps 32, 33), FW_Ct (Step 37); the description of FW (Step 30) is now also written when an existing virtual FW is changed (C3). Wording in Sections 2.3, 4.1 (D2), 4.2 and Figure 2. Descriptions only: addresses, MACs and behaviour are unchanged. | Pipeline 370 |
 | 1.6 | 7 December 2026 | The firewall's VLANs are fixed (D11, change-owner decision): FW_PhyPool is a static pool (Steps 15, 16; change C4) and the cluster interfaces carry VLAN 200 (db_int) and 201 (backup_int) (Step 30; change C5). Before, the APIC chose them from a dynamic pool, and they changed when the fabric was rebuilt. Section 3.3 gives the ASA engineer the two VLANs; Sections 2.2, 3.5, 4.1, 8.1, Appendix A and Figure 4 follow. | Pipeline 393 |
+| 1.7 | 8 December 2026 | No change to the design or the objects. Section 2.3: how the split between the firewall and direct traffic is changed later. Section 7: the fabric is rebuilt from the source of truth after an APIC reload; done on 8 December 2026, after the APIC's configuration database failed, and verified (Section 8.1, 23 of 23). Section 9 corrected: removing the service graph from FW_Ct-subj permits the web traffic directly; it does not drop it. | Pipeline 408 (rebuild) |
 
 ## 5  Implementation rules
 
@@ -727,6 +740,8 @@ $env:PLATFORM_ENVIRONMENT = 'simulator'
 
 Repeat with --object for DB_EPG, Backup_EPG, Backup_BD, FW_Ct and FW. See Section 8.2 for the expected result.
 
+**If the APIC is reloaded or restored empty.** Nothing in this document is entered again. Once the APIC is back with its switches registered, one ACI pipeline started from the source of truth recreates the whole configuration: this change and the other labs of Section 4.3 together. The pipeline first sets the APIC's backup passphrase again; approving its terraform_apply is the only manual step. Measured on 8 December 2026, after the APIC's configuration database failed and the APIC was restarted empty: pipeline 408 created 67 objects through Terraform and 96 through Ansible, with no new configuration fault; all 23 checks of Section 8.1 were OK, and the service graph was applied on VLANs 200 and 201. Procedure: knowledge/runbooks/Demo-Rebuild-From-Nautobot.md.
+
 ## 8  Verification
 
 ### 8.1  Configuration on the APIC
@@ -792,7 +807,7 @@ The demo APIC is a simulator without vCenter. leaf-a, leaf-b and both spines are
 ## 9  Rollback
 
 - **APIC:** every apply is preceded by a configuration backup, kept as the pipeline artifact apic-backup.json. Restore it with the runbook knowledge/runbooks/ACI-Restore-From-Pre-Apply-Backup.md.
-- **Source of truth:** objects added under rule R3 and changes made under C1–C3 are reverted only on an explicit request from the change owner, never automatically. Reverting C3 (`update_l4l7_device` back to virtual) first needs the concrete device removed. Removing the service graph from FW_Ct-subj, or the contract from either EPG, stops the redirect at once; the web traffic is then dropped, because FW_Ct-subj still matches it.
+- **Source of truth:** objects added under rule R3 and changes made under C1–C3 are reverted only on an explicit request from the change owner, never automatically. Reverting C3 (`update_l4l7_device` back to virtual) first needs the concrete device removed. Removing the service graph from FW_Ct-subj stops the redirect at once: the web traffic is then permitted directly, without the firewall, because FW_Ct-subj still matches it. Removing the contract from either EPG drops all traffic between the two tiers.
 
 ## Appendix A — Object checklist in dependency order
 

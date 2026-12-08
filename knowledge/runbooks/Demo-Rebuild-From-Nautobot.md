@@ -6,7 +6,7 @@ domain: cisco_aci
 status: active
 tags: [demo, runbook, rebuild, evidence]
 owner: platform-engineering-team
-last_updated: 2026-09-17
+last_updated: 2026-12-08
 ---
 
 # Demo Runbook — Rebuild the ACI Fabric from Nautobot
@@ -14,6 +14,45 @@ last_updated: 2026-09-17
 **What this demonstrates.** Nautobot holds the intent. The APIC holds nothing that cannot be rebuilt from it. Erase the fabric, run the pipeline, and the fabric comes back.
 
 **What it does not demonstrate.** That every scenario deploys cleanly. One does not, by design — see [§5](#5-the-one-scenario-that-will-not-come-back-clean). Read that before you stand in front of anyone.
+
+---
+
+## After an APIC reload or restore: one pipeline (the current way)
+
+This is how the lab APIC is rebuilt today, whether it was wiped on purpose or came back empty after a restart
+or restore. Everything runs in CI on the lab VM; nothing is applied by hand. Sections 0–4 below are the
+original hand-run demo of 2026-09-17, kept for a laptop rehearsal.
+
+1. **Check the APIC is ready** (read only): it answers and is `in-service`; `fabricNode` lists leaf-a/leaf-b
+   (101/102) and both spines `active` (the pipeline registers them if not, `TF_VAR_register_fabric_membership`);
+   `fvTenant` holds only `common`, `infra`, `mgmt`. Expect no backup passphrase (`pkiExportEncryptionKey`
+   `keyConfigured: no`) and no `platform-pre-apply` export policy: the pipeline recreates both.
+2. **Do not approve a pipeline that was waiting before the reload.** Its saved plan was made against the old
+   APIC. Start a new one: the trigger token is in Nautobot's webhook `gitlab-pipeline-trigger` (never print it);
+   POST `/api/v4/projects/1/trigger/pipeline` with `ref=copilot/aci-platform-comparison` and
+   `variables[DOMAIN]=aci`. No `TF_ALLOW_REPLACE` is needed: everything is a creation. Older gates stop
+   themselves (superseded check).
+3. **Review the plan** in the ACI child pipeline (`get_plan_changes`, or `review-plan`): creations, plus an
+   in-place change to each switch registration (`aci_rest_managed.fabric_node_identity`, 4 on 2026-12-08): the
+   APIC keeps the registrations through a reload but drops the platform's annotation, which Terraform sets again.
+   **Nothing destroyed**; Ansible writes its classes and deletes nothing.
+4. **Approve `terraform_apply`.** With `APIC_AUTO_ARM_ENCRYPTION=true` it first sets the backup passphrase
+   from Vault, takes the pre-apply backup, then prune, Terraform apply and Ansible apply.
+5. **Verify:** the pipeline's `verify_apic_faults` is `clean`; `show_status` of `sales` is `stable` with the
+   new pipeline; each NIP passes
+   `mcp-server/.venv/Scripts/python platform/workflows/scripts/nip_demo.py verify docs/<NIP>.changeset.yaml --pipeline <child>`
+   (VRF route leaking, transit routing, PBR FW_Physical).
+
+| Date | Why the APIC was empty | Pipeline | Result |
+|---|---|---|---|
+| 2026-12-03 | Restored after its configuration database failed (pipeline 356 stopped at the backup) | 357 / child 358 | 67 added; 170/170 objects read back; all three NIPs verified; graph `applied` |
+| 2026-12-08 | Restarted after the same database error (pipeline 401: backup `fail-no-data`) | 407 / child 408 | 67 added, 4 changed, 0 destroyed; 96 Ansible writes, 0 deletes; faults `clean`; NIPs 13/13, 17/17, 23/23; graph `applied` on VLANs 200/201 |
+
+**If the pre-apply backup fails with "Begin Transaction Failed on MitStore" or `fail-no-data`** ("No
+configuration was exported"), the APIC's own configuration database is failing: the platform will not apply
+without a backup. Restart the APIC (restore if a restart does not help), then follow the steps above.
+Since 2026-12-08 the backup stops at once with the APIC's message; before, it waited 600 s and reported
+"Token timeout".
 
 ---
 

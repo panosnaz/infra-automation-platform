@@ -6,7 +6,7 @@
 |---|---|
 | Document | Network Implementation Plan (NIP) |
 | Change | Implementation of transit routing on the reloaded APIC, from the source of truth |
-| Version / date | 1.7 · 30 November 2026 (revision history: Section 4.3) |
+| Version / date | 1.8 · 8 December 2026 (revision history: Section 4.3) |
 | Prepared by | Network Platform Engineering |
 | Reference | Enable Transit Routing (DCACIA lab guide). Where this document differs from the guide, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -179,6 +179,7 @@ Two design rules apply throughout:
 | 1.5 | 23 November 2026 | OSPF_L3Out encapsulation vlan-20 → vlan-55 (D8; Sections 2.1, 3.2, 3.4, 4.2, 6.6 Step 28, 8, Appendix A; Figures 1, 3 and 4): VLAN 20 lies outside ExtL3_Pool, the pool of ExtL3Dom, and the APIC refused the interface (fault F0467) once the leaves were registered. Configuration change: the VLAN of OSPF_L3Out's SVI on leaf-b eth1/1; the Catalyst's SVI tags VLAN 55. | Pipeline 254 |
 | 1.6 | 27 November 2026 | Section 8.2 and 8.4: leaf-a, leaf-b and both spines are registered in the simulator; F1298 / F0699 / F1299 / F1893 no longer occur; relations to switch objects are shown unformed with no fault. No configuration change. | Not yet deployed |
 | 1.7 | 30 November 2026 | Enable_LLDP and Enable_CDP are the fabric's standard LLDP and CDP policies, shared by every lab, project and NIP (change-owner rule): Steps 12 and 13, the clash check. No configuration change. | Not deployed (text only) |
+| 1.8 | 8 December 2026 | No change to the design or the objects. Section 7: in the lab the pipeline re-arms the configuration backup itself (Step 44); Step 46 expects, after a reload, in-place changes to the four switch registrations (their label only) besides the creations; one pipeline rebuilds the whole configuration from the source of truth. Done on 8 December 2026, after the APIC's configuration database failed, and verified (Section 8.1, 17 of 17). | Pipeline 408 (rebuild) |
 
 ## 5  Implementation rules
 
@@ -705,7 +706,7 @@ Carried out by the engineer, not the AI agent (rule R7). Commands run from the r
 
 #### Step 44 — Re-arm the configuration backup
 
-Every apply is preceded by an APIC configuration backup, and a reload removes the APIC's AES export passphrase. Without it the backup fails closed and nothing is applied.
+Every apply is preceded by an APIC configuration backup, and a reload removes the APIC's AES export passphrase. Without it the backup fails closed and nothing is applied. In the lab the pipeline does this itself (CI variable APIC_AUTO_ARM_ENCRYPTION=true, never set for a customer APIC); run the commands below only where that variable is not set.
 
 ```
 source platform/terraform/aci/scripts/load-vault-creds.sh
@@ -724,7 +725,7 @@ $env:PYTHONPATH = 'src'
 .venv/Scripts/python -m platform_reasoning review-plan
 ```
 
-**Expected:** creates only (no changes, no deletes); the count matches Terraform's own Plan line. The plan also recreates the next labs' objects, because the pipeline deploys everything in the source of truth.
+**Expected:** creates, and after a reload in-place changes only to the registrations of the four switches (the platform's label, which the APIC drops at a reload); no deletes, in Terraform or in ansible-prune-plan.txt; the count matches Terraform's own Plan line. The plan also recreates the next labs' objects, because the pipeline deploys everything in the source of truth.
 
 #### Step 47 — Approve the apply
 
@@ -738,6 +739,8 @@ $env:PLATFORM_ENVIRONMENT = 'simulator'
 ```
 
 Repeat with --object for OSPF_L3Out, BGP_L3Out, Cat_ExtNet, Nexus_ExtNet, Uni-Route-Profile-OUT, match-permit-prefix-out, deny-prefix-out, FileServices_Ct and DB_BD. See Section 8.2 for the expected result.
+
+**If the APIC is reloaded or restored empty.** Nothing in this document is entered again. Once the APIC is back with its switches registered, one ACI pipeline started from the source of truth (Step 45) recreates the whole configuration: this change and the other labs of Section 4.3 together. In the plan (Step 46) expect creations, and in-place changes only to the registrations of the four switches: the APIC keeps them through a reload but drops the platform's label (annotation), which Terraform sets again; nothing removed, in Terraform or in ansible-prune-plan.txt. Measured on 8 December 2026, after the APIC's configuration database failed and the APIC was restarted empty: pipeline 408 created 67 objects through Terraform and 96 through Ansible, with no new configuration fault, and all 17 checks of Section 8.1 were OK. Procedure: knowledge/runbooks/Demo-Rebuild-From-Nautobot.md.
 
 ## 8  Verification
 
