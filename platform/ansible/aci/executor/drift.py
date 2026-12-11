@@ -320,8 +320,9 @@ def propose(change: dict) -> tuple[dict | None, str]:
         tenant, ap, epg, path = m.groups()
         port = _PORT_PATH.match(path)
         if not port:
-            return None, ("only a static path on a single port can be adopted; the Ansible executor does not "
-                          "run port-channel, vPC or FEX paths yet")
+            return None, ("only a static path on a single port can be adopted; a port-channel or vPC path "
+                          "made on the APIC has no adoption mapping yet (the executor deploys them since "
+                          "2026-12-11), and the executor does not run FEX paths")
         pod, node, module, portno = (int(x) for x in port.groups())
         base = {"tenant": tenant, "application_profile": ap, "epg": epg, "pod_id": pod, "node_id": node,
                 "module": module, "port": portno}

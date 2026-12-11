@@ -245,14 +245,14 @@
         ap: "{{ item.ap }}"
         epg: "{{ item.epg }}"
         encap_id: "{{ item.encap }}"
-        interface_type: switch_port
+        interface_type: "{{ item.interface_type }}"
         interface_mode: "{{ item.mode }}"
         pod_id: "{{ item.pod }}"
-        leafs: "{{ item.node }}"
-        interface: "{{ item.module }}/{{ item.port }}"
+        leafs: "{{ item.leafs }}"
+        interface: "{{ item.interface }}"
         state: present
       loop: "{{ static_path_add }}"
-      loop_control: { label: "{{ item.epg }} node-{{ item.node }} eth{{ item.module }}/{{ item.port }} vlan-{{ item.encap }}" }
+      loop_control: { label: "{{ item.epg }} {{ item.path }} vlan-{{ item.encap }}" }
 
     - name: Match rules (add or change)
       cisco.aci.aci_match_rule:

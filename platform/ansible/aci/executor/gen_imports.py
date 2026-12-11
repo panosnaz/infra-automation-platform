@@ -62,8 +62,13 @@ def _all(delta: dict) -> list[tuple[str, str]]:
         out.append((f'aci_epg_to_contract.this["{c["tenant"]}/{c["ap"]}/{c["epg"]}/{kind}/{c["contract"]}"]',
                     f"uni/tn-{c['tenant']}/ap-{c['ap']}/epg-{c['epg']}/{rn}-{c['contract']}"))
     for p in delta.get("static_path_add") or []:
-        path = f"topology/pod-{p['pod']}/paths-{p['node']}/pathep-[eth{p['module']}/{p['port']}]"
-        out.append((f'aci_epg_to_static_path.this["{p["tenant"]}/{p["ap"]}/{p["epg"]}/{p["node"]}/{p["module"]}/{p["port"]}"]',
+        # Keys as main.tf's local.static_path_bindings builds them; the path is the APIC tDn.
+        kind = p.get("path_type", "port")
+        key = (f"vpc/{p['node']}-{p['node2']}/{p['policy_group']}" if kind == "vpc"
+               else f"pc/{p['node']}/{p['policy_group']}" if kind == "port_channel"
+               else f"{p['node']}/{p['module']}/{p['port']}")
+        path = p.get("path") or f"topology/pod-{p['pod']}/paths-{p['node']}/pathep-[eth{p['module']}/{p['port']}]"
+        out.append((f'aci_epg_to_static_path.this["{p["tenant"]}/{p["ap"]}/{p["epg"]}/{key}"]',
                     f"uni/tn-{p['tenant']}/ap-{p['ap']}/epg-{p['epg']}/rspathAtt-[{path}]"))
     # Batch 2: a *_set item is imported only when it is an add ("new").
     def new(kind):

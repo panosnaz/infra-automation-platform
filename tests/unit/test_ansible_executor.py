@@ -168,6 +168,56 @@ def test_every_object_has_one_dn_inside_the_customer_scope():
         assert expected in dns
 
 
+def _with_bundle_paths():
+    doc = _doc()
+    doc["apic"]["tenants"][0]["application_profiles"][0]["endpoint_groups"][0]["static_paths"] += [
+        {"path_type": "vpc", "pod_id": 2, "node_id": 202, "node_id2": 201, "policy_group": "FW_vPC",
+         "encap": "vlan-229"},
+        {"path_type": "port_channel", "pod_id": 1, "node_id": 101, "policy_group": "FW_PC", "encap": "vlan-230",
+         "mode": "untagged"},
+    ]
+    return doc
+
+
+def test_vpc_and_port_channel_static_paths_are_declared_not_refused():
+    # 2026-12-11: the multi-pod A1 NIP's vPC paths stopped every pipeline at owner_split
+    # (KeyError 'port'), and once past that would have been refused as "only port handled".
+    _, d, unsupported = desired.build(_with_bundle_paths())
+    assert unsupported == []
+    by_type = {p["interface_type"]: p for p in d["static_path_add"]}
+    assert set(by_type) == {"switch_port", "vpc", "port_channel"}
+    assert by_type["vpc"].items() >= {"pod": 2, "leafs": ["201", "202"], "interface": "FW_vPC", "encap": 229,
+                                   "mode": "regular"}.items()
+    assert by_type["port_channel"].items() >= {"pod": 1, "leafs": ["101"], "interface": "FW_PC", "encap": 230,
+                                            "mode": "untagged"}.items()
+    assert by_type["switch_port"].items() >= {"pod": 1, "leafs": ["101"], "interface": "1/7", "node": 101,
+                                           "module": 1, "port": 7}.items()
+
+
+def test_vpc_and_port_channel_static_paths_have_the_apic_dn():
+    _, d, _ = desired.build(_with_bundle_paths())
+    dns = [dn for dn, _ in desired.objects(d)]
+    epg = "uni/tn-acme/ap-AP1/epg-EPG1"
+    for path in ("topology/pod-2/protpaths-201-202/pathep-[FW_vPC]",
+                 "topology/pod-1/paths-101/pathep-[FW_PC]",
+                 "topology/pod-1/paths-101/pathep-[eth1/7]"):
+        assert f"{epg}/rspathAtt-[{path}]" in dns
+
+
+def test_a_fex_static_path_is_still_refused():
+    doc = _doc()
+    doc["apic"]["tenants"][0]["application_profiles"][0]["endpoint_groups"][0]["static_paths"].append(
+        {"path_type": "fex", "pod_id": 1, "node_id": 101, "fex_id": 150, "module": 1, "port": 1, "encap": "vlan-5"})
+    assert any("static path type fex" in u for u in desired.build(doc)[2])
+
+
+def test_the_static_path_task_takes_its_type_leafs_and_interface_from_the_item():
+    task = PLAYBOOK.split("- name: EPG static paths (add)")[1].split("- name:")[0]
+    assert 'interface_type: "{{ item.interface_type }}"' in task
+    assert 'leafs: "{{ item.leafs }}"' in task
+    assert 'interface: "{{ item.interface }}"' in task
+
+
 def test_system_tenants_are_never_in_scope():
     doc = _doc()
     doc["apic"]["tenants"].append({"name": "common"})

@@ -698,8 +698,39 @@ def domain_items(epg):
     return out
 
 
+STATIC_PATH_TYPES = ("port", "port_channel", "vpc")
+
+
 def path_key(p):
-    return (p.get("pod_id", 1), p["node_id"], p.get("module", 1), p["port"])
+    """The path's APIC target (tDn): one key per path, whatever its type. A FEX path, which the
+    executor does not run, still gets a key so that it can be reported as unsupported."""
+    pod, kind = p.get("pod_id", 1), p.get("path_type", "port")
+    if kind == "vpc":
+        a, b = sorted((int(p["node_id"]), int(p["node_id2"])))
+        return f"topology/pod-{pod}/protpaths-{a}-{b}/pathep-[{p['policy_group']}]"
+    if kind == "port_channel":
+        return f"topology/pod-{pod}/paths-{p['node_id']}/pathep-[{p['policy_group']}]"
+    if kind == "port":
+        return f"topology/pod-{pod}/paths-{p['node_id']}/pathep-[eth{p.get('module', 1)}/{p['port']}]"
+    return f"{kind}:{sorted(p.items())}"
+
+
+def static_path_item(base, p):
+    """One static_path_add/remove item: what aci_static_binding_to_epg needs (interface_type, leafs,
+    interface), the APIC target `path`, and for a port its node/module/port (gen_imports, drift)."""
+    kind = p.get("path_type", "port")
+    item = {**base, "pod": p.get("pod_id", 1), "path_type": kind, "path": path_key(p),
+            "encap": int(str(p["encap"]).replace("vlan-", "")), "mode": p.get("mode", "regular")}
+    if kind == "vpc":
+        a, b = sorted((int(p["node_id"]), int(p["node_id2"])))
+        return {**item, "interface_type": "vpc", "leafs": [str(a), str(b)], "interface": p["policy_group"],
+                "node": a, "node2": b, "policy_group": p["policy_group"]}
+    if kind == "port_channel":
+        return {**item, "interface_type": "port_channel", "leafs": [str(p["node_id"])],
+                "interface": p["policy_group"], "node": p["node_id"], "policy_group": p["policy_group"]}
+    module = p.get("module", 1)
+    return {**item, "interface_type": "switch_port", "leafs": [str(p["node_id"])],
+            "interface": f"{module}/{p['port']}", "node": p["node_id"], "module": module, "port": p["port"]}
 
 
 def bindings(delta, unsupported, base, old_epg, new_epg):
@@ -740,18 +771,16 @@ def bindings(delta, unsupported, base, old_epg, new_epg):
     np_ = {path_key(p): p for p in new_epg.get("static_paths") or []}
     for k in sorted(np_):
         p = np_[k]
-        if p.get("path_type", "port") != "port":
-            unsupported.append(f"{label}: static path type {p.get('path_type')} (only port handled)")
+        if p.get("path_type", "port") not in STATIC_PATH_TYPES:
+            unsupported.append(f"{label}: static path type {p.get('path_type')} "
+                               f"(only {', '.join(STATIC_PATH_TYPES)} handled)")
             continue
         if op.get(k) != p:
-            delta["static_path_add"].append({**base, "pod": k[0], "node": k[1], "module": k[2], "port": k[3],
-                                             "encap": int(str(p["encap"]).replace("vlan-", "")),
-                                             "mode": p.get("mode", "regular")})
+            delta["static_path_add"].append(static_path_item(base, p))
     for k in sorted(set(op) - set(np_)):
         p = op[k]
-        delta["static_path_remove"].append({**base, "pod": k[0], "node": k[1], "module": k[2], "port": k[3],
-                                            "encap": int(str(p["encap"]).replace("vlan-", "")),
-                                            "mode": p.get("mode", "regular")})
+        if p.get("path_type", "port") in STATIC_PATH_TYPES:
+            delta["static_path_remove"].append(static_path_item(base, p))
 
 
 def compute(old, new):
