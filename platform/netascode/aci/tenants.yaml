@@ -68,6 +68,11 @@ apic:
     - name: SharedServices_BD
       unicast_routing: true
       vrf: SharedServices_VRF
+    - name: MP_FW_CCL_BD
+      unicast_routing: false
+      vrf: Presales_VRF
+      arp_flooding: true
+      l2_unknown_unicast: flood
     application_profiles:
     - name: eCommerce_AP
       endpoint_groups:
@@ -151,6 +156,27 @@ apic:
           domain_type: vmm
           deployment_immediacy: immediate
           resolution_immediacy: immediate
+      - name: MP_FW_CCL_EPG
+        bridge_domain: MP_FW_CCL_BD
+        description: Multi-pod firewall cluster control link
+        domains:
+        - name: MP_FW_PhyDom
+          domain_type: physical
+        static_paths:
+        - mode: regular
+          encap: vlan-229
+          pod_id: 1
+          node_id: 101
+          node_id2: 102
+          path_type: vpc
+          policy_group: MP_FW_CCL_DC1_vPC
+        - mode: regular
+          encap: vlan-229
+          pod_id: 2
+          node_id: 201
+          node_id2: 202
+          path_type: vpc
+          policy_group: MP_FW_CCL_DC2_vPC
     filters:
     - name: WebServices_Filter
       entries:
@@ -320,6 +346,7 @@ apic:
       - name: Redirect_FW
         filters:
         - MP_Web_Redirect_Flt
+        service_graph: MP_FW_PBR_SGT
         reverse_filter_ports: true
         apply_both_directions: true
       description: IT clients to web servers -- selected traffic through the multi-pod
@@ -500,6 +527,41 @@ apic:
           encap: vlan-201
           concrete_interfaces:
           - FW_concrete/concrete_backup_int
+      - name: MP_FW
+        managed: false
+        trunking: false
+        description: ASA cluster across two pods, spanned EtherChannel, one-arm
+        device_type: PHYSICAL
+        service_type: FW
+        context_aware: single-Context
+        function_type: GoTo
+        physical_domain: MP_FW_PhyDom
+        concrete_devices:
+        - name: FW-DC1
+          interfaces:
+          - name: FW-DC1-Data
+            pod_id: 1
+            node_id: 101
+            node_id2: 102
+            path_type: vpc
+            policy_group: MP_FW_DATA_Pod1_vPC
+          description: Cluster unit in pod 1, Po10 on vPC MP_FW_DATA_Pod1_vPC
+        - name: FW-DC2
+          interfaces:
+          - name: FW-DC2-Data
+            pod_id: 2
+            node_id: 201
+            node_id2: 202
+            path_type: vpc
+            policy_group: MP_FW_DATA_Pod2_vPC
+          description: Cluster unit in pod 2, Po10 on vPC MP_FW_DATA_Pod2_vPC
+        promiscuous_mode: false
+        logical_interfaces:
+        - name: FW_OneArm
+          encap: vlan-220
+          concrete_interfaces:
+          - FW-DC1/FW-DC1-Data
+          - FW-DC2/FW-DC2-Data
       service_graphs:
       - name: FW_SGT
         device: FW
@@ -516,6 +578,22 @@ apic:
           bridge_domain: Backup_BD
         node_name: N1
         description: Single-node FW service graph with PBR
+        template_type: FW_ROUTED
+      - name: MP_FW_PBR_SGT
+        device: MP_FW
+        consumer:
+          bridge_domain: MP_FW_SVC_BD
+          l3_destination: false
+          redirect_policy: MP_FW_PBR
+          logical_interface: FW_OneArm
+        contract: MP_IT-Web_Ct
+        provider:
+          bridge_domain: MP_FW_SVC_BD
+          l3_destination: false
+          redirect_policy: MP_FW_PBR
+          logical_interface: FW_OneArm
+        node_name: N1
+        description: Multi-pod firewall Model A1 -- anycast one-arm redirect
         template_type: FW_ROUTED
       redirect_policies:
       - name: DB_PBR
@@ -537,6 +615,17 @@ apic:
         - ip: 10.0.9.253
           mac: 00:50:56:00:00:BB
           description: ASA Po2 (Backup)
+        destination_type: L3
+        threshold_enable: false
+        resilient_hashing: false
+      - name: MP_FW_PBR
+        anycast: true
+        pod_aware: false
+        description: Redirect IT to web through the multi-pod firewall cluster (anycast)
+        destinations:
+        - ip: 10.0.20.10
+          mac: 00:50:56:AA:00:10
+          description: Cluster one-arm (both pods)
         destination_type: L3
         threshold_enable: false
         resilient_hashing: false
@@ -657,6 +746,26 @@ apic:
       bundle_type: vpc
       description: Firewall Backup leg, leaf-a and leaf-b eth1/7
       lacp_policy: LACP_Active
+    - aep: MP_FW_AAEP
+      name: MP_FW_DATA_Pod1_vPC
+      bundle_type: vpc
+      description: FW-DC1 data (spanned EtherChannel), leaf-a and leaf-b eth1/20
+      lacp_policy: LACP_Active
+    - aep: MP_FW_AAEP
+      name: MP_FW_DATA_Pod2_vPC
+      bundle_type: vpc
+      description: FW-DC2 data (spanned EtherChannel), leaf-c and leaf-d eth1/20
+      lacp_policy: LACP_Active
+    - aep: MP_FW_AAEP
+      name: MP_FW_CCL_DC1_vPC
+      bundle_type: vpc
+      description: FW-DC1 cluster control link, leaf-a and leaf-b eth1/21
+      lacp_policy: LACP_Active
+    - aep: MP_FW_AAEP
+      name: MP_FW_CCL_DC2_vPC
+      bundle_type: vpc
+      description: FW-DC2 cluster control link, leaf-c and leaf-d eth1/21
+      lacp_policy: LACP_Active
     cdp_interface_policies:
     - name: Enable_CDP
       admin_state: enabled
@@ -734,6 +843,48 @@ apic:
           from_port: 7
         policy_group: FW_Backup_vPC
         selector_type: range
+    - name: MP_A1_Pod1_IntProf
+      selectors:
+      - name: MP_FW_Data
+        blocks:
+        - name: blk1
+          to_card: 1
+          to_port: 20
+          from_card: 1
+          from_port: 20
+        policy_group: MP_FW_DATA_Pod1_vPC
+        selector_type: range
+      - name: MP_FW_CCL
+        blocks:
+        - name: blk1
+          to_card: 1
+          to_port: 21
+          from_card: 1
+          from_port: 21
+        policy_group: MP_FW_CCL_DC1_vPC
+        selector_type: range
+      description: Multi-pod firewall Model A1, pod 1
+    - name: MP_A1_Pod2_IntProf
+      selectors:
+      - name: MP_FW_Data
+        blocks:
+        - name: blk1
+          to_card: 1
+          to_port: 20
+          from_card: 1
+          from_port: 20
+        policy_group: MP_FW_DATA_Pod2_vPC
+        selector_type: range
+      - name: MP_FW_CCL
+        blocks:
+        - name: blk1
+          to_card: 1
+          to_port: 21
+          from_card: 1
+          from_port: 21
+        policy_group: MP_FW_CCL_DC2_vPC
+        selector_type: range
+      description: Multi-pod firewall Model A1, pod 2
     leaf_profiles:
     - name: Leaf101_SwProf
       selectors:
@@ -765,6 +916,28 @@ apic:
         selector_type: range
       access_port_profiles:
       - Leaf101-102_IntProf
+    - name: MP_A1_Pod1_SwProf
+      selectors:
+      - name: MP_A1_Pod1_Sel
+        node_blocks:
+        - name: blk1
+          to_node: 102
+          from_node: 101
+        selector_type: range
+      description: Multi-pod firewall Model A1, pod 1
+      access_port_profiles:
+      - MP_A1_Pod1_IntProf
+    - name: MP_A1_Pod2_SwProf
+      selectors:
+      - name: MP_A1_Pod2_Sel
+        node_blocks:
+        - name: blk1
+          to_node: 202
+          from_node: 201
+        selector_type: range
+      description: Multi-pod firewall Model A1, pod 2
+      access_port_profiles:
+      - MP_A1_Pod2_IntProf
   fabric_inventory:
     nodes:
     - name: leaf-a
