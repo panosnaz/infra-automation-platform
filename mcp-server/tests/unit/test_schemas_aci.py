@@ -2767,3 +2767,15 @@ def test_an_enabled_threshold_with_ordered_percentages_is_accepted():
 def test_a_disabled_threshold_needs_no_percentages():
     """The negative case: the lab's DB_PBR / Backup_PBR (threshold off, no percentages) stay valid."""
     CreatePbrPolicyRequest(tenant="sales", name="DB_PBR", destination_ip="10.0.2.253")
+
+
+# --- create_contract: the first subject's name (2026-12-11) ---------------------------------
+
+def test_a_contracts_first_subject_is_named_after_the_contract_by_default():
+    assert CreateContractRequest(tenant="t", name="web-ct", filter_name="f").subject_name is None
+
+
+@pytest.mark.parametrize("bad", ["", "has space", "semi;colon"])
+def test_a_contracts_first_subject_name_must_be_an_aci_name(bad):
+    with pytest.raises(ValidationError):
+        CreateContractRequest(tenant="t", name="web-ct", filter_name="f", subject_name=bad)

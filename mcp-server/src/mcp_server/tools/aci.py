@@ -307,6 +307,7 @@ def create_contract(request: CreateContractRequest, *, nautobot: NautobotClient)
         ether_type=request.ether_type,
         ip_protocol=request.ip_protocol,
         description=request.description,
+        subject_name=request.subject_name,
     )
     return {
         "contract": result,

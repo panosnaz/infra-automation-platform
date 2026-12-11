@@ -1,0 +1,108 @@
+# Demo reset for the NIP "Configure the multi-pod firewall -- Model A1": returns the source of truth
+# to the multi-pod BASE, so that A1 can be shown again, or another model (A2, B, C) deployed on the
+# same base.
+#
+# Starting point = the base (Prepare-MultiPod-FW-Base-NIP) without Model A1: no firewall MP_FW, no
+# redirect policy MP_FW_PBR, no service graph MP_FW_PBR_SGT, no cluster control link (MP_FW_CCL_BD,
+# MP_FW_CCL_EPG), none of A1's ports, profiles and vPC policy groups, and Redirect_FW without a
+# service graph (SSH, HTTP and HTTPS permitted directly again). The NIP check then reports Steps
+# 3-20 Missing and asks C1 again.
+#
+# Kept: the whole base (pod-2 leaves, MP_FW_PhyPool / PhyDom / AAEP, Leaf201-202_vPC, the BDs, EPGs,
+# filters and the contract MP_IT-Web_Ct), and LACP_Active and Leaf101-102_vPC, which the PBR lab
+# shares.
+#
+# Order matters: the graph references the contract, the device and the redirect policy, so the
+# subject lets go of the graph first, then the graph goes, then what it used. A policy group goes
+# only after the profiles that select it.
+#
+# Run:  mcp-server/.venv/Scripts/python platform/workflows/scripts/nip_demo.py reset <this file>
+# --dry-run first. Tenant writes start pipelines by themselves; approve only the NEWEST one: its plan
+# only deletes. Run this reset BEFORE the base's reset and before the PBR lab's reset (that one stops
+# at Leaf101-102_vPC and LACP_Active while A1 uses them).
+#
+# done_when uses the change set's check format; `absent: true` = the path finds nothing.
+
+format: 1
+nip_changeset: docs/Configure-MultiPod-FW-NIP-A1.changeset.yaml
+tenant: sales
+
+steps:
+  # ---- tenant: the redirect and the firewall removed ------------------------------------------------
+  - what: Subject Redirect_FW without a service graph (traffic permitted directly again)
+    done_when: {source: tenant, path: "json_intent.aci_contracts.contracts[name=MP_IT-Web_Ct].subjects[name=Redirect_FW].service_graph", absent: true}
+    note: An empty service_graph removes the graph from the subject; its filter stays.
+    write:
+      - create_contract_subject: {tenant: sales, contract: MP_IT-Web_Ct, name: Redirect_FW, filters: [MP_Web_Redirect_Flt], service_graph: ""}
+
+  - what: Service graph MP_FW_PBR_SGT removed
+    done_when: {source: tenant, path: "json_intent.aci_l4l7_services.service_graphs[name=MP_FW_PBR_SGT]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: service_graph, name: MP_FW_PBR_SGT}
+
+  - what: L4-L7 device MP_FW removed (with its concrete devices FW-DC1 and FW-DC2)
+    done_when: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=MP_FW]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: l4l7_device, name: MP_FW}
+
+  - what: Redirect policy MP_FW_PBR removed
+    done_when: {source: tenant, path: "json_intent.aci_l4l7_services.redirect_policies[name=MP_FW_PBR]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: pbr_policy, name: MP_FW_PBR}
+
+  - what: EPG MP_FW_CCL_EPG removed (with its domain and its two vPC paths)
+    done_when: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_FW_CCL_EPG]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: epg, name: MP_FW_CCL_EPG, application_profile: MultiPod_AP}
+
+  - what: Bridge domain MP_FW_CCL_BD removed
+    done_when: {source: tenant, path: "bridge_domains[name=MP_FW_CCL_BD]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: bridge_domain, name: MP_FW_CCL_BD}
+
+  # ---- fabric: Model A1's ports removed ---------------------------------------------------------------
+  - what: Switch profile MP_A1_Pod1_SwProf removed
+    done_when: {source: fabric, path: "fabric_policies.leaf_profiles[name=MP_A1_Pod1_SwProf]", absent: true}
+    write:
+      - delete_fabric_object: {kind: leaf_profile, name: MP_A1_Pod1_SwProf}
+
+  - what: Switch profile MP_A1_Pod2_SwProf removed
+    done_when: {source: fabric, path: "fabric_policies.leaf_profiles[name=MP_A1_Pod2_SwProf]", absent: true}
+    write:
+      - delete_fabric_object: {kind: leaf_profile, name: MP_A1_Pod2_SwProf}
+
+  - what: Interface profile MP_A1_Pod1_IntProf removed (with its selectors MP_FW_Data and MP_FW_CCL)
+    done_when: {source: fabric, path: "fabric_policies.access_port_profiles[name=MP_A1_Pod1_IntProf]", absent: true}
+    write:
+      - delete_fabric_object: {kind: access_port_profile, name: MP_A1_Pod1_IntProf}
+
+  - what: Interface profile MP_A1_Pod2_IntProf removed (with its selectors MP_FW_Data and MP_FW_CCL)
+    done_when: {source: fabric, path: "fabric_policies.access_port_profiles[name=MP_A1_Pod2_IntProf]", absent: true}
+    write:
+      - delete_fabric_object: {kind: access_port_profile, name: MP_A1_Pod2_IntProf}
+
+  - what: vPC policy group MP_FW_DATA_Pod1_vPC removed
+    done_when: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=MP_FW_DATA_Pod1_vPC]", absent: true}
+    write:
+      - delete_fabric_object: {kind: pc_vpc_policy_group, name: MP_FW_DATA_Pod1_vPC}
+
+  - what: vPC policy group MP_FW_DATA_Pod2_vPC removed
+    done_when: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=MP_FW_DATA_Pod2_vPC]", absent: true}
+    write:
+      - delete_fabric_object: {kind: pc_vpc_policy_group, name: MP_FW_DATA_Pod2_vPC}
+
+  - what: vPC policy group MP_FW_CCL_DC1_vPC removed
+    done_when: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=MP_FW_CCL_DC1_vPC]", absent: true}
+    write:
+      - delete_fabric_object: {kind: pc_vpc_policy_group, name: MP_FW_CCL_DC1_vPC}
+
+  - what: vPC policy group MP_FW_CCL_DC2_vPC removed
+    done_when: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=MP_FW_CCL_DC2_vPC]", absent: true}
+    write:
+      - delete_fabric_object: {kind: pc_vpc_policy_group, name: MP_FW_CCL_DC2_vPC}
+
+# What the NIP check must report at the starting point (the script checks it after the reset).
+# Steps 1-2 are the PBR lab's shared objects, 21 is the base's subject (asked as C1).
+expected_check:
+  missing_steps: ["3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20"]
+  changes_to_ask: ["C1"]

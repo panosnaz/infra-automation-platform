@@ -370,6 +370,10 @@ def _build_bridge_domains(prefixes: list[dict[str, Any]]) -> list[dict[str, Any]
             entry["ep_move_detect_mode"] = v
         if (v := cf.get("aci_bd_pim")) is not None:
             entry["pim"] = bool(v)
+        # fvBD unicastRoute, 2026-12-11: an L2-only BD (a firewall cluster or
+        # failover link). Unset keeps the default above (routing on).
+        if (v := cf.get("aci_bd_unicast_routing")) is not None:
+            entry["unicast_routing"] = bool(v)
 
         # A bridge domain may carry SEVERAL subnets. Nautobot models a BD as a
         # Prefix, so two prefixes naming the same BD are two subnets of ONE

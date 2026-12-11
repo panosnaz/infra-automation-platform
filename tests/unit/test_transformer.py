@@ -263,6 +263,22 @@ def test_bridge_domain_boolean_false_is_still_emitted_not_treated_as_unset():
     assert bd["pim"] is False
 
 
+def test_bridge_domain_unicast_routing_off_is_emitted_when_set():
+    """An L2-only BD (a firewall cluster or failover link): aci_bd_unicast_routing False."""
+    tenants = [_tenant("ACI:acme", vrfs=[{"name": "acme-vrf"}])]
+    prefixes = [_prefix("10.0.0.0/24", "ACI:acme", "acme-bd", "acme-vrf",
+                        custom_fields={"aci_bd_unicast_routing": False})]
+    bd = build_netascode_yaml(tenants, prefixes)["apic"]["tenants"][0]["bridge_domains"][0]
+    assert bd["unicast_routing"] is False
+
+
+def test_bridge_domain_unicast_routing_stays_on_when_the_field_is_unset():
+    tenants = [_tenant("ACI:acme", vrfs=[{"name": "acme-vrf"}])]
+    prefixes = [_prefix("10.0.0.0/24", "ACI:acme", "acme-bd", "acme-vrf", custom_fields={})]
+    bd = build_netascode_yaml(tenants, prefixes)["apic"]["tenants"][0]["bridge_domains"][0]
+    assert bd["unicast_routing"] is True
+
+
 def test_bridge_domain_ip_data_plane_learning_is_emitted_when_set():
     tenants = [_tenant("ACI:acme", vrfs=[{"name": "acme-vrf"}])]
     prefixes = [_prefix("10.0.0.0/24", "ACI:acme", "acme-bd", "acme-vrf",

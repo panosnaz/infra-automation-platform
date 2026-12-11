@@ -212,11 +212,21 @@ class CreateContractRequest(BaseModel):
     ether_type: str = Field(default="ip", description="Filter entry ether type, only used when the filter is newly created.")
     ip_protocol: str = Field(default="unspecified", description="Filter entry IP protocol, only used when the filter is newly created.")
     description: str = Field(default="", description="Optional free-text description")
+    subject_name: str | None = Field(
+        default=None,
+        description="Name of the contract's first subject. Unset: '<contract>-subj'. Add further subjects "
+                    "with create_contract_subject.",
+    )
 
     @field_validator("name", "filter_name")
     @classmethod
     def _validate_name(cls, v: str) -> str:
         return _validate_aci_name(v)
+
+    @field_validator("subject_name")
+    @classmethod
+    def _validate_subject_name(cls, v: str | None) -> str | None:
+        return None if v is None else _validate_aci_name(v)
 
 
 class FilterEntrySpec(BaseModel):

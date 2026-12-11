@@ -160,6 +160,11 @@ class UpdateBridgeDomainRequest(BaseModel):
         default=None, description="Enable GARP-based endpoint move detection."
     )
     pim: bool | None = Field(default=None, description="Enable PIM (L3 multicast) on the BD. ACI default: false.")
+    unicast_routing: bool | None = Field(
+        default=None,
+        description="Route on this BD. false makes it Layer 2 only, e.g. a firewall cluster control or "
+                    "failover link, which has no ACI gateway: create the BD without a subnet. ACI default: true.",
+    )
 
     @field_validator("mac")
     @classmethod

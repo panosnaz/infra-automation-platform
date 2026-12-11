@@ -1841,9 +1841,16 @@ def test_create_contract_passes_every_field_through():
                              nautobot=fake)
     assert fake.calls == [("create_contract", {
         "tenant": "ACI:acme", "name": "web-ct", "filter_name": "web-flt", "scope": "context",
-        "ether_type": "ip", "ip_protocol": "unspecified", "description": "",
+        "ether_type": "ip", "ip_protocol": "unspecified", "description": "", "subject_name": None,
     })]
     assert "web-ct" in result["note"]
+
+
+def test_create_contract_passes_a_named_first_subject_through():
+    fake = _Recorder()
+    create_contract(CreateContractRequest(tenant="ACI:acme", name="web-ct", filter_name="any-flt",
+                                          subject_name="Permit_Direct"), nautobot=fake)
+    assert fake.calls[0][1]["subject_name"] == "Permit_Direct"
 
 
 def test_create_l3out_passes_every_field_through():

@@ -1,0 +1,93 @@
+# Demo reset for the NIP "Prepare the multi-pod firewall base": returns the source of truth to the
+# lab WITHOUT the multi-pod firewall, so the whole multi-pod demo can be given again.
+#
+# Run the model's reset first (Configure-MultiPod-FW-NIP-A1.demo-reset.yaml, or B's / C's): while a
+# model is deployed, its service graph holds the contract MP_IT-Web_Ct and its EPG holds the BD and
+# the vPC pair, and this reset stops at the first of them with the platform's refusal.
+#
+# Starting point = no MultiPod_AP and its EPGs, no MP_IT_BD / MP_WEB_BD / MP_FW_SVC_BD, no contract
+# MP_IT-Web_Ct and its filters, no MP_FW_PhyPool / PhyDom / AAEP and no Leaf201-202_vPC. The NIP
+# check then reports those objects Missing and asks no question.
+#
+# Kept: leaf-c and leaf-d (no platform tool removes a fabric device; they have no serial, so the
+# APIC never had them), and every shared object: leaf-a, leaf-b, tenant sales, Presales_VRF,
+# vCenter_VMM_Pool and vCenter_VMM.
+#
+# Run:  mcp-server/.venv/Scripts/python platform/workflows/scripts/nip_demo.py reset <this file>
+# --dry-run first. Tenant writes start pipelines by themselves; approve only the NEWEST one: its plan
+# only deletes.
+#
+# done_when uses the change set's check format; `absent: true` = the path finds nothing.
+
+format: 1
+nip_changeset: docs/Prepare-MultiPod-FW-Base-NIP.changeset.yaml
+tenant: sales
+
+steps:
+  # ---- tenant ------------------------------------------------------------------------------------------
+  - what: EPG MP_IT_EPG removed (with its domain and contract binding)
+    done_when: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_IT_EPG]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: epg, name: MP_IT_EPG, application_profile: MultiPod_AP}
+
+  - what: EPG MP_WEB_EPG removed (with its domain and contract binding)
+    done_when: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_WEB_EPG]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: epg, name: MP_WEB_EPG, application_profile: MultiPod_AP}
+
+  - what: Contract MP_IT-Web_Ct removed (with its subjects Permit_Direct and Redirect_FW)
+    done_when: {source: tenant, path: "json_intent.aci_contracts.contracts[name=MP_IT-Web_Ct]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: contract, name: MP_IT-Web_Ct}
+
+  - what: Filter MP_Web_Redirect_Flt removed
+    done_when: {source: tenant, path: "json_intent.aci_contracts.filters[name=MP_Web_Redirect_Flt]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: filter, name: MP_Web_Redirect_Flt}
+
+  - what: Filter MP_Any_Flt removed
+    done_when: {source: tenant, path: "json_intent.aci_contracts.filters[name=MP_Any_Flt]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: filter, name: MP_Any_Flt}
+
+  - what: Bridge domain MP_IT_BD removed
+    done_when: {source: tenant, path: "bridge_domains[name=MP_IT_BD]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: bridge_domain, name: MP_IT_BD}
+
+  - what: Bridge domain MP_WEB_BD removed
+    done_when: {source: tenant, path: "bridge_domains[name=MP_WEB_BD]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: bridge_domain, name: MP_WEB_BD}
+
+  - what: Bridge domain MP_FW_SVC_BD removed
+    done_when: {source: tenant, path: "bridge_domains[name=MP_FW_SVC_BD]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: bridge_domain, name: MP_FW_SVC_BD}
+
+  # ---- fabric --------------------------------------------------------------------------------------------
+  - what: vPC protection group Leaf201-202_vPC removed
+    done_when: {source: fabric, path: "fabric_policies.vpc_domains[name=Leaf201-202_vPC]", absent: true}
+    write:
+      - delete_fabric_object: {kind: vpc_domain, name: Leaf201-202_vPC}
+
+  - what: AAEP MP_FW_AAEP removed
+    done_when: {source: fabric, path: "fabric_policies.aeps[name=MP_FW_AAEP]", absent: true}
+    write:
+      - delete_fabric_object: {kind: aep, name: MP_FW_AAEP}
+
+  - what: Physical domain MP_FW_PhyDom removed
+    done_when: {source: fabric, path: "fabric_policies.physical_domains[name=MP_FW_PhyDom]", absent: true}
+    write:
+      - delete_fabric_object: {kind: physical_domain, name: MP_FW_PhyDom}
+
+  - what: VLAN pool MP_FW_PhyPool removed
+    done_when: {source: fabric, path: "fabric_policies.vlan_pools[name=MP_FW_PhyPool]", absent: true}
+    write:
+      - delete_fabric_object: {kind: vlan_pool, name: MP_FW_PhyPool}
+
+# What the NIP check must report at the starting point (the script checks it after the reset).
+# Steps 3-4 (leaf-c, leaf-d) stay Present: kept, see above.
+expected_check:
+  missing_steps: ["5", "6", "7", "8", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25"]
+  changes_to_ask: []

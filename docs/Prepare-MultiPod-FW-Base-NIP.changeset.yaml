@@ -1,0 +1,284 @@
+# Change set of the NIP "Prepare the multi-pod firewall base" (MultiPod Base): the objects every
+# multi-pod firewall model shares -- Model A (anycast cluster), B (active/standby pair per pod) and
+# C (stretched active/standby pair). A model's own NIP (Configure-MultiPod-FW-NIP-A1, ...) adds its
+# firewall on top of this base; this NIP deploys no firewall and no redirect.
+#
+# The NIP (Markdown) is the document people approve. This file is the same change as data, for
+# the platform: every object of the NIP's Section 6 as the exact platform tool call that writes it,
+# and the exact values to check in the source of truth. The Network Platform Operator agent
+# implements THIS file; it does not interpret the NIP's prose.
+#
+# How to read it (format version 1):
+#   check.source  fabric = get_fabric_intent()      tenant = get_tenant_intent(tenant)
+#   check.path    where the object sits in that reply; [key=value] picks one list item
+#   check.expect  every value listed must be equal; a list must contain the items listed.
+#                 Keys not listed are not compared.
+#   Present   = found, every expected value equal       -> nothing written
+#   Missing   = not found                               -> write: the calls, in order
+#   Different = found, a value differs                  -> reported. Written only when the
+#               difference is one of change_existing and the change owner said yes.
+#   shared: true = another lab or NIP uses the object too: created only if missing, never changed.
+#
+#   verify_on_apic  after an approved apply: `contains` finds the row's objects in the APIC read-back;
+#               `expect`, where given, lists an object (end of its DN) and the values the APIC must
+#               hold. Checked by `nip_demo.py verify`.
+#
+# Kept in step with the NIP: when the NIP changes, its version and this file change together.
+
+format: 1
+nip: Prepare-MultiPod-FW-Base-NIP
+nip_version: "1.0"
+nip_document: docs/Prepare-MultiPod-FW-Base-NIP.md
+title: Multi-pod firewall base (shared by Models A, B and C), tenant sales
+tenant: sales
+
+steps:
+
+  # ---- 6.1 Fabric inventory ----------------------------------------------------------------------
+  - step: 1
+    what: Leaf switch leaf-a (node 101, pod 1)
+    shared: true
+    check: {source: fabric, path: "fabric_nodes[name=leaf-a]",
+            expect: {node_id: 101, pod_id: 1, role: leaf, serial: TEP-1-101}}
+    write:
+      - create_fabric_device: {name: leaf-a, node_id: 101, pod_id: 1, role: leaf, serial: TEP-1-101, model: Nexus 9000v}
+
+  - step: 2
+    what: Leaf switch leaf-b (node 102, pod 1)
+    shared: true
+    check: {source: fabric, path: "fabric_nodes[name=leaf-b]",
+            expect: {node_id: 102, pod_id: 1, role: leaf, serial: TEP-1-102}}
+    write:
+      - create_fabric_device: {name: leaf-b, node_id: 102, pod_id: 1, role: leaf, serial: TEP-1-102, model: Nexus 9000v}
+
+  - step: 3
+    what: Leaf switch leaf-c (node 201, pod 2), planned -- no serial
+    check: {source: fabric, path: "fabric_nodes[name=leaf-c]",
+            expect: {node_id: 201, pod_id: 2, role: leaf}}
+    note: >-
+      No serial (NIP decision D3): the switch is planned, not commissioned. The pipeline registers
+      only switches with a serial on the APIC, so this lab's single-pod APIC gets no node 201.
+    write:
+      - create_fabric_device: {name: leaf-c, node_id: 201, pod_id: 2, role: leaf, model: Nexus 9000v,
+                               description: "Pod 2 leaf (multi-pod firewall), planned: no serial"}
+
+  - step: 4
+    what: Leaf switch leaf-d (node 202, pod 2), planned -- no serial
+    check: {source: fabric, path: "fabric_nodes[name=leaf-d]",
+            expect: {node_id: 202, pod_id: 2, role: leaf}}
+    write:
+      - create_fabric_device: {name: leaf-d, node_id: 202, pod_id: 2, role: leaf, model: Nexus 9000v,
+                               description: "Pod 2 leaf (multi-pod firewall), planned: no serial"}
+
+  # ---- 6.2 Access policies of the multi-pod firewall ------------------------------------------------
+  - step: 5
+    what: VLAN pool MP_FW_PhyPool (static, 220-229)
+    check: {source: fabric, path: "fabric_policies.vlan_pools[name=MP_FW_PhyPool]",
+            expect: {alloc_mode: static, ranges: [{from: 220, to: 229, role: external}]}}
+    note: >-
+      Static: the firewall's VLANs are fixed (data 220, cluster link 229; failover link 228 for
+      Models B and C). Its own pool, domain and AAEP, so this NIP and the PBR lab's firewall FW
+      never depend on each other (NIP decision D4).
+    write:
+      - create_vlan_pool: {name: MP_FW_PhyPool, range_from: 220, range_to: 229, alloc_mode: static, range_alloc_mode: inherit,
+                           role: external, description: "Multi-pod firewall: data, cluster and failover link VLANs"}
+
+  - step: 6
+    what: Physical domain MP_FW_PhyDom with MP_FW_PhyPool
+    check: {source: fabric, path: "fabric_policies.physical_domains[name=MP_FW_PhyDom]",
+            expect: {vlan_pool: MP_FW_PhyPool}}
+    write:
+      - create_physical_domain: {name: MP_FW_PhyDom, vlan_pool: MP_FW_PhyPool}
+
+  - step: 7
+    what: AAEP MP_FW_AAEP with MP_FW_PhyDom
+    check: {source: fabric, path: "fabric_policies.aeps[name=MP_FW_AAEP]",
+            expect: {domains: [MP_FW_PhyDom]}}
+    write:
+      - create_aep: {name: MP_FW_AAEP, domains: [MP_FW_PhyDom]}
+
+  - step: 8
+    what: vPC protection group Leaf201-202_vPC, ID 200, leaf-c and leaf-d (pod 2)
+    check: {source: fabric, path: "fabric_policies.vpc_domains[name=Leaf201-202_vPC]",
+            expect: {domain_id: 200, node1: 201, node2: 202}}
+    note: >-
+      Both leaves are in pod 2 (steps 3, 4): the platform deploys the pair with its pod. A pair
+      across two pods is refused (a vPC cannot span pods). Its vPC domain policy is the APIC's default.
+    write:
+      - create_vpc_domain: {name: Leaf201-202_vPC, domain_id: 200, node1: 201, node2: 202}
+
+  # ---- 6.3 Tenant networking and EPGs --------------------------------------------------------------
+  - step: 9
+    what: Tenant sales
+    shared: true
+    check: {source: tenant, path: "", expect: {tenant: sales}}
+    write:
+      - create_tenant: {name: sales, description: "Workbook PBR/L3Out inventory imported; ready for fresh Terraform plan"}
+
+  - step: 10
+    what: VRF Presales_VRF
+    shared: true
+    check: {source: tenant, path: "vrfs[name=Presales_VRF]", expect: {description: Presales consumer VRF}}
+    write:
+      - create_vrf: {tenant: sales, name: Presales_VRF, description: Presales consumer VRF}
+
+  - step: 11
+    what: VLAN pool vCenter_VMM_Pool (dynamic, 100-199), the VMM domain's pool
+    shared: true
+    check: {source: fabric, path: "fabric_policies.vlan_pools[name=vCenter_VMM_Pool]",
+            expect: {alloc_mode: dynamic, ranges: [{from: 100, to: 199, role: external}]}}
+    write:
+      - create_vlan_pool: {name: vCenter_VMM_Pool, range_from: 100, range_to: 199, alloc_mode: dynamic, range_alloc_mode: dynamic, role: external}
+
+  - step: 12
+    what: VMM domain vCenter_VMM (VMware) with vCenter_VMM_Pool
+    shared: true
+    check: {source: fabric, path: "fabric_policies.vmm_domains[name=vCenter_VMM]",
+            expect: {vendor: VMware, vlan_pool: vCenter_VMM_Pool}}
+    write:
+      - create_vmm_domain: {name: vCenter_VMM, vendor: VMware, vlan_pool: vCenter_VMM_Pool}
+
+  - step: 13
+    what: Bridge domain MP_IT_BD with the subnet 10.0.30.254/24 (private)
+    check: {source: tenant, path: "bridge_domains[name=MP_IT_BD]",
+            expect: {vrfs: [Presales_VRF], subnets: [{gateway_ip: 10.0.30.254/24, scope: private}]}}
+    write:
+      - create_bridge_domain: {tenant: sales, vrf: Presales_VRF, name: MP_IT_BD, gateway_ip: 10.0.30.254/24, subnet_scope: private,
+                               description: Multi-pod IT clients -- redirect consumer side}
+
+  - step: 14
+    what: Bridge domain MP_WEB_BD with the subnet 10.0.31.254/24 (private)
+    check: {source: tenant, path: "bridge_domains[name=MP_WEB_BD]",
+            expect: {vrfs: [Presales_VRF], subnets: [{gateway_ip: 10.0.31.254/24, scope: private}]}}
+    write:
+      - create_bridge_domain: {tenant: sales, vrf: Presales_VRF, name: MP_WEB_BD, gateway_ip: 10.0.31.254/24, subnet_scope: private,
+                               description: Multi-pod web servers -- redirect provider side}
+
+  - step: 15
+    what: Service bridge domain MP_FW_SVC_BD, subnet 10.0.20.1/24, ARP flooding on, IP data-plane learning off
+    check: {source: tenant, path: "bridge_domains[name=MP_FW_SVC_BD]",
+            expect: {vrfs: [Presales_VRF], subnets: [{gateway_ip: 10.0.20.1/24, scope: private}],
+                     attributes: {arp_flooding: true, ip_data_plane_learning: disabled}}}
+    note: >-
+      The firewall's own BD (the PBR node BD), never a server BD: an anycast redirect needs a
+      dedicated service BD, and the platform refuses one on a BD of the contract's EPGs. 10.0.20.1
+      is the firewall's gateway. IP data-plane learning off: the firewall's address is shared by
+      several devices (an anycast cluster, or a failover pair's virtual MAC).
+    write:
+      - create_bridge_domain: {tenant: sales, vrf: Presales_VRF, name: MP_FW_SVC_BD, gateway_ip: 10.0.20.1/24, subnet_scope: private,
+                               description: Multi-pod firewall service BD (PBR node BD)}
+      - update_bridge_domain: {tenant: sales, name: MP_FW_SVC_BD, arp_flooding: true, ip_data_plane_learning: disabled}
+
+  - step: 16
+    what: EPG MP_IT_EPG (MultiPod_AP, MP_IT_BD, VLAN ID 40)
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_IT_EPG]",
+            expect: {bridge_domain: MP_IT_BD, vid: 40, description: Multi-pod IT clients -- redirect consumer}}
+    write:
+      - create_epg: {tenant: sales, application_profile: MultiPod_AP, bridge_domain: MP_IT_BD, name: MP_IT_EPG, vid: 40,
+                     description: Multi-pod IT clients -- redirect consumer}
+
+  - step: 17
+    what: MP_IT_EPG bound to the VMM domain vCenter_VMM (Immediate / Immediate)
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_IT_EPG].domains.domains[name=vCenter_VMM]",
+            expect: {domain_type: vmm, resolution_immediacy: immediate, deployment_immediacy: immediate}}
+    write:
+      - bind_epg_domain: {tenant: sales, application_profile: MultiPod_AP, epg: MP_IT_EPG, domain: vCenter_VMM, domain_type: vmm,
+                          resolution_immediacy: immediate, deployment_immediacy: immediate}
+
+  - step: 18
+    what: EPG MP_WEB_EPG (MultiPod_AP, MP_WEB_BD, VLAN ID 41)
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_WEB_EPG]",
+            expect: {bridge_domain: MP_WEB_BD, vid: 41, description: Multi-pod web servers -- redirect provider}}
+    write:
+      - create_epg: {tenant: sales, application_profile: MultiPod_AP, bridge_domain: MP_WEB_BD, name: MP_WEB_EPG, vid: 41,
+                     description: Multi-pod web servers -- redirect provider}
+
+  - step: 19
+    what: MP_WEB_EPG bound to the VMM domain vCenter_VMM (Immediate / Immediate)
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_WEB_EPG].domains.domains[name=vCenter_VMM]",
+            expect: {domain_type: vmm, resolution_immediacy: immediate, deployment_immediacy: immediate}}
+    write:
+      - bind_epg_domain: {tenant: sales, application_profile: MultiPod_AP, epg: MP_WEB_EPG, domain: vCenter_VMM, domain_type: vmm,
+                          resolution_immediacy: immediate, deployment_immediacy: immediate}
+
+  # ---- 6.4 Contract: what will be redirected, and what is permitted directly ------------------------
+  - step: 20
+    what: Filter MP_Web_Redirect_Flt (SSH, HTTP, HTTPS)
+    check: {source: tenant, path: "json_intent.aci_contracts.filters[name=MP_Web_Redirect_Flt]",
+            expect: {entries: [{name: ssh, ether_type: ip, ip_protocol: tcp, dest_from_port: "22", dest_to_port: "22", stateful: false},
+                               {name: http, ether_type: ip, ip_protocol: tcp, dest_from_port: "80", dest_to_port: "80", stateful: false},
+                               {name: https, ether_type: ip, ip_protocol: tcp, dest_from_port: "443", dest_to_port: "443", stateful: false}]}}
+    write:
+      - create_filter: {tenant: sales, name: MP_Web_Redirect_Flt, description: "SSH, HTTP and HTTPS -- through the firewall once a model is deployed",
+                        entries: [{name: ssh, ether_type: ip, ip_protocol: tcp, dest_from_port: "22", dest_to_port: "22"},
+                                  {name: http, ether_type: ip, ip_protocol: tcp, dest_from_port: "80", dest_to_port: "80"},
+                                  {name: https, ether_type: ip, ip_protocol: tcp, dest_from_port: "443", dest_to_port: "443"}]}
+
+  - step: 21
+    what: Filter MP_Any_Flt (all IP traffic)
+    check: {source: tenant, path: "json_intent.aci_contracts.filters[name=MP_Any_Flt]",
+            expect: {entries: [{name: ip, ether_type: ip}]}}
+    write:
+      - create_filter: {tenant: sales, name: MP_Any_Flt, description: All IP traffic -- permitted directly by ACI,
+                        entries: [{name: ip, ether_type: ip}]}
+
+  - step: 22
+    what: Contract MP_IT-Web_Ct, scope VRF, first subject Permit_Direct (MP_Any_Flt)
+    check: {source: tenant, path: "json_intent.aci_contracts.contracts[name=MP_IT-Web_Ct]",
+            expect: {scope: context, description: IT clients to web servers -- selected traffic through the multi-pod firewall,
+                     subjects: [{name: Permit_Direct, filters: [MP_Any_Flt]}]}}
+    write:
+      - create_contract: {tenant: sales, name: MP_IT-Web_Ct, filter_name: MP_Any_Flt, scope: context, subject_name: Permit_Direct,
+                          description: IT clients to web servers -- selected traffic through the multi-pod firewall}
+
+  - step: 23
+    what: Subject Redirect_FW of MP_IT-Web_Ct (MP_Web_Redirect_Flt, no service graph yet)
+    check: {source: tenant, path: "json_intent.aci_contracts.contracts[name=MP_IT-Web_Ct].subjects[name=Redirect_FW]",
+            expect: {filters: [MP_Web_Redirect_Flt]}}
+    note: >-
+      Without a service graph SSH, HTTP and HTTPS are permitted directly, like everything else. A
+      model's NIP attaches its graph to this subject (its change C1); its reset removes it again.
+      Both directions and reverse filter ports are the tool's defaults.
+    write:
+      - create_contract_subject: {tenant: sales, contract: MP_IT-Web_Ct, name: Redirect_FW, filters: [MP_Web_Redirect_Flt]}
+
+  - step: 24
+    what: MP_IT_EPG consumes MP_IT-Web_Ct
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_IT_EPG].contracts",
+            expect: {consumed: [MP_IT-Web_Ct]}}
+    write:
+      - bind_epg_contract: {tenant: sales, application_profile: MultiPod_AP, epg: MP_IT_EPG, contract: MP_IT-Web_Ct, relation: consumed}
+
+  - step: 25
+    what: MP_WEB_EPG provides MP_IT-Web_Ct
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_WEB_EPG].contracts",
+            expect: {provided: [MP_IT-Web_Ct]}}
+    write:
+      - bind_epg_contract: {tenant: sales, application_profile: MultiPod_AP, epg: MP_WEB_EPG, contract: MP_IT-Web_Ct, relation: provided}
+
+# This NIP changes no existing object.
+change_existing: []
+
+# The NIP's Section 8.1 ("Configuration on the APIC"), as read-back checks after the apply.
+verify_on_apic:
+  - row: "VLAN pool MP_FW_PhyPool, static, 220-229"
+    contains: "vlanns-[MP_FW_PhyPool]-static"
+  - {row: "Physical domain MP_FW_PhyDom with MP_FW_PhyPool",                contains: "phys-MP_FW_PhyDom"}
+  - {row: "AAEP MP_FW_AAEP with MP_FW_PhyDom",                               contains: "attentp-MP_FW_AAEP"}
+  - row: "vPC protection group Leaf201-202_vPC, ID 200, nodes 201 and 202 in pod 2"
+    contains: "expgep-Leaf201-202_vPC"
+    expect:
+      - {object: expgep-Leaf201-202_vPC, values: {id: "200"}}
+  - row: "MP_FW_SVC_BD: Presales_VRF, 10.0.20.1/24, ARP flooding, no IP data-plane learning"
+    contains: "BD-MP_FW_SVC_BD"
+    expect:
+      - {object: BD-MP_FW_SVC_BD, values: {arpFlood: "yes", ipLearning: "no", unicastRoute: "yes"}}
+  - {row: "MP_IT_BD: Presales_VRF, 10.0.30.254/24",                         contains: "BD-MP_IT_BD"}
+  - {row: "MP_WEB_BD: Presales_VRF, 10.0.31.254/24",                        contains: "BD-MP_WEB_BD"}
+  - {row: "MP_IT_EPG: MP_IT_BD, vCenter_VMM Immediate/Immediate, consumes MP_IT-Web_Ct",  contains: "epg-MP_IT_EPG"}
+  - {row: "MP_WEB_EPG: MP_WEB_BD, vCenter_VMM Immediate/Immediate, provides MP_IT-Web_Ct", contains: "epg-MP_WEB_EPG"}
+  - row: "MP_IT-Web_Ct: scope VRF; Permit_Direct (MP_Any_Flt) and Redirect_FW (MP_Web_Redirect_Flt), no service graph"
+    contains: "brc-MP_IT-Web_Ct"
+    expect:
+      - {object: brc-MP_IT-Web_Ct, values: {scope: context}}
+  - {row: "Filters MP_Web_Redirect_Flt (ssh, http, https) and MP_Any_Flt (ip)", contains: "flt-MP_"}

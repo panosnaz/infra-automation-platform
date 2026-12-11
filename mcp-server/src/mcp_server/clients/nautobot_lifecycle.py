@@ -53,6 +53,8 @@ _BD_ATTRIBUTE_FIELDS = {
     "multi_destination": "aci_bd_multi_destination",
     "ep_move_detect_mode": "aci_bd_ep_move_detect_mode",
     "pim": "aci_bd_pim",
+    # 2026-12-11: an L2-only BD (firewall cluster / failover link).
+    "unicast_routing": "aci_bd_unicast_routing",
 }
 
 # What each kind of change does to deployment. The tenant webhook fires on

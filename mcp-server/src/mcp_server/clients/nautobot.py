@@ -279,10 +279,13 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
                 bd_description += f" -- subnet-scope:{subnet_scope}"
             if description:
                 bd_description = f"{bd_description} -- {description}"
-            prefix = self.api.ipam.prefixes.get(prefix=gateway_ip or "192.0.2.0/32", tenant_id=tenant_obj.id)
+            if no_subnet:
+                prefix, placeholder = self._no_subnet_placeholder(tenant_obj, name)
+            else:
+                prefix, placeholder = self.api.ipam.prefixes.get(prefix=gateway_ip, tenant_id=tenant_obj.id), gateway_ip
             if prefix is None:
                 prefix = self.api.ipam.prefixes.create(
-                    prefix=gateway_ip or "192.0.2.0/32",
+                    prefix=placeholder,
                     tenant=tenant_obj.id,
                     namespace=namespace_obj.id,
                     status=status_obj.id,
@@ -299,6 +302,27 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
         except Exception as exc:  # noqa: BLE001
             raise NautobotError(f"Nautobot unreachable or auth failed: {exc}") from exc
         return dict(prefix)
+
+    def _no_subnet_placeholder(self, tenant_obj, name: str):
+        """(this BD's own placeholder Prefix or None, the placeholder to use).
+
+        A BD without a subnet is a /32 from 192.0.2.0/24 (TEST-NET-1) whose
+        description says `-- no-subnet`. Until 2026-12-11 it was always
+        192.0.2.0/32, so a second one in the same tenant found the first one's
+        Prefix and rewrote it: the first BD was renamed and the new one kept the
+        old BD's VRF. Each BD now gets the first free /32, and finds its own by name.
+        """
+        used = set()
+        for p in self.api.ipam.prefixes.filter(tenant_id=tenant_obj.id):
+            used.add(str(p.prefix))
+            if intent_refs.bd_name_for_prefix(str(p.prefix), p.description) == name:
+                if intent_refs.parse_bd_description(p.description or "")[0]:
+                    return p, str(p.prefix)
+        for host in range(256):
+            candidate = f"192.0.2.{host}/32"
+            if candidate not in used:
+                return None, candidate
+        raise NautobotError("No free placeholder left in 192.0.2.0/24 for a bridge domain without a subnet")
 
     # ------------------------------------------------------------------
     # VXLAN EVPN (ADR-021) -- separate methods, not a shared code path with
@@ -472,6 +496,7 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
         ether_type: str = "ip",
         ip_protocol: str = "unspecified",
         description: str = "",
+        subject_name: str | None = None,
     ) -> dict:
         """Create a Contract (ADR-020 Phase A item 3 coverage) -- appends
         one Contract (with a single Subject binding `filter_name`) into the
@@ -498,7 +523,7 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
             contract_entry: dict = {
                 "name": name,
                 "scope": scope,
-                "subjects": [{"name": f"{name}-subj", "filters": [filter_name]}],
+                "subjects": [{"name": subject_name or f"{name}-subj", "filters": [filter_name]}],
             }
             if description:
                 contract_entry["description"] = description

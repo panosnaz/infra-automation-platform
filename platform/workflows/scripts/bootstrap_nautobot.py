@@ -214,6 +214,9 @@ CUSTOM_FIELDS: list[dict] = [
     {"key": "aci_bd_pim", "type": "boolean", "content_types": ["ipam.prefix"],
      "label": "ACI BD PIM",
      "description": "Enable PIM (L3 multicast) on this Bridge Domain."},
+    {"key": "aci_bd_unicast_routing", "type": "boolean", "content_types": ["ipam.prefix"],
+     "label": "ACI BD Unicast Routing",
+     "description": "false = Layer 2 only BD (fvBD unicastRoute no). Unset means ACI's default, routing on."},
 
     # --- ipam.vlan : EPG attribute depth -----------------------------------
     {"key": "aci_epg_preferred_group_member", "type": "boolean", "content_types": ["ipam.vlan"],

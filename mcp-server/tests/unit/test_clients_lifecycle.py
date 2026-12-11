@@ -104,6 +104,18 @@ def test_update_bd_without_a_scope_keeps_the_marker(lab):
     assert lab.p1.description == "ACI Bridge Domain: web-bd:sales -- subnet-scope:public -- new text"
 
 
+def test_update_bd_stores_unicast_routing_off_on_every_subnet(lab):
+    lab.client.update_bridge_domain("ACI:sales", "web-bd", unicast_routing=False)
+    for prefix in (lab.p1, lab.p2):
+        assert prefix.custom_fields["aci_bd_unicast_routing"] is False
+
+
+def test_get_tenant_intent_shows_unicast_routing_off(lab):
+    lab.client.update_bridge_domain("ACI:sales", "spare-bd", unicast_routing=False)
+    bds = {bd["name"]: bd for bd in lab.client.get_tenant_intent("ACI:sales")["bridge_domains"]}
+    assert bds["spare-bd"]["attributes"]["unicast_routing"] is False
+
+
 def test_update_bd_refuses_an_undeclared_l3out(lab):
     with pytest.raises(NautobotError, match="do not exist"):
         lab.client.update_bridge_domain("ACI:sales", "web-bd", l3outs=["nope"])
@@ -368,3 +380,55 @@ def test_create_epg_refuses_a_bridge_domain_that_does_not_exist(lab):
 def test_create_epg_on_an_existing_bridge_domain(lab):
     lab.client.create_epg("ACI:sales", "app", "web-bd", "demo", 20)
     assert lab.api.ipam.vlans.get(name="demo").custom_fields["aci_epg_bridge_domain"] == "web-bd"
+
+
+# --- a BD without a subnet (2026-12-11) ------------------------------------------
+# Such a BD is a placeholder Prefix. It was always 192.0.2.0/32, so a second
+# subnet-less BD in the same tenant found the first one's Prefix and rewrote
+# its description: the first BD was renamed, and the new one kept the old VRF.
+
+def _bds(lab):
+    return {bd["name"]: bd for bd in lab.client.get_tenant_intent("ACI:sales")["bridge_domains"]}
+
+
+def test_two_bds_without_a_subnet_are_two_bds(lab):
+    lab.client.create_bridge_domain("ACI:sales", "prod", "ccl-bd")
+    lab.client.create_bridge_domain("ACI:sales", "spare", "fol-bd")
+    bds = _bds(lab)
+    assert {"spare-bd", "ccl-bd", "fol-bd"} <= set(bds)
+    assert bds["ccl-bd"]["vrfs"] == ["prod"] and bds["fol-bd"]["vrfs"] == ["spare"]
+    assert bds["ccl-bd"]["subnets"] == [] and bds["fol-bd"]["subnets"] == []
+
+
+def test_a_bd_without_a_subnet_never_takes_over_another_bds_placeholder(lab):
+    t = SimpleNamespace(id="t1")
+    lab.api.ipam.prefixes.add(id="p9", prefix="192.0.2.0/32", tenant=t,
+                              description="ACI Bridge Domain: shared-bd:sales -- no-subnet", custom_fields={})
+    lab.client.create_bridge_domain("ACI:sales", "prod", "ccl-bd")
+    bds = _bds(lab)
+    assert "shared-bd" in bds and "ccl-bd" in bds
+
+
+def test_creating_a_bd_without_a_subnet_again_updates_it(lab):
+    lab.client.create_bridge_domain("ACI:sales", "prod", "ccl-bd")
+    lab.client.create_bridge_domain("ACI:sales", "prod", "ccl-bd", description="cluster link")
+    placeholders = [p for p in lab.api.ipam.prefixes.items if "ccl-bd" in (p.description or "")]
+    assert len(placeholders) == 1
+    assert placeholders[0].description.endswith("-- cluster link")
+
+
+
+# --- create_contract: the first subject's name (2026-12-11) ---------------------------------
+
+def _contract(lab, name):
+    return next(c for c in lab.tenant.custom_fields["aci_contracts"]["contracts"] if c["name"] == name)
+
+
+def test_a_contracts_first_subject_takes_the_name_it_is_given(lab):
+    lab.client.create_contract("ACI:sales", "it-web-ct", "web-flt", subject_name="Permit_Direct")
+    assert _contract(lab, "it-web-ct")["subjects"] == [{"name": "Permit_Direct", "filters": ["web-flt"]}]
+
+
+def test_a_contracts_first_subject_is_still_named_after_the_contract_by_default(lab):
+    lab.client.create_contract("ACI:sales", "it-web-ct", "web-flt")
+    assert _contract(lab, "it-web-ct")["subjects"][0]["name"] == "it-web-ct-subj"
