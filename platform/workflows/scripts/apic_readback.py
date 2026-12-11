@@ -12,7 +12,8 @@ Which objects: every DN in the Terraform state (Terraform's foundation classes; 
 ACI provider's resources are DNs) plus every object Ansible declares (`executor_objects`). Each is
 read on its own with its direct children: settings sub-objects and relations (fvRsBd, fvRsCons
 with its `state`, fvRsPathAtt, ...), one level deeper for a settings child that is not a relation
-(bgpRRP -> bgpRRNodePEp), and the object's own faults. One read per object, instead of a subtree
+(bgpRRP -> bgpRRNodePEp), and the object's own faults (asked for explicitly: the APIC leaves
+them out of `rsp-subtree=children` otherwise). One read per object, instead of a subtree
 read of uni/fabric, which this APIC refuses ("result dataset is too big", measured 2026-11-20).
 
 Never written: an SNMP community (its DN is the community string), and any secret value from the
@@ -94,7 +95,10 @@ def _split(children: list[dict]):
 
 
 def _read_one(apic, dn: str, separately: set[str]) -> dict:
-    rows = apic.get(f"mo/{dn}.json?rsp-subtree=children")
+    # `rsp-subtree-include=faults` is required: without it the APIC leaves faultInst out of the
+    # children (measured 2026-12-11 on 6.2(1g): F0749 on a vPC pair, absent from all 199 objects of
+    # pipeline 448's read-back). With it, the APIC returns the children and the object's faults.
+    rows = apic.get(f"mo/{dn}.json?rsp-subtree=children&rsp-subtree-include=faults")
     if not rows:
         return {"found": False}
     cls, body = next(iter(rows[0].items()))

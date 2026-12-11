@@ -99,6 +99,29 @@ def test_an_object_is_read_with_its_settings_relations_and_faults():
     assert o["faults"] == [{"code": "F0467", "severity": "minor", "descr": "Configuration failed", "lc": "raised"}]
 
 
+class ApicHidingFaults(FakeApic):
+    """The real APIC (6.2(1g), measured 2026-12-11): `rsp-subtree=children` leaves out faultInst
+    children; they come back only with `rsp-subtree-include=faults`."""
+
+    def get(self, path):
+        rows = super().get(path)
+        if "rsp-subtree-include=faults" in path:
+            return rows
+        return [{cls: {**body, "children": [c for c in body.get("children", [])
+                                             if next(iter(c)) not in ("faultInst", "faultDelegate")]}}
+                for row in rows for cls, body in row.items()]
+
+
+def test_the_object_is_read_with_its_faults_included_explicitly():
+    # Pipeline 448 (2026-12-11): F0749 on Leaf201-202_vPC was raised, yet the read-back of all 199
+    # objects carried no fault at all, so `nip_demo.py verify` reported "no faults" for that object.
+    apic = ApicHidingFaults({"uni/tn-sales/ap-eCommerce_AP/epg-Web_EPG": _EPG})
+    (o,) = rb.read_back(apic, [{"dn": "uni/tn-sales/ap-eCommerce_AP/epg-Web_EPG", "owner": "ansible",
+                                "source": "declared"}])["objects"]
+    assert [f["code"] for f in o.get("faults", [])] == ["F0467"]
+    assert {c["class"] for c in o["children"]} == {"fvRsBd", "fvRsCons", "fvRsPathAtt"}
+
+
 def test_a_declared_object_the_apic_does_not_have_is_reported_missing():
     result = rb.read_back(FakeApic({}), [{"dn": "uni/tn-sales/BD-Gone_BD", "owner": "terraform", "source": "a"}])
     assert result["objects"][0]["found"] is False
