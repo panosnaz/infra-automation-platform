@@ -81,6 +81,31 @@ def test_vpc_domain_ids_are_unique(lab):
         lab.client.create_vpc_domain(None, "v2", 10, 103, 104)
 
 
+def _move_to_pod_2(lab, *node_ids):
+    for nid in node_ids:
+        next(d for d in lab.api.dcim.devices.all() if d.name == f"leaf{nid}").custom_fields["aci_pod_id"] = 2
+
+
+def test_a_vpc_pair_across_two_pods_is_refused(lab):
+    _move_to_pod_2(lab, 104)
+    with pytest.raises(NautobotError, match=r"103 \(pod 1\) and 104 \(pod 2\).*can't span pods"):
+        lab.client.create_vpc_domain(None, "v", 10, 103, 104)
+    assert lab.loc.updates == []
+
+
+def test_a_vpc_pair_inside_pod_2_is_accepted(lab):
+    _move_to_pod_2(lab, 103, 104)
+    lab.client.create_vpc_domain(None, "v", 10, 103, 104)
+    assert _fabric(lab)["vpc_domains"][0]["node2"] == 104
+
+
+def test_moving_one_leaf_of_a_pair_to_another_pod_is_refused(lab):
+    _move_to_pod_2(lab, 103, 104)
+    lab.client.create_vpc_domain(None, "v", 10, 103, 104)
+    with pytest.raises(NautobotError, match="can't span pods"):
+        lab.client.update_vpc_domain(None, "v", node2=102)
+
+
 def test_moving_a_vpc_pair_is_refused_while_an_epg_uses_it(lab):
     _vpc_ready(lab)
     lab.client.create_static_path_binding("ACI:sales", "app", "web", 1, 101, "vlan-10",

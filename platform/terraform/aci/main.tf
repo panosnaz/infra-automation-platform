@@ -2491,7 +2491,8 @@ resource "aci_vpc_domain_policy" "this" {
 # GUI shows an empty field. Changing it is an in-place update (plan-checked
 # 2026-11-30 against the live Leaf101-102_vPC), never a replacement.
 resource "aci_vpc_explicit_protection_group" "this" {
-  for_each = local.vpc_domains
+  # Pod 1 pairs only; a pair in another pod is written whole below (2026-12-11).
+  for_each = { for k, d in local.vpc_domains : k => d if lookup(d, "pod_id", 1) == 1 }
 
   name                             = each.value.name
   switch1                          = tostring(each.value.node1)
@@ -2501,6 +2502,46 @@ resource "aci_vpc_explicit_protection_group" "this" {
     lookup(each.value, "vpc_domain_policy", "default") == "default" ? "default"
     : aci_vpc_domain_policy.this[each.value.vpc_domain_policy].name
   )
+}
+
+# A vPC pair outside pod 1 (2026-12-11, multi-pod). The pod is a property of the members
+# (fabricNodePEp podId), and aci_vpc_explicit_protection_group cannot set it: measured on the lab
+# APIC, leaves 201/202 were stored with podId=1. Patching the two members as separate objects does
+# not work either -- destroying one is refused ("ProtGEp must contain two fabricNodePEp"), so the
+# whole group is one object here, created and deleted with its members. The generator emits
+# `pod_id` only for a pair in pod 2 or above, so a single-pod fabric plans nothing here.
+# EVIDENCE: live-verified apply + destroy 2026-12-11 (tests/fixtures/l4l7-pbr-anycast-multipod.yaml,
+# isolated local state); pod 2 does not exist on the lab APIC (faults: nodes not in fabric).
+resource "aci_rest_managed" "vpc_domain_multipod" {
+  for_each = { for k, d in local.vpc_domains : k => d if lookup(d, "pod_id", 1) != 1 }
+
+  dn         = "uni/fabric/protpol/expgep-${each.value.name}"
+  class_name = "fabricExplicitGEp"
+  content = {
+    name = each.value.name
+    id   = tostring(each.value.domain_id)
+  }
+
+  child {
+    rn         = "nodepep-${each.value.node1}"
+    class_name = "fabricNodePEp"
+    content    = { id = tostring(each.value.node1), podId = tostring(each.value.pod_id) }
+  }
+  child {
+    rn         = "nodepep-${each.value.node2}"
+    class_name = "fabricNodePEp"
+    content    = { id = tostring(each.value.node2), podId = tostring(each.value.pod_id) }
+  }
+  child {
+    rn         = "rsvpcInstPol"
+    class_name = "fabricRsVpcInstPol"
+    content = {
+      tnVpcInstPolName = (
+        lookup(each.value, "vpc_domain_policy", "default") == "default" ? "default"
+        : aci_vpc_domain_policy.this[each.value.vpc_domain_policy].name
+      )
+    }
+  }
 }
 
 # NOT-SETTABLE[NS-02]: AEP, LACP, CDP and LLDP are wired; link/MCP/STP/storm control/port security stay APIC defaults, unset.

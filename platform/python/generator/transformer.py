@@ -222,6 +222,8 @@ def build_netascode_yaml(
     _validate_route_control_references(result)
     _validate_access_references(result)
     _validate_l4l7_encaps(result)
+    _validate_anycast_service_bds(result)
+    _validate_redirect_policies(result)
     _validate_fabric_references(result)
     _validate_security_references(result)
     _validate_l3out_depth_references(result)
@@ -229,6 +231,7 @@ def build_netascode_yaml(
     inventory = _build_fabric_inventory(devices or [])
     if inventory:
         result["apic"]["fabric_inventory"] = inventory
+        _add_vpc_domain_pods(result, inventory)
         if validate_node_references:
             _validate_node_references(result, inventory)
 
@@ -1162,6 +1165,98 @@ def _route_reflector_nodes(data: dict[str, Any]) -> list[dict[str, Any]]:
     return [n for n in (fabric.get("bgp_route_reflector") or {}).get("nodes", []) if n.get("node_id") is not None]
 
 
+def _add_vpc_domain_pods(data: dict[str, Any], inventory: dict[str, Any]) -> None:
+    """Give a vPC domain whose leaves are in pod 2 or above its `pod_id` (2026-12-11).
+
+    The pod is a property of the member nodes (fabricNodePEp podId), which the provider's
+    aci_vpc_explicit_protection_group cannot set: measured on the lab APIC, the pair 201/202 was
+    stored with podId=1. Emitted only when both leaves are known, in the same pod, and that pod is
+    not 1 -- pod 1 is the APIC's default, so single-pod intent stays byte-identical. A pair across
+    pods is left alone here; _validate_pods refuses it.
+    """
+    pods = {n["node_id"]: int(n.get("pod_id") or 1) for n in inventory.get("nodes", [])}
+    for domain in (data.get("apic", {}).get("access_policies") or {}).get("vpc_domains", []):
+        pair = {pods.get(domain.get("node1")), pods.get(domain.get("node2"))}
+        if len(pair) == 1 and (pod := pair.pop()) not in (None, 1):
+            domain["pod_id"] = pod
+
+
+def _collect_pod_references(data: dict[str, Any]) -> list[tuple[str, int | None, list[int]]]:
+    """Every place that writes a pod into a DN: (where, pod named, nodes on that DN) (2026-12-11).
+
+    `pod` is None where the object has no pod of its own (a vPC domain): only its pair is checked.
+    A missing `pod_id` counts as 1, the value Terraform uses when the key is absent.
+    """
+    refs: list[tuple[str, int | None, list[int]]] = []
+
+    def nodes(obj: dict[str, Any]) -> list[int]:
+        return [int(obj[k]) for k in ("node_id", "node_id2") if obj.get(k) is not None]
+
+    def add(where: str, obj: dict[str, Any]) -> None:
+        if ids := nodes(obj):
+            refs.append((where, int(obj.get("pod_id") or 1), ids))
+
+    for tenant in data.get("apic", {}).get("tenants", []):
+        tn = tenant.get("name", "?")
+        for ap in tenant.get("application_profiles", []):
+            for epg in ap.get("endpoint_groups", []):
+                for path in epg.get("static_paths", []):
+                    add(f"tenant '{tn}' EPG '{epg.get('name')}' static path", path)
+        for device in (tenant.get("services") or {}).get("devices", []):
+            for cdev in device.get("concrete_devices", []):
+                for interface in cdev.get("interfaces", []):
+                    add(f"tenant '{tn}' L4-L7 device '{device.get('name')}' concrete interface '{interface.get('name')}'",
+                        interface)
+        for l3out in tenant.get("l3outs", []):
+            for node_profile in l3out.get("node_profiles", []):
+                for node in node_profile.get("nodes", []):
+                    add(f"tenant '{tn}' L3Out '{l3out.get('name')}' node profile '{node_profile.get('name')}'", node)
+                for interface_profile in node_profile.get("interface_profiles", []):
+                    for interface in interface_profile.get("interfaces", []):
+                        add(f"tenant '{tn}' L3Out '{l3out.get('name')}' interface profile '{interface_profile.get('name')}'",
+                            interface)
+
+    for domain in (data.get("apic", {}).get("access_policies") or {}).get("vpc_domains", []):
+        pair = [int(domain[k]) for k in ("node1", "node2") if domain.get(k) is not None]
+        if len(pair) == 2:
+            refs.append((f"vPC domain '{domain.get('name')}'", None, pair))
+
+    for node in _route_reflector_nodes(data):
+        add("BGP route reflector policy", node)
+
+    return refs
+
+
+def _validate_pods(data: dict[str, Any], known: dict[int, dict[str, Any]]) -> None:
+    """Fail generation when a DN names the wrong pod, or a vPC pairs leaves of two pods (2026-12-11).
+
+    `pod_id` in the intent defaults to 1 independently of the switch, so a pod-2 leaf referenced
+    without one becomes `topology/pod-1/paths-201/...`: the APIC stores it and leaves it unformed,
+    with no error anywhere -- the same silent failure the node check above exists for. A vPC can't
+    span pods: both leaves of a protection group must be in the same pod.
+    """
+    problems: list[str] = []
+    for where, pod, ids in _collect_pod_references(data):
+        pods = {i: int(known[i].get("pod_id") or 1) for i in ids if i in known}
+        if len(set(pods.values())) > 1:
+            a, b = ids[0], ids[1]
+            problems.append(f"{where} pairs node {a} (pod {pods[a]}) with node {b} (pod {pods[b]}): a vPC can't span pods")
+            continue
+        if pod is None:
+            continue
+        for i, actual in pods.items():
+            if actual != pod:
+                problems.append(f"{where} names pod {pod}, but node {i} ({known[i].get('name')}) is in pod {actual}")
+                break
+    if problems:
+        raise FabricInventoryError(
+            "Intent places fabric nodes in the wrong pod:\n"
+            + "\n".join(f"  - {p}" for p in sorted(set(problems)))
+            + "\nSet pod_id to the switch's pod (its aci_pod_id in Nautobot DCIM), or pair leaves of one pod. "
+            "The APIC would accept these DNs and silently leave them unformed."
+        )
+
+
 def _validate_node_references(data: dict[str, Any], inventory: dict[str, Any]) -> None:
     """Fail generation if intent references a node absent from inventory.
 
@@ -1174,6 +1269,7 @@ def _validate_node_references(data: dict[str, Any], inventory: dict[str, Any]) -
     known = {node["node_id"]: node for node in inventory.get("nodes", [])}
     unknown = [(node_id, where) for node_id, where in _collect_node_references(data) if node_id not in known]
     if not unknown:
+        _validate_pods(data, known)
         # Only spines can reflect routes. APIC accepts a leaf (or anything
         # else) with HTTP 200 and then raises F1893 under
         # bgpInstP-default/rr/node-N -- verified live 2026-10-14.
@@ -1465,6 +1561,66 @@ APIC_BUILTIN_POLICIES = {
 }
 _POLICY_LISTS = {"lacp": "lacp_policies", "cdp": "cdp_interface_policies", "lldp": "lldp_interface_policies"}
 _POLICY_LABELS = {"lacp": "LACP", "cdp": "CDP interface", "lldp": "LLDP interface"}
+
+
+def _validate_redirect_policies(data: dict[str, Any]) -> None:
+    """Redirect-policy combinations the APIC refuses at apply (2026-12-11, measured on the lab APIC 6.2(1g)).
+
+    The plan is clean in every case. Threshold enabled without min < max: the apply fails ("minThreshold-
+    Percent should be strictly lesser than maxThresholdPercent"). IP SLA or a health group with anycast:
+    the APIC answers 400, yet Terraform reported success and left the relation out, so only the next
+    plan showed it. create_pbr_policy refuses these too; this catches intent that arrived another way.
+    """
+    problems: list[str] = []
+    for tenant in data.get("apic", {}).get("tenants", []):
+        for policy in (tenant.get("services") or {}).get("redirect_policies") or []:
+            where = f"tenant '{tenant.get('name')}' redirect policy '{policy.get('name')}'"
+            if policy.get("anycast") and policy.get("ip_sla_policy"):
+                problems.append(f"{where}: anycast with an IP SLA policy (the APIC refuses IP SLA tracking with anycast)")
+            if policy.get("anycast") and any(d.get("health_group") for d in policy.get("destinations") or []):
+                problems.append(f"{where}: anycast with a destination health group (the APIC refuses it with anycast)")
+            if policy.get("threshold_enable"):
+                lo, hi = policy.get("min_threshold_percent"), policy.get("max_threshold_percent")
+                if lo is None or hi is None or not int(lo) < int(hi):
+                    problems.append(f"{where}: threshold enabled needs min_threshold_percent strictly below "
+                                    f"max_threshold_percent (now {lo} / {hi})")
+    if problems:
+        raise PolicyReferenceError("Redirect policies the APIC would refuse:\n  - " + "\n  - ".join(problems))
+
+
+def _validate_anycast_service_bds(data: dict[str, Any]) -> None:
+    """An anycast PBR destination must sit in a dedicated service BD (2026-12-11).
+
+    Cisco, "Cisco APIC and Anycast Services": the PBR node bridge domain must not be the consumer or
+    provider bridge domain. A connector whose BD the generator derived from the contract's EPGs is
+    exactly that case, so an anycast connector must name its own BD (create_service_graph's
+    consumer_bridge_domain / provider_bridge_domain). Without anycast the servers' BD stays legal
+    (APIC 3.1+, EX/FX leaves) -- the FW_Physical lab puts its legs there.
+    """
+    problems: list[str] = []
+    for tenant in data.get("apic", {}).get("tenants", []):
+        services = tenant.get("services") or {}
+        anycast = {p.get("name") for p in services.get("redirect_policies") or [] if p.get("anycast")}
+        if not anycast:
+            continue
+        epgs = [e for ap in tenant.get("application_profiles") or [] for e in ap.get("endpoint_groups") or []]
+        for graph in services.get("service_graphs") or []:
+            contract = graph.get("contract")
+            server_bds = {e.get("bridge_domain") for e in epgs
+                          if contract in (e.get("consumed_contracts") or []) + (e.get("provided_contracts") or [])}
+            for side in ("consumer", "provider"):
+                connector = graph.get(side)
+                if not isinstance(connector, dict) or connector.get("redirect_policy") not in anycast:
+                    continue
+                bd = connector.get("bridge_domain")
+                where = (f"tenant '{tenant.get('name')}' service graph '{graph.get('name')}' connector '{side}': "
+                         f"redirect policy '{connector.get('redirect_policy')}' is anycast, so its bridge domain")
+                if not bd:
+                    problems.append(f"{where} must be named (a dedicated service BD)")
+                elif bd in server_bds:
+                    problems.append(f"{where} must be a dedicated service BD, not '{bd}', a BD of the contract's EPGs")
+    if problems:
+        raise PolicyReferenceError("Anycast PBR connectors without a dedicated service BD:\n  - " + "\n  - ".join(problems))
 
 
 def _validate_l4l7_encaps(data: dict[str, Any]) -> None:

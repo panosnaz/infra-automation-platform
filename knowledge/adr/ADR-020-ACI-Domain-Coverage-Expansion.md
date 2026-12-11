@@ -1492,6 +1492,54 @@ the other NIPs, still check existence and faults only.
 `configIssues: missing-peer-conn` although both its connection relations are formed; a fresh throwaway
 graph shows the same. The graph and its instance report no issue and no fault.
 
+## Multi-pod groundwork: pods, a dedicated service BD, anycast PBR (2026-12-11)
+
+**Why.** The firewall designs of `docs/ACI_MultiPod_Anycast_PBR_FW_Cluster-v13.pdf` (Models A/B/C and the
+perimeter options P1–P6) are to become selectable architectures. Four things were missing or silently wrong
+for a second pod, and an anycast policy had never been planned at all.
+
+**What.**
+* **Pods in the generator.** `pod_id` in the intent defaulted to 1 independently of the switch, so a pod-2
+  leaf referenced without one became `topology/pod-1/paths-201/...`: stored, unformed, no error. Generation
+  now fails when a static path, L4-L7 concrete interface, L3Out node or interface, or route-reflector node
+  names a pod other than its switch's `aci_pod_id`, and when a vPC path or vPC domain pairs leaves of two
+  pods ("a vPC can't span pods"). The lab's intent passes (11 pod references). `create_vpc_domain` /
+  `update_vpc_domain` refuse a cross-pod pair before writing, from the devices' `aci_pod_id` (unit-tested).
+* **The pod of a vPC pair outside pod 1.** `aci_vpc_explicit_protection_group` has no pod attribute; measured
+  on the lab APIC, leaves 201/202 were stored as `nodepep-201/202` with `podId=1`. Patching the two members as
+  separate `aci_rest_managed` objects applied, but destroying one is refused ("ProtGEp must contain two
+  fabricNodePEp"). The generator now emits `pod_id` on a vPC domain whose leaves are in pod 2 or above (never
+  for pod 1, so single-pod intent is byte-identical and the lab's `Leaf101-102_vPC` keeps its Terraform
+  address), and such a group is written whole by `aci_rest_managed.vpc_domain_multipod` (group, both members
+  with `podId`, the vPC domain policy relation).
+* **Connector bridge domains on `create_service_graph`.** `consumer_bridge_domain` / `provider_bridge_domain`,
+  refused (nothing written) when the BD is not in the tenant. Unset, the generator still derives the BD from
+  the contract's EPGs. Needed for a dedicated service BD and for an L3Out external EPG on one side (P1).
+* **Anycast rules.** Cisco, "Cisco APIC and Anycast Services": the PBR node BD must not be the consumer or
+  provider BD. The generator now refuses an anycast connector whose BD is unnamed or a BD of the contract's
+  EPGs. `create_pbr_policy` refuses `anycast` with `pod_aware` or a destination `pod_id`.
+* **Measured on the APIC, refused before apply** (schema and generator both, the generator for intent that
+  arrives another way): with anycast, an IP SLA policy and a destination health group — the APIC answers 400
+  ("IPSLA tracking and Anycast is not supported", "Health Group / IPSLA tracking is not supported with
+  Anycast") while **Terraform reported "Apply complete" and left both relations out**; only the next plan
+  showed them. And a threshold enabled without min < max ("minThresholdPercent should be strictly lesser
+  than maxThresholdPercent"), refused at apply after a clean plan. The v13 design PDF's Model A Phase 3 (IP
+  SLA FW_SLA and health group FW_HG on the anycast destination) therefore cannot be configured on APIC
+  6.2(1g); its failure analysis "IP SLA fails everywhere, the threshold down action decides" does not apply to
+  Model A. The APIC accepts a threshold with anycast, but with no tracking nothing can trigger it.
+
+**Evidence.** Unit-tested: generator (pod checks positive and negative, vPC domain pod emitted / absent for
+pod 1, anycast service BD, redirect-policy refusals), schema (connector BDs, anycast, threshold), client
+(connector BDs stored / absent / unknown refused), dispatch. **Live-verified apply + destroy 2026-12-11**
+with `platform/terraform/aci/tests/fixtures/l4l7-pbr-anycast-multipod.yaml` (Model A, one-arm, 1 + 1, pod 2
+on 201/202) in an isolated local state: plan 69 → apply 69 → re-plan "No changes" → read back
+`AnycastEnabled=yes`, device `configIssues` empty, graph instance `applied`, `nodepep-201/202 podId=2`, pod-1
+and pod-2 paths stored unformed → destroy 69 → faults 1080 before and after. While applied: 13 new faults, 11
+on the absent pod-2 switches and 2 F0467 on the CCL EPG's pod-1 path because its domain binding is
+Ansible's (ADR-023) and absent from a Terraform-only run; posting `fvRsDomAtt` by hand cleared both. **Pod 2
+does not exist on the lab APIC**: "accepted and stored" is the most this lab can show for it, never
+"working". `create_service_graph`'s connector BDs are unit-tested only (not yet called over MCP).
+
 ## The pre-apply backup stops on every APIC `fail-*` state (2026-12-08)
 
 Pipeline 401's apply was refused twice by the pre-apply backup: the APIC's configuration database failed ("Begin Transaction Failed on MitStore"), and its export job ended `fail-no-data` ("No configuration was exported") within a second. `apic_backup.py` recognised only `success`, `fail`, `failed` and `partial-success` as final, so the second attempt polled for the full 600 s until the APIC session expired and logged "Token timeout" instead of the reason. Every `fail-*` state now ends the wait at once with the APIC's own message (unit test, three states). Fail-closed behaviour is unchanged: no backup, no apply.

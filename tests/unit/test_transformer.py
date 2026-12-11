@@ -2006,6 +2006,60 @@ def test_a_vpc_paths_second_node_is_checked_against_inventory():
         _build(paths=[path], devices=[_device("leaf101", 101)])
 
 
+# Pods (2026-12-11): a path names its pod in the DN, and the APIC accepts a wrong one silently.
+
+_POD2 = [_device("leaf201", 201, pod_id=2), _device("leaf202", 202, pod_id=2)]
+_POD2_DOMAIN = {"vpc_domains": [{"name": "vpc-101-102", "domain_id": 10, "node1": 101, "node2": 102},
+                                {"name": "vpc-201-202", "domain_id": 20, "node1": 201, "node2": 202}]}
+
+
+def test_a_path_on_a_pod_2_leaf_that_names_its_pod_is_accepted():
+    path = {"path_type": "vpc", "pod_id": 2, "node_id": 201, "node_id2": 202, "policy_group": "Srv_vPC", "encap": "vlan-10"}
+    _build(paths=[path], devices=_LEAVES + _POD2, extra=_POD2_DOMAIN)  # nothing raised
+
+
+def test_a_path_on_a_pod_2_leaf_left_at_pod_1_is_rejected():
+    """The silent case: pod_id defaults to 1, so topology/pod-1/protpaths-201-202 would be stored unformed."""
+    path = {"path_type": "vpc", "node_id": 201, "node_id2": 202, "policy_group": "Srv_vPC", "encap": "vlan-10"}
+    with pytest.raises(FabricInventoryError, match=r"EPG 'Web_EPG' static path names pod 1, but node 201 \(leaf201\) is in pod 2"):
+        _build(paths=[path], devices=_LEAVES + _POD2, extra=_POD2_DOMAIN)
+
+
+def test_a_vpc_path_whose_leaves_are_in_two_pods_is_rejected():
+    path = {"path_type": "vpc", "node_id": 101, "node_id2": 201, "policy_group": "Srv_vPC", "encap": "vlan-10"}
+    domains = {"vpc_domains": [{"name": "x", "domain_id": 10, "node1": 101, "node2": 201}]}
+    with pytest.raises(FabricInventoryError, match="a vPC can't span pods"):
+        _build(paths=[path], devices=_LEAVES + _POD2, extra=domains)
+
+
+def test_a_vpc_domain_across_pods_is_rejected():
+    domains = {"vpc_domains": [{"name": "x", "domain_id": 10, "node1": 101, "node2": 201}]}
+    with pytest.raises(FabricInventoryError, match=r"vPC domain 'x' pairs node 101 \(pod 1\) with node 201 \(pod 2\)"):
+        _build(devices=_LEAVES + _POD2, extra=domains)
+
+
+def test_a_concrete_interface_on_the_wrong_pod_is_rejected():
+    tenant = _tenant("ACI:sales")
+    tenant["_custom_field_data"] = {"aci_l4l7_services": {"devices": [{
+        "name": "FW", "device_type": "PHYSICAL", "concrete_devices": [{"name": "FW-DC2", "interfaces": [
+            {"name": "data", "path_type": "vpc", "pod_id": 1, "node_id": 201, "node_id2": 202, "policy_group": "Srv_vPC"}]}]}]}}
+    with pytest.raises(FabricInventoryError, match="concrete interface 'data' names pod 1, but node 201"):
+        build_netascode_yaml([tenant], prefixes=[], locations=[_location("Lab", {**_ACCESS, **_POD2_DOMAIN})],
+                             devices=_LEAVES + _POD2)
+
+
+def test_an_l3out_node_on_the_wrong_pod_is_rejected():
+    tenants = [{
+        "name": "ACI:sales", "description": "", "vrfs": [],
+        "_custom_field_data": {"aci_l3outs": {"l3outs": [{
+            "name": "out", "vrf": "v",
+            "node_profiles": [{"name": "np", "nodes": [{"node_id": 201, "pod_id": 1}], "interface_profiles": []}],
+        }]}},
+    }]
+    with pytest.raises(FabricInventoryError, match="node profile 'np' names pod 1, but node 201"):
+        build_netascode_yaml(tenants, prefixes=[], devices=_LEAVES + _POD2)
+
+
 def _leaf_with_mgmt(name, node_id, ips):
     device = _device(name, node_id, pod_id=1)
     device["interfaces"] = [{"name": "mgmt0", "enabled": True, "description": "", "ip_addresses": ips}]
@@ -2419,6 +2473,37 @@ def test_an_explicit_connector_bridge_domain_is_kept():
     assert services["service_graphs"][0]["consumer"]["bridge_domain"] == "Other_BD"
 
 
+# Anycast PBR needs a dedicated service BD (2026-12-11). Cisco, "Cisco APIC and Anycast Services":
+# the PBR node BD must not be the consumer or provider BD. A derived connector BD IS one of them.
+from generator.transformer import _validate_anycast_service_bds  # noqa: E402
+
+
+def _anycast_data(consumer_bd=None, provider_bd=None, anycast=True):
+    services = _graph(consumer={"redirect_policy": "FW_PBR"}, provider={"redirect_policy": "FW_PBR"})
+    g = services["service_graphs"][0]
+    if consumer_bd:
+        g["consumer"]["bridge_domain"] = consumer_bd
+    if provider_bd:
+        g["provider"]["bridge_domain"] = provider_bd
+    services["redirect_policies"] = [{"name": "FW_PBR", "anycast": anycast}]
+    _add_graph_connector_bridge_domains(services, _APS)
+    return {"apic": {"tenants": [{"name": "sales", "application_profiles": _APS, "services": services}]}}
+
+
+def test_an_anycast_graph_on_a_dedicated_service_bd_is_accepted():
+    _validate_anycast_service_bds(_anycast_data("FW_SVC_BD", "FW_SVC_BD"))  # nothing raised
+
+
+def test_an_anycast_graph_left_on_the_servers_bds_is_rejected():
+    with pytest.raises(PolicyReferenceError, match=r"connector 'consumer': .*'FW_PBR' is anycast, so its bridge domain must be a dedicated service BD, not 'DB_BD'"):
+        _validate_anycast_service_bds(_anycast_data())
+
+
+def test_a_non_anycast_graph_may_use_the_servers_bds():
+    """The negative case: FW_Physical's legs in DB_BD / Backup_BD stay valid without anycast."""
+    _validate_anycast_service_bds(_anycast_data(anycast=False))  # nothing raised
+
+
 def test_l4l7_concrete_interface_on_a_vpc_checks_both_nodes():
     """The second node of a vPC concrete interface (2026-11-27) is checked against the inventory too."""
     tenants = [{"name": "ACI:sales", "description": "", "vrfs": [], "_custom_field_data": {"aci_l4l7_services": {"devices": [{
@@ -2515,3 +2600,52 @@ def test_cluster_interface_vlans_from_a_static_range_pass():
 def test_a_cluster_interface_vlan_the_apic_would_refuse_stops_the_generator(encaps, pool_mode, range_mode, message):
     with pytest.raises(PolicyReferenceError, match=message):
         _l4l7(encaps, pool_mode, range_mode)
+
+
+# A vPC domain's members carry their pod (2026-12-11). Measured with the multi-pod fixture on the lab
+# APIC: aci_vpc_explicit_protection_group has no pod attribute, and the pair 201/202 was stored as
+# nodepep-201 / nodepep-202 with podId=1. The generator now emits the pair's pod from the inventory.
+
+def test_a_pod_2_vpc_domain_carries_its_pod():
+    access = _build(devices=_LEAVES + _POD2, extra=_POD2_DOMAIN)["apic"]["access_policies"]
+    pod2 = next(d for d in access["vpc_domains"] if d["name"] == "vpc-201-202")
+    assert pod2["pod_id"] == 2
+
+
+def test_a_pod_1_vpc_domain_carries_no_pod_key():
+    """The negative case: pod 1 is the APIC's default, so the lab's Leaf101-102_vPC plans unchanged."""
+    access = _build(devices=_LEAVES + _POD2, extra=_POD2_DOMAIN)["apic"]["access_policies"]
+    pod1 = next(d for d in access["vpc_domains"] if d["name"] == "vpc-101-102")
+    assert "pod_id" not in pod1
+
+
+# Redirect-policy combinations the APIC refuses at apply (2026-12-11, measured on the lab APIC):
+# the plan is clean, so without this the pipeline finds out at apply -- or, for IP SLA / health
+# group with anycast, never: Terraform reported success and left the relations out.
+from generator.transformer import _validate_redirect_policies  # noqa: E402
+
+
+def _pbr_data(policy):
+    return {"apic": {"tenants": [{"name": "sales", "services": {"redirect_policies": [policy]}}]}}
+
+
+@pytest.mark.parametrize("policy,message", [
+    ({"name": "p", "anycast": True, "ip_sla_policy": "sla", "destinations": [{"ip": "10.0.20.10"}]}, "IP SLA"),
+    ({"name": "p", "anycast": True, "destinations": [{"ip": "10.0.20.10", "health_group": "hg"}]}, "health group"),
+    ({"name": "p", "threshold_enable": True, "destinations": [{"ip": "10.0.20.10"}]}, "strictly below"),
+    ({"name": "p", "threshold_enable": True, "min_threshold_percent": 50, "max_threshold_percent": 50,
+      "destinations": [{"ip": "10.0.20.10"}]}, "strictly below"),
+])
+def test_redirect_policies_the_apic_refuses_stop_generation(policy, message):
+    with pytest.raises(PolicyReferenceError, match=message):
+        _validate_redirect_policies(_pbr_data(policy))
+
+
+def test_redirect_policies_the_apic_takes_pass():
+    """The negative cases: the lab's DB_PBR shape, an anycast policy without tracking, ordered thresholds."""
+    for policy in ({"name": "DB_PBR", "anycast": False, "threshold_enable": False, "ip_sla_policy": "sla",
+                    "destinations": [{"ip": "10.0.2.253", "health_group": "hg"}]},
+                   {"name": "FW_PBR", "anycast": True, "destinations": [{"ip": "10.0.20.10"}]},
+                   {"name": "R", "threshold_enable": True, "min_threshold_percent": 20, "max_threshold_percent": 80,
+                    "destinations": [{"ip": "10.0.20.10"}]}):
+        _validate_redirect_policies(_pbr_data(policy))  # nothing raised

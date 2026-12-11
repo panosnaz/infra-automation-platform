@@ -1767,9 +1767,21 @@ class CreateServiceGraphRequest(BaseModel):
     consumer_redirect_policy: str = Field(description="Existing PBR redirect policy used on the consumer arm.")
     provider_logical_interface: str = Field(description="Existing logical interface used on the provider arm.")
     provider_redirect_policy: str = Field(description="Existing PBR redirect policy used on the provider arm.")
+    consumer_bridge_domain: str | None = Field(default=None, description=(
+        "Bridge domain of the consumer connector (the firewall leg's BD). Omit to let the generator use "
+        "the BD of the EPGs that consume the contract, which suits a leg in the servers' own BD. Name it for "
+        "a dedicated service BD (e.g. FW_SVC_BD), or when that side is an L3Out external EPG."))
+    provider_bridge_domain: str | None = Field(default=None, description=(
+        "Bridge domain of the provider connector; same rule as consumer_bridge_domain. A one-arm firewall "
+        "names the same service BD on both connectors."))
     node_name: str = Field(default="node-1", description="Logical graph node name.")
     template_type: str = Field(default="FW_ROUTED", description="ACI service graph template type.")
     description: str = Field(default="", description="Optional free-text description.")
+
+    @field_validator("consumer_bridge_domain", "provider_bridge_domain")
+    @classmethod
+    def _validate_connector_bd(cls, v: str | None) -> str | None:
+        return None if v is None else _validate_aci_name(v)
 
     @field_validator(
         "name",
@@ -1858,8 +1870,14 @@ class CreatePbrPolicyRequest(BaseModel):
     destination_mac: str | None = Field(default=None, description="Optional MAC accompanying the `destination_ip` shorthand.")
     destinations: list[PbrDestinationSpec] = Field(default_factory=list, description="Full destination list. Mutually exclusive with `destination_ip`.")
     destination_type: str = Field(default="L3", description="ACI redirect destination type.")
-    anycast: bool = Field(default=False, description="Enable anycast on the redirect policy.")
-    pod_aware: bool = Field(default=False, description="Restrict programming to the local POD.")
+    anycast: bool = Field(default=False, description=(
+        "Anycast Endpoint: one destination that is the same IP/MAC in every pod (a stretched firewall cluster "
+        "with spanned EtherChannel, multi-pod Model A); each pod redirects to its local copy. The graph's "
+        "connectors must then name a dedicated service BD. Not with pod_aware, a destination pod_id, an IP SLA "
+        "policy or a health group: the APIC refuses tracking with anycast (the pod's spines withdraw a dead copy)."))
+    pod_aware: bool = Field(default=False, description=(
+        "Pod-ID-aware (location-based) redirection: each leaf prefers the destinations of its own pod, given "
+        "by each destination's pod_id. For firewall pairs per pod (north-south); not with anycast."))
     resilient_hashing: bool = Field(default=False, description="Enable resilient hashing.")
     hashing_algorithm: str | None = Field(default=None, description="Load-balancing hash: 'sip', 'dip' or 'sip-dip-prototype'.")
     ip_sla_policy: str | None = Field(default=None, description="Name of an existing IP SLA monitoring policy to attach.")
@@ -1885,6 +1903,23 @@ class CreatePbrPolicyRequest(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def _anycast_is_not_pod_aware(self):
+        # Cisco, "Cisco APIC and Anycast Services" (2026-12-11): pod-ID-aware redirection chooses
+        # between individual service nodes; an anycast destination is one node in every pod.
+        if self.anycast and self.pod_aware:
+            raise ValueError("anycast and pod_aware exclude each other: an anycast destination is local in every pod")
+        if self.anycast and any(d.pod_id is not None for d in self.destinations):
+            raise ValueError("an anycast destination has no pod_id: it is the same IP/MAC in every pod")
+        # Measured 2026-12-11 on the lab APIC (6.2(1g)): the APIC answers 400 "IPSLA tracking and Anycast
+        # is not supported" / "Health Group / IPSLA tracking is not supported with Anycast", while
+        # Terraform reports success and leaves the relation out. Refused here so nothing is lost silently.
+        if self.anycast and self.ip_sla_policy:
+            raise ValueError("an anycast policy takes no IP SLA policy: the APIC refuses IP SLA tracking with anycast")
+        if self.anycast and any(d.health_group for d in self.destinations):
+            raise ValueError("an anycast destination takes no health group: the APIC refuses health-group tracking with anycast")
+        return self
+
+    @model_validator(mode="after")
     def _thresholds_are_ordered(self):
         if (
             self.min_threshold_percent is not None
@@ -1892,6 +1927,17 @@ class CreatePbrPolicyRequest(BaseModel):
             and self.min_threshold_percent > self.max_threshold_percent
         ):
             raise ValueError("min_threshold_percent cannot exceed max_threshold_percent")
+        # Measured 2026-12-11 on the lab APIC: with the threshold enabled the APIC refuses the policy at
+        # apply unless min is strictly below max ("minThresholdPercent should be strictly lesser than
+        # maxThresholdPercent"); unset they are both 0. The plan is clean either way.
+        if self.threshold_enable and not (
+            self.min_threshold_percent is not None and self.max_threshold_percent is not None
+            and self.min_threshold_percent < self.max_threshold_percent
+        ):
+            raise ValueError(
+                "threshold_enable needs min_threshold_percent strictly below max_threshold_percent, both set "
+                "(the APIC refuses the policy otherwise); e.g. 1 and 100 for a single destination"
+            )
         return self
 
 

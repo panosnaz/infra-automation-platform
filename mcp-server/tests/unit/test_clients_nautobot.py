@@ -976,3 +976,40 @@ def test_create_contract_subject_service_graph_refusals_write_nothing():
         with pytest.raises(NautobotError, match=why):
             client.create_contract_subject("sales", contract, {"name": name, "filters": ["Basic_Fltr"]}, service_graph=graph)
         assert record.updates == []
+
+
+# ---- create_service_graph: the connector's bridge domain (2026-12-11) --------------------------
+# A dedicated service BD (multi-pod Models A-C) or a provider that is an external EPG (perimeter P1)
+# leaves the generator nothing to derive the connector BD from, so the intent must name it.
+
+def _graph_client(bds=("DB_BD", "FW_SVC_BD")):
+    client, record = _tenant_client({"aci_l4l7_services": {}})
+    client._tenant_bridge_domains = lambda tenant_obj: [{"name": n} for n in bds]
+    return client, record
+
+
+_GRAPH = dict(tenant="sales", name="FW_PBR_SGT", contract="DB-Backup", device="FW",
+              consumer_logical_interface="FW_OneArm", consumer_redirect_policy="FW_PBR",
+              provider_logical_interface="FW_OneArm", provider_redirect_policy="FW_PBR")
+
+
+def test_a_graph_stores_the_connector_bridge_domains_it_is_given():
+    client, record = _graph_client()
+    client.create_service_graph(**_GRAPH, consumer_bridge_domain="FW_SVC_BD", provider_bridge_domain="FW_SVC_BD")
+    graph = record.updates[0]["custom_fields"]["aci_l4l7_services"]["service_graphs"][0]
+    assert graph["consumer"]["bridge_domain"] == "FW_SVC_BD" and graph["provider"]["bridge_domain"] == "FW_SVC_BD"
+
+
+def test_a_graph_without_connector_bridge_domains_stores_none():
+    """The negative case: unset keeps the old behaviour -- the generator derives the BD from the EPGs."""
+    client, record = _graph_client()
+    client.create_service_graph(**_GRAPH)
+    graph = record.updates[0]["custom_fields"]["aci_l4l7_services"]["service_graphs"][0]
+    assert "bridge_domain" not in graph["consumer"] and "bridge_domain" not in graph["provider"]
+
+
+def test_a_graph_naming_an_unknown_bridge_domain_writes_nothing():
+    client, record = _graph_client()
+    with pytest.raises(NautobotError, match="Bridge domain 'Nope_BD' .*not found in tenant 'sales'"):
+        client.create_service_graph(**_GRAPH, provider_bridge_domain="Nope_BD")
+    assert record.updates == []

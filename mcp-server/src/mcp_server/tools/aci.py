@@ -944,7 +944,13 @@ def create_concrete_device(request: CreateConcreteDeviceRequest, *, nautobot: Na
 @registry.register(
     name="create_service_graph",
     domain="cisco_aci",
-    description="Create a Cisco ACI Service Graph intent that binds an existing Contract to a logical L4-L7 device. It does not create or store service-device credentials.",
+    description=(
+        "Create a Cisco ACI Service Graph intent that binds an existing Contract to a logical L4-L7 device. "
+        "Each connector's bridge domain is derived from the contract's EPGs unless consumer_bridge_domain / "
+        "provider_bridge_domain name one: name them for a dedicated firewall service BD (FW_SVC_BD; a one-arm "
+        "firewall names the same BD on both) or when a side is an L3Out external EPG. "
+        "It does not create or store service-device credentials."
+    ),
     schema=CreateServiceGraphRequest,
     evidence_note=(
         "Applied live 2026-09-15: vnsAbsGraph + vnsAbsNode created and the "

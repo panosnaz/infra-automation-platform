@@ -2681,3 +2681,89 @@ def test_contract_subject_service_graph_defaults_to_keep_and_accepts_empty():
 def test_contract_subject_rejects_a_bad_service_graph_name(bad_graph):
     with pytest.raises(ValidationError):
         CreateContractSubjectRequest(tenant="t", contract="c", name="s", filters=["f"], service_graph=bad_graph)
+
+
+# ---- create_service_graph connector bridge domains (2026-12-11) --------------------------------
+
+_SG = dict(tenant="sales", name="FW_PBR_SGT", contract="DB-Backup", device="FW",
+           consumer_logical_interface="FW_OneArm", consumer_redirect_policy="FW_PBR",
+           provider_logical_interface="FW_OneArm", provider_redirect_policy="FW_PBR")
+
+
+def test_service_graph_connector_bridge_domains_default_to_derived():
+    graph = CreateServiceGraphRequest(**_SG)
+    assert graph.consumer_bridge_domain is None and graph.provider_bridge_domain is None
+    graph = CreateServiceGraphRequest(**_SG, consumer_bridge_domain="FW_OUT_BD", provider_bridge_domain="FW_IN_BD")
+    assert (graph.consumer_bridge_domain, graph.provider_bridge_domain) == ("FW_OUT_BD", "FW_IN_BD")
+
+
+@pytest.mark.parametrize("field", ["consumer_bridge_domain", "provider_bridge_domain"])
+def test_service_graph_rejects_a_bad_connector_bridge_domain_name(field):
+    with pytest.raises(ValidationError):
+        CreateServiceGraphRequest(**_SG, **{field: "bad bd"})
+
+
+# ---- anycast PBR (2026-12-11). Cisco, "Cisco APIC and Anycast Services": pod-ID-aware redirection
+# is one of the functions for choosing between individual service nodes, not used with anycast.
+
+def test_an_anycast_policy_with_one_destination_is_accepted():
+    p = CreatePbrPolicyRequest(tenant="sales", name="FW_PBR", anycast=True,
+                               destinations=[{"ip": "10.0.20.10", "mac": "00:50:56:AA:00:10"}])
+    assert p.anycast and not p.pod_aware
+
+
+# Measured 2026-12-11 on the lab APIC (6.2(1g)), direct REST on a throwaway policy with anycast on:
+# rsIPSLAMonitoringPol -> 400 "IPSLA tracking and Anycast is not supported"; rsRedirectHealthGroup
+# -> 400 "Health Group / IPSLA tracking is not supported with Anycast". Terraform reported success
+# and left both relations out; only the next plan showed them as drift.
+@pytest.mark.parametrize("extra,message", [
+    ({"ip_sla_policy": "FW_SLA"}, "IP SLA"),
+    ({"destinations": [{"ip": "10.0.20.10", "health_group": "FW_HG"}]}, "health group"),
+])
+def test_anycast_refuses_tracking(extra, message):
+    args = {"tenant": "sales", "name": "FW_PBR", "anycast": True, "destination_ip": "10.0.20.10"}
+    if "destinations" in extra:
+        args.pop("destination_ip")
+    with pytest.raises(ValidationError, match=message):
+        CreatePbrPolicyRequest(**{**args, **extra})
+
+
+@pytest.mark.parametrize("extra,message", [
+    ({"pod_aware": True}, "pod_aware"),
+    ({"destinations": [{"ip": "10.0.20.10", "pod_id": 1}]}, "pod_id"),
+])
+def test_anycast_refuses_pod_aware_redirection(extra, message):
+    args = {"tenant": "sales", "name": "FW_PBR", "anycast": True, "destination_ip": "10.0.20.10"}
+    if "destinations" in extra:
+        args.pop("destination_ip")
+    with pytest.raises(ValidationError, match=message):
+        CreatePbrPolicyRequest(**{**args, **extra})
+
+
+def test_pod_aware_without_anycast_is_still_accepted():
+    """The negative case: Model B / P3 (pairs per pod) keep pod IDs on their destinations."""
+    p = CreatePbrPolicyRequest(tenant="sales", name="PERIM_PBR", pod_aware=True,
+                               destinations=[{"ip": "10.0.30.11", "pod_id": 1}, {"ip": "10.0.30.12", "pod_id": 2}])
+    assert [d.pod_id for d in p.destinations] == [1, 2]
+
+
+# ---- threshold (2026-12-11). Measured on the lab APIC (6.2(1g)) with the multi-pod fixture: a redirect
+# policy with threshold enabled and no percentages is refused at apply -- "minThresholdPercent should be
+# strictly lesser than maxThresholdPercent in vnsSvcRedirectPol" -- after the plan was clean.
+
+@pytest.mark.parametrize("extra", [{}, {"min_threshold_percent": 50}, {"min_threshold_percent": 50, "max_threshold_percent": 50}])
+def test_an_enabled_threshold_needs_min_strictly_below_max(extra):
+    with pytest.raises(ValidationError, match="strictly below"):
+        CreatePbrPolicyRequest(tenant="sales", name="FW_PBR", destination_ip="10.0.20.10",
+                               threshold_enable=True, threshold_down_action="deny", **extra)
+
+
+def test_an_enabled_threshold_with_ordered_percentages_is_accepted():
+    p = CreatePbrPolicyRequest(tenant="sales", name="FW_PBR", destination_ip="10.0.20.10", threshold_enable=True,
+                               min_threshold_percent=1, max_threshold_percent=100, threshold_down_action="deny")
+    assert (p.min_threshold_percent, p.max_threshold_percent) == (1, 100)
+
+
+def test_a_disabled_threshold_needs_no_percentages():
+    """The negative case: the lab's DB_PBR / Backup_PBR (threshold off, no percentages) stay valid."""
+    CreatePbrPolicyRequest(tenant="sales", name="DB_PBR", destination_ip="10.0.2.253")

@@ -127,7 +127,8 @@ def update_vpc_domain_policy(request: UpdateVpcDomainPolicyRequest, *, nautobot:
            "Pair two leaves into a vPC domain (an explicit VPC protection group, Fabric > Access Policies > "
            "Policies > Switch > Virtual Port Channel default). Its vPC domain policy is always set: 'default' "
            "unless vpc_domain_policy names another one. Refuses a leaf that is not in the Nautobot fabric "
-           "inventory, a leaf already in another vPC pair, a domain ID already in use, and an unknown policy.")
+           "inventory, two leaves in different pods (a vPC can't span pods; a pod-2 pair is deployed with its "
+           "pod), a leaf already in another vPC pair, a domain ID already in use, and an unknown policy.")
 def create_vpc_domain(request: CreateVpcDomainRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.create_vpc_domain(request.location, request.name, request.domain_id, request.node1,
                                       request.node2, request.vpc_domain_policy)

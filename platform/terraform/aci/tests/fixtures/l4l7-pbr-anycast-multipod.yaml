@@ -1,0 +1,201 @@
+# Multi-pod firewall, Model A of ACI_MultiPod_Anycast_PBR_FW_Cluster (2026-12-11): an ASA/FTD cluster
+# stretched across two pods with spanned EtherChannel, one-arm, anycast PBR. One concrete device per pod
+# (a path holder: the pod's data vPC), one cluster interface on a fixed VLAN listing both, one redirect
+# destination with Anycast Endpoint, a dedicated service BD (Cisco: the PBR node BD must not be the
+# consumer or provider BD), and the cluster control link as a Layer 2 BD/EPG stretched over both pods.
+# The contract has a redirect subject (tcp 22/80/443 -> graph) and a permit-direct subject (ip any).
+#
+# Pod 2 (leaves 201/202) does not exist on the lab APIC: its paths are written as
+# topology/pod-2/protpaths-201-202/... and are expected to be stored unformed, like every path to an
+# absent switch. Pod 1's vPC pair 101/102 is NOT declared here: the lab's Leaf101-102_vPC (ID 100)
+# already pairs them and a leaf can be in one protection group only. Throwaway objects only (zz-*),
+# ports eth1/30 (data) and eth1/31 (CCL) on both pairs.
+#
+# EVIDENCE: live-verified apply + destroy 2026-12-11 in an isolated local state (APIC 6.2(1g)): plan 69
+# to add (anycast_enabled "yes" once, 2 topology/pod-2/ DNs, the pod-2 group as aci_rest_managed) ->
+# apply 69 -> re-plan "No changes" -> read back: AnycastEnabled=yes, device configIssues empty, graph
+# instance configSt=applied, nodepep-201/202 podId=2, pod-1 and pod-2 paths stored unformed -> destroy
+# 69 -> faults 1080 before and after. While applied, 13 new faults, all explained: 11 on the absent
+# pod-2 switches (Node Not Leaf For Infra Policies, Both Nodes in VPC Not in Fabric, Node belongs to
+# different POD) and 2 F0467 "no domain" on the CCL EPG's pod-1 path -- the EPG's domain binding
+# (fvRsDomAtt) is Ansible's (ADR-023) and so absent from a Terraform-only run; posting it by hand
+# cleared both. Found on the way, each now refused before apply: thresholds enabled without min < max
+# (APIC 400); IP SLA / health group with anycast (APIC 400, Terraform reported success and dropped
+# them); pod-2 vPC members stored as podId=1 (now one aci_rest_managed group).
+apic:
+  fabric_policies:
+    vlan_pools:
+      - name: zz-mp-pool
+        alloc_mode: static
+        ranges:
+          - from: 3920        # vlan-3920: the firewall's data leg (FW_OneArm)
+            to: 3921          # vlan-3921: the cluster control link
+            alloc_mode: inherit
+            role: external
+  access_policies:
+    physical_domains:
+      - name: zz-mp-physdom
+        vlan_pool: zz-mp-pool
+    aeps:
+      - name: zz-mp-aep
+        domains: [zz-mp-physdom]
+    lacp_policies:
+      - {name: zz-mp-lacp, mode: active}
+    vpc_domains:
+      - {name: zz-mp-pod2-vpc, domain_id: 197, node1: 201, node2: 202, pod_id: 2}   # the generator emits pod_id for a pair outside pod 1
+    pc_vpc_policy_groups:
+      - {name: zz-fw-data-p1-vpc, bundle_type: vpc, aep: zz-mp-aep, lacp_policy: zz-mp-lacp}
+      - {name: zz-fw-data-p2-vpc, bundle_type: vpc, aep: zz-mp-aep, lacp_policy: zz-mp-lacp}
+      - {name: zz-fw-ccl-dc1-vpc, bundle_type: vpc, aep: zz-mp-aep, lacp_policy: zz-mp-lacp}
+      - {name: zz-fw-ccl-dc2-vpc, bundle_type: vpc, aep: zz-mp-aep, lacp_policy: zz-mp-lacp}
+    access_port_profiles:
+      - name: zz-mp-p1-intprof
+        selectors:
+          - name: zz-fw-data
+            selector_type: range
+            policy_group: zz-fw-data-p1-vpc
+            blocks: [{name: blk1, from_card: 1, from_port: 30, to_card: 1, to_port: 30}]
+          - name: zz-fw-ccl
+            selector_type: range
+            policy_group: zz-fw-ccl-dc1-vpc
+            blocks: [{name: blk1, from_card: 1, from_port: 31, to_card: 1, to_port: 31}]
+      - name: zz-mp-p2-intprof
+        selectors:
+          - name: zz-fw-data
+            selector_type: range
+            policy_group: zz-fw-data-p2-vpc
+            blocks: [{name: blk1, from_card: 1, from_port: 30, to_card: 1, to_port: 30}]
+          - name: zz-fw-ccl
+            selector_type: range
+            policy_group: zz-fw-ccl-dc2-vpc
+            blocks: [{name: blk1, from_card: 1, from_port: 31, to_card: 1, to_port: 31}]
+    leaf_profiles:
+      - name: zz-mp-p1-swprof
+        access_port_profiles: [zz-mp-p1-intprof]
+        selectors:
+          - name: zz-mp-p1-sel
+            selector_type: range
+            node_blocks:
+              - {name: blk1, from_node: 101, to_node: 102}
+      - name: zz-mp-p2-swprof
+        access_port_profiles: [zz-mp-p2-intprof]
+        selectors:
+          - name: zz-mp-p2-sel
+            selector_type: range
+            node_blocks:
+              - {name: blk1, from_node: 201, to_node: 202}
+  tenants:
+    - name: zz-mp-anycast
+      vrfs:
+        - name: sales-vrf
+      bridge_domains:
+        - name: db-bd
+          vrf: sales-vrf
+          subnets:
+            - {ip: 10.252.2.254/24, private: true}
+        - name: bk-bd
+          vrf: sales-vrf
+          subnets:
+            - {ip: 10.252.9.254/24, private: true}
+        # The dedicated PBR node BD: routing on (the firewall's gateway is .1), IP data-plane
+        # learning off -- the firewall forwards packets with the servers' source IPs.
+        - name: fw-svc-bd
+          vrf: sales-vrf
+          arp_flooding: true
+          ip_data_plane_learning: disabled
+          subnets:
+            - {ip: 10.252.20.1/24, private: true}
+        # The cluster control link: Layer 2 only, a plain wire across the pods.
+        - name: fw-ccl-bd
+          vrf: sales-vrf
+          unicast_routing: false
+          arp_flooding: true
+          l2_unknown_unicast: flood
+      application_profiles:
+        - name: sales-ap
+          endpoint_groups:
+            - name: db-epg
+              bridge_domain: db-bd
+              consumed_contracts: [db-backup]
+            - name: backup-epg
+              bridge_domain: bk-bd
+              provided_contracts: [db-backup]
+            - name: fw-ccl-epg
+              bridge_domain: fw-ccl-bd
+              physical_domains: [zz-mp-physdom]
+              static_paths:
+                - {path_type: vpc, pod_id: 1, node_id: 101, node_id2: 102, policy_group: zz-fw-ccl-dc1-vpc, encap: vlan-3921}
+                - {path_type: vpc, pod_id: 2, node_id: 201, node_id2: 202, policy_group: zz-fw-ccl-dc2-vpc, encap: vlan-3921}
+      filters:
+        - name: fw-redirect-flt
+          entries:
+            - {name: ssh, ether_type: ip, ip_protocol: tcp, dest_from_port: "22", dest_to_port: "22"}
+            - {name: http, ether_type: ip, ip_protocol: tcp, dest_from_port: "80", dest_to_port: "80"}
+            - {name: https, ether_type: ip, ip_protocol: tcp, dest_from_port: "443", dest_to_port: "443"}
+        - name: ip-any
+          entries:
+            - {name: ip, ether_type: ip}
+      contracts:
+        - name: db-backup
+          scope: context
+          subjects:
+            - name: redirect-fw
+              filters: [fw-redirect-flt]
+              service_graph: fw-pbr-sgt
+            - name: permit-direct
+              filters: [ip-any]
+      services:
+        # No IP SLA policy and no health group: with anycast on, the APIC refuses both (measured
+        # 2026-12-11, 400 "IPSLA tracking and Anycast is not supported" / "Health Group / IPSLA tracking
+        # is not supported with Anycast"), and Terraform reported success while leaving them out. A dead
+        # pod's copy is withdrawn by its spines instead (COOP), not by PBR tracking.
+        redirect_policies:
+          - name: fw-pbr
+            destination_type: L3
+            anycast: true                  # the whole cluster is one destination, local in each pod
+            # Accepted by the APIC with anycast, but with no tracking nothing can take the destination
+            # below the threshold: kept to record that the APIC takes it, not as a working failure action.
+            threshold_enable: true
+            min_threshold_percent: 1       # the APIC refuses min >= max when enabled (0/0 if unset)
+            max_threshold_percent: 100
+            threshold_down_action: deny
+            destinations:
+              - {ip: 10.252.20.10, mac: "00:50:56:AA:00:10"}
+        devices:
+          - name: fw
+            service_type: FW
+            device_type: Physical
+            physical_domain: zz-mp-physdom
+            function_type: GoTo
+            managed: false
+            context_aware: single-Context
+            promiscuous_mode: true
+            concrete_devices:
+              - name: fw-dc1
+                interfaces:
+                  - {name: data, path_type: vpc, pod_id: 1, node_id: 101, node_id2: 102, policy_group: zz-fw-data-p1-vpc}
+              - name: fw-dc2
+                interfaces:
+                  - {name: data, path_type: vpc, pod_id: 2, node_id: 201, node_id2: 202, policy_group: zz-fw-data-p2-vpc}
+            logical_interfaces:
+              - name: fw-onearm
+                encap: vlan-3920
+                concrete_interfaces: ["fw-dc1/data", "fw-dc2/data"]
+        service_graphs:
+          - name: fw-pbr-sgt
+            contract: db-backup
+            device: fw
+            node_name: N1
+            function_type: GoTo
+            managed: false
+            template_type: FW_ROUTED
+            consumer:
+              logical_interface: fw-onearm
+              bridge_domain: fw-svc-bd
+              redirect_policy: fw-pbr
+              l3_destination: true
+            provider:
+              logical_interface: fw-onearm
+              bridge_domain: fw-svc-bd
+              redirect_policy: fw-pbr
+              l3_destination: true

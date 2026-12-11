@@ -96,6 +96,15 @@ class AccessMixin:
                 roster[int(node_id)] = device.name
         return roster
 
+    def _fabric_node_pods(self) -> dict[int, int]:
+        """Node ID -> pod ID for every switch in the DCIM roster (pod 1 when unset)."""
+        pods = {}
+        for device in self.api.dcim.devices.all():
+            cf = device.custom_fields or {}
+            if cf.get("aci_node_id") is not None:
+                pods[int(cf["aci_node_id"])] = int(cf.get("aci_pod_id") or 1)
+        return pods
+
     # ------------------------------------------------------------------
     # LACP policy
     # ------------------------------------------------------------------
@@ -133,6 +142,13 @@ class AccessMixin:
                 raise NautobotError(
                     f"Node(s) {missing} are not in the Nautobot fabric inventory (known: {known}). "
                     "Register them with create_fabric_device first."
+                )
+            a, b = int(candidate["node1"]), int(candidate["node2"])
+            pods = self._fabric_node_pods()
+            if pods.get(a, 1) != pods.get(b, 1):
+                raise NautobotError(
+                    f"vPC domain pairs leaves {a} (pod {pods.get(a, 1)}) and {b} (pod {pods.get(b, 1)}): "
+                    "a vPC can't span pods -- pair two leaves of the same pod"
                 )
         for other in fabric.get("vpc_domains") or []:
             if old is not None and other.get("name") == old.get("name"):

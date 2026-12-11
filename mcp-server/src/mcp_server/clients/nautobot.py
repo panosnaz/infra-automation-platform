@@ -2209,12 +2209,26 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
         consumer_redirect_policy: str,
         provider_logical_interface: str,
         provider_redirect_policy: str,
+        consumer_bridge_domain: str | None = None,
+        provider_bridge_domain: str | None = None,
         node_name: str = "node-1",
         template_type: str = "FW_ROUTED",
         description: str = "",
     ) -> dict:
+        """A connector's bridge domain is stored only when named (2026-12-11); unset, the generator
+        derives it from the EPGs that consume / provide the contract. A named one must exist in the
+        tenant, or the apply would fail on an undeclared BD -- refused before anything is written."""
         try:
             tenant_obj = self._get_tenant_or_raise(tenant)
+            named = [bd for bd in (consumer_bridge_domain, provider_bridge_domain) if bd]
+            if named:
+                known = {bd["name"] for bd in self._tenant_bridge_domains(tenant_obj)}
+                for bd in named:
+                    if bd not in known:
+                        raise NautobotError(
+                            f"Bridge domain '{bd}' for service graph '{name}' not found in tenant '{tenant}' "
+                            f"(known: {', '.join(sorted(known)) or 'none'}). Nothing was written."
+                        )
             entry = {
                 "name": name,
                 "contract": contract,
@@ -2232,6 +2246,10 @@ class NautobotClient(LifecycleMixin, AccessMixin, FabricPolicyMixin, SecurityGro
                 "node_name": node_name,
                 "template_type": template_type,
             }
+            if consumer_bridge_domain:
+                entry["consumer"]["bridge_domain"] = consumer_bridge_domain
+            if provider_bridge_domain:
+                entry["provider"]["bridge_domain"] = provider_bridge_domain
             if description:
                 entry["description"] = description
             graphs = self._update_l4l7_services(tenant_obj, "service_graphs", entry)

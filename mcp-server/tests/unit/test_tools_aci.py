@@ -3278,3 +3278,16 @@ def test_create_contract_subject_passes_the_service_graph_through(graph):
     assert name == "create_contract_subject"
     assert kwargs["service_graph"] == graph
     assert "service_graph" not in kwargs["subject"]
+
+
+def test_create_service_graph_passes_the_connector_bridge_domains_through():
+    fake = _FakeNautobotClient()
+    create_service_graph(
+        CreateServiceGraphRequest(tenant="sales", name="FW_PBR_SGT", contract="DB-Backup", device="FW",
+                                  consumer_logical_interface="FW_OneArm", consumer_redirect_policy="FW_PBR",
+                                  provider_logical_interface="FW_OneArm", provider_redirect_policy="FW_PBR",
+                                  consumer_bridge_domain="FW_SVC_BD", provider_bridge_domain="FW_SVC_BD"),
+        nautobot=fake,
+    )
+    assert fake.calls[0][1]["consumer_bridge_domain"] == "FW_SVC_BD"
+    assert fake.calls[0][1]["provider_bridge_domain"] == "FW_SVC_BD"
