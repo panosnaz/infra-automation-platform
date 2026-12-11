@@ -39,6 +39,32 @@ apic:
         private: true
         shared: false
       vrf: Presales_VRF
+    - name: MP_FW_SVC_BD
+      unicast_routing: true
+      subnets:
+      - ip: 10.0.20.1/24
+        public: false
+        private: true
+        shared: false
+      vrf: Presales_VRF
+      arp_flooding: true
+      ip_data_plane_learning: disabled
+    - name: MP_IT_BD
+      unicast_routing: true
+      subnets:
+      - ip: 10.0.30.254/24
+        public: false
+        private: true
+        shared: false
+      vrf: Presales_VRF
+    - name: MP_WEB_BD
+      unicast_routing: true
+      subnets:
+      - ip: 10.0.31.254/24
+        public: false
+        private: true
+        shared: false
+      vrf: Presales_VRF
     - name: SharedServices_BD
       unicast_routing: true
       vrf: SharedServices_VRF
@@ -98,6 +124,28 @@ apic:
         description: Backup tier EPG -- PBR provider
         provided_contracts:
         - FW_Ct
+        domains:
+        - name: vCenter_VMM
+          domain_type: vmm
+          deployment_immediacy: immediate
+          resolution_immediacy: immediate
+    - name: MultiPod_AP
+      endpoint_groups:
+      - name: MP_IT_EPG
+        bridge_domain: MP_IT_BD
+        description: Multi-pod IT clients -- redirect consumer
+        consumed_contracts:
+        - MP_IT-Web_Ct
+        domains:
+        - name: vCenter_VMM
+          domain_type: vmm
+          deployment_immediacy: immediate
+          resolution_immediacy: immediate
+      - name: MP_WEB_EPG
+        bridge_domain: MP_WEB_BD
+        description: Multi-pod web servers -- redirect provider
+        provided_contracts:
+        - MP_IT-Web_Ct
         domains:
         - name: vCenter_VMM
           domain_type: vmm
@@ -190,6 +238,42 @@ apic:
         ip_protocol: icmp
         apply_to_fragments: false
       description: SSH and ICMP -- permitted directly by ACI
+    - name: MP_Web_Redirect_Flt
+      entries:
+      - name: ssh
+        stateful: false
+        ether_type: ip
+        description: ''
+        ip_protocol: tcp
+        dest_to_port: '22'
+        dest_from_port: '22'
+        apply_to_fragments: false
+      - name: http
+        stateful: false
+        ether_type: ip
+        description: ''
+        ip_protocol: tcp
+        dest_to_port: '80'
+        dest_from_port: '80'
+        apply_to_fragments: false
+      - name: https
+        stateful: false
+        ether_type: ip
+        description: ''
+        ip_protocol: tcp
+        dest_to_port: '443'
+        dest_from_port: '443'
+        apply_to_fragments: false
+      description: SSH, HTTP and HTTPS -- through the firewall once a model is deployed
+    - name: MP_Any_Flt
+      entries:
+      - name: ip
+        stateful: false
+        ether_type: ip
+        description: ''
+        ip_protocol: unspecified
+        apply_to_fragments: false
+      description: All IP traffic -- permitted directly by ACI
     contracts:
     - name: WebServices_Ct
       scope: tenant
@@ -227,6 +311,19 @@ apic:
         filters:
         - FileServices_Fltr
       description: Transit routing between the Catalyst and Nexus external EPGs
+    - name: MP_IT-Web_Ct
+      scope: context
+      subjects:
+      - name: Permit_Direct
+        filters:
+        - MP_Any_Flt
+      - name: Redirect_FW
+        filters:
+        - MP_Web_Redirect_Flt
+        reverse_filter_ports: true
+        apply_both_directions: true
+      description: IT clients to web servers -- selected traffic through the multi-pod
+        firewall
     l3outs:
     - vrf: Presales_VRF
       name: BGP_L3Out
@@ -471,6 +568,14 @@ apic:
         role: external
         alloc_mode: inherit
       alloc_mode: static
+    - name: MP_FW_PhyPool
+      ranges:
+      - to: 229
+        from: 220
+        role: external
+        alloc_mode: inherit
+      alloc_mode: static
+      description: 'Multi-pod firewall: data, cluster and failover link VLANs'
     vmm_domains:
     - name: vCenter_VMM
       vendor: VMware
@@ -493,6 +598,8 @@ apic:
       vlan_pool: Sales_PhyPool
     - name: FW_PhyDom
       vlan_pool: FW_PhyPool
+    - name: MP_FW_PhyDom
+      vlan_pool: MP_FW_PhyPool
     l3_domains:
     - name: ExtL3Dom
       vlan_pool: ExtL3_Pool
@@ -509,6 +616,9 @@ apic:
     - name: FW_AAEP
       domains:
       - FW_PhyDom
+    - name: MP_FW_AAEP
+      domains:
+      - MP_FW_PhyDom
     leaf_interface_policy_groups:
     - aep: HOST_AAEP
       name: Host_Access_IPG
@@ -524,6 +634,11 @@ apic:
       node1: 101
       node2: 102
       domain_id: 100
+    - name: Leaf201-202_vPC
+      node1: 201
+      node2: 202
+      domain_id: 200
+      pod_id: 2
     pc_vpc_policy_groups:
     - aep: HOST_AAEP
       name: Server_IPG
@@ -674,6 +789,16 @@ apic:
         enabled: true
       - name: eth1/5
         enabled: true
+    - name: leaf-c
+      node_id: 201
+      pod_id: 2
+      role: leaf
+      model: Nexus 9000v
+    - name: leaf-d
+      node_id: 202
+      pod_id: 2
+      role: leaf
+      model: Nexus 9000v
     - name: spine-1
       node_id: 1001
       pod_id: 1
