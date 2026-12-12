@@ -828,8 +828,8 @@ apic:
       - name: MP_PERIM_PBR
         anycast: true
         pod_aware: false
-        description: Redirect the multi-pod servers' Internet traffic through the
-          perimeter cluster (anycast)
+        description: Redirect the multi-pod server traffic to the Internet through
+          the perimeter cluster (anycast)
         destinations:
         - ip: 10.0.32.253
           mac: 00:50:56:00:00:CC
