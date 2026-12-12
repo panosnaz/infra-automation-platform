@@ -7,7 +7,7 @@
 | Document | Network Implementation Plan (NIP) |
 | Change | Internet access for the multi-pod IT clients and web servers, all of it inspected by a dedicated perimeter ASA cluster stretched across two pods, with the Internet edge in its own VRF |
 | Variant | **Perimeter P1**: one cluster unit per pod (1 + 1), spanned EtherChannel, one-arm, anycast redirect between the servers' VRF and the Internet VRF. Deployed on the base Prepare-MultiPod-FW-Base-NIP, beside the east-west model (Configure-MultiPod-FW-NIP-A1): the two firewalls together are the integrated solution. Other perimeters (P2–P6) replace P1 on the same base, one at a time. |
-| Version / date | 1.0 · 12 December 2026 (revision history: Section 4.5) |
+| Version / date | 1.1 · 12 December 2026 (revision history: Section 4.5) |
 | Prepared by | Network Platform Engineering |
 | Reference | ACI Multi-Pod — Anycast PBR to an ASA Cluster (design document v13), Section 13.3, option P1. Where this document differs from it, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -139,7 +139,8 @@ As in the base's Section 4.3. **Shared with the PBR lab and Model A1**, created 
 | Version | Date | Change | Deployed by |
 |---|---|---|---|
 | 0.9 | 12 December 2026 | Draft; D3–D7 in Section 4.1 proposed. | Not deployed |
-| 1.0 | 12 December 2026 | D3–D7 confirmed by the change owner. | Not deployed |
+| 1.0 | 12 December 2026 | D3–D7 confirmed by the change owner. | Pipeline 532: stopped at the APIC (MP_PERIM_PBR's description held an apostrophe, which the APIC refuses); the rest of Terraform's part created, Ansible's not run |
+| 1.1 | 12 December 2026 | Change set: MP_PERIM_PBR's description without the apostrophe. | Pipeline 535 (with 532's objects); verified 22/22 rows; 12 faults, all pod 2 |
 
 ## 5  Implementation rules
 

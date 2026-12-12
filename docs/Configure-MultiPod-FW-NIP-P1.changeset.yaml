@@ -29,7 +29,7 @@
 
 format: 1
 nip: Configure-MultiPod-FW-NIP-P1
-nip_version: "1.0"
+nip_version: "1.1"
 nip_document: docs/Configure-MultiPod-FW-NIP-P1.md
 title: Multi-pod Internet perimeter P1 -- anycast cluster MP_PERIM_FW, inter-VRF PBR to MP_INET_L3Out, tenant sales
 tenant: sales
@@ -329,7 +329,7 @@ steps:
     what: PBR policy MP_PERIM_PBR, anycast, one destination 10.0.32.253 / 00:50:56:00:00:CC, no threshold
     check: {source: tenant, path: "json_intent.aci_l4l7_services.redirect_policies[name=MP_PERIM_PBR]",
             expect: {destination_type: L3, anycast: true, pod_aware: false, threshold_enable: false,
-                     description: Redirect the multi-pod servers' Internet traffic through the perimeter cluster (anycast),
+                     description: Redirect the multi-pod server traffic to the Internet through the perimeter cluster (anycast),
                      destinations: [{ip: 10.0.32.253, mac: "00:50:56:00:00:CC", description: Perimeter cluster one-arm (both pods)}]}}
     note: >-
       One destination for the whole cluster, answered in both pods (anycast). No IP SLA policy, no
@@ -337,7 +337,7 @@ steps:
       tracking a threshold never acts (NIP decision D8).
     write:
       - create_pbr_policy: {tenant: sales, name: MP_PERIM_PBR, anycast: true,
-                            description: Redirect the multi-pod servers' Internet traffic through the perimeter cluster (anycast),
+                            description: Redirect the multi-pod server traffic to the Internet through the perimeter cluster (anycast),
                             destinations: [{ip: 10.0.32.253, mac: "00:50:56:00:00:CC", description: Perimeter cluster one-arm (both pods)}]}
 
   - step: 27

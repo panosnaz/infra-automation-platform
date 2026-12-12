@@ -1596,6 +1596,18 @@ as a guard); live apply + destroy with the fixture above: link formed -> graph d
 link among them, subject kept with its filter, re-plan "No changes" -> destroy -> no zz- object, no new
 fault on any declared object.
 
+**P1 on the lab APIC (same day).** The NIP (`docs/Configure-MultiPod-FW-NIP-P1.*`) was written to the VM's
+Nautobot over MCP and applied in two pipelines. Pipeline 532 stopped at the APIC: `MP_PERIM_PBR`'s description
+held an apostrophe, and the APIC accepts only `[a-zA-Z0-9\\!#$%()*,-./:;@ _{|}~?&+]` in `descr`; Terraform had
+created the other 38 objects, Ansible did not run. No MCP tool checks a description's characters, so the
+text passed every step before the apply -- an open gap. With the text corrected (NIP 1.1, `update_pbr_policy`),
+pipeline 535 applied the rest: Terraform 4 added, Ansible 49 writes, 0 deletes; `nip_demo.py verify` 22/22 rows
+OK (35 values compared); graph instance `applied`, device instance in `MP_Internet_VRF`, `AnycastEnabled=yes`;
+`F0764` (device invalid, raised while only 532's half existed) cleared. The fault check reported 12 new faults,
+all on pod-2 nodes 201/202, which this lab does not have: F1298 "Node belongs to different POD" (the graph's
+connector EPG, `MP_PERIM_CCL_EPG`, `MP_INET_ExtEPG`) and F0699 "Node Not Leaf" (the pod-2 policy groups).
+**Evidence:** live-verified (apply); redirect behaviour not provable on the simulator (above).
+
 ## The pre-apply backup stops on every APIC `fail-*` state (2026-12-08)
 
 Pipeline 401's apply was refused twice by the pre-apply backup: the APIC's configuration database failed ("Begin Transaction Failed on MitStore"), and its export job ended `fail-no-data` ("No configuration was exported") within a second. `apic_backup.py` recognised only `success`, `fail`, `failed` and `partial-success` as final, so the second attempt polled for the full 600 s until the APIC session expired and logged "Token timeout" instead of the reason. Every `fail-*` state now ends the wait at once with the APIC's own message (unit test, three states). Fail-closed behaviour is unchanged: no backup, no apply.
