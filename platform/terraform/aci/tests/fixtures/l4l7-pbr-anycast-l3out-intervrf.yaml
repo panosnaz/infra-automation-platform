@@ -1,0 +1,195 @@
+# Internet perimeter P1 of ACI_MultiPod_Anycast_PBR_FW_Cluster (v13 section 13.3), reduced to the question it
+# has to answer first (2026-12-12): does the APIC take an ANYCAST redirect in an INTER-VRF contract whose
+# provider is an L3Out external EPG? Cisco's "Cisco APIC and Anycast Services" neither allows nor forbids
+# it: it requires the service node to sit in a bridge domain (not an L3Out), the PBR BD to be neither the
+# consumer nor the provider BD, and forbids an inter-VRF contract only when vzAny consumes it.
+#
+# Shape (pod 1 only -- the pod-2 behaviour is the anycast groundwork fixture's, nothing new here):
+#   zz-inside VRF:   it-epg and web-epg (consumers, both reach the Internet), BD subnets shared
+#   zz-internet VRF: inet-l3out on leaf 101 eth1/32 (routed, static 0/0), external EPG inet-ext
+#                    (0/1 + 128/1 import-security + shared-security, 0/0 shared-rtctrl) providing perim-ct,
+#                    and the firewall's dedicated service BD perim-svc-bd (the provider VRF, as v13 says)
+#   perim-ct:        scope tenant, all IP redirected to graph perim-pbr-sgt, one-arm, anycast perim-pbr
+# Throwaway objects only (zz-*), ports eth1/30 (firewall vPC), eth1/31 (servers), eth1/32 (L3Out).
+#
+# EVIDENCE: live-verified apply + destroy 2026-12-12 in an isolated local state (APIC 6.2(1g)): plan 61 ->
+# apply 61 -> re-plan "No changes" -> read back AnycastEnabled=yes, device with no config issues, graph
+# instance configSt=applied, 0 faults in the tenant -> destroy 54 (after the variants below) -> faults
+# 1125 before and after, no zz- object left. ANSWER: the APIC accepts anycast here. Control with
+# `anycast: false` (same apply, in place): the leaves get exactly the same rules, so anycast changes
+# nothing the simulator renders. While applied, 4 new faults, all F3083 "IP detected on multiple MACs":
+# this fixture's two EPGs share eth1/31 and the simulator invents one host seen in both VLANs. The EPGs'
+# domain bindings were posted by hand (fvRsDomAtt is Ansible's, ADR-023).
+# NOT proven -- the simulator does not render inter-VRF L3Out rules completely: with the graph, leaf 101
+# had the Internet -> EPG redirect but no EPG -> Internet rule; as a plain permit contract (no graph) it
+# had no EPG <-> external-EPG rule in either direction. Zoning rules are no evidence for this shape here.
+# Found on the way: removing a graph from a kept subject left vzRsSubjGraphAtt behind (missing-target,
+# the subject deploys nothing) -- main.tf set the relation to null, which the provider leaves unmanaged.
+# Fixed the same day (aci_rest_managed.subject_graph) and re-run with this fixture: apply 62 -> re-plan
+# "No changes" -> link formed -> graph dropped from the subject: 8 destroyed, the link among them,
+# subject kept with its filter, re-plan "No changes" -> destroy 54 -> no zz- object left, no new fault
+# on any object the fixture declares (the only new faults fabric-wide: 6 TCA drop-rate alerts counted
+# against the just-deleted tenant, which age out).
+apic:
+  fabric_policies:
+    vlan_pools:
+      - name: zz-perim-pool
+        alloc_mode: static
+        ranges:
+          - from: 3930        # vlan-3930: the firewall's one-arm leg; 3932/3933: the two server EPGs
+            to: 3933
+            alloc_mode: inherit
+            role: external
+  access_policies:
+    physical_domains:
+      - name: zz-perim-physdom
+        vlan_pool: zz-perim-pool
+    l3_domains:
+      - {name: zz-perim-l3dom}
+    aeps:
+      - name: zz-perim-aep
+        domains:
+          - zz-perim-physdom
+          - {name: zz-perim-l3dom, type: l3}
+    lacp_policies:
+      - {name: zz-perim-lacp, mode: active}
+    pc_vpc_policy_groups:
+      - {name: zz-perim-fw-vpc, bundle_type: vpc, aep: zz-perim-aep, lacp_policy: zz-perim-lacp}
+    leaf_interface_policy_groups:
+      - {name: zz-perim-ipg, aep: zz-perim-aep}
+    access_port_profiles:
+      - name: zz-perim-intprof
+        selectors:
+          - name: zz-perim-fw
+            selector_type: range
+            policy_group: zz-perim-fw-vpc
+            blocks: [{name: blk1, from_card: 1, from_port: 30, to_card: 1, to_port: 30}]
+          - name: zz-perim-hosts
+            selector_type: range
+            policy_group: zz-perim-ipg
+            blocks: [{name: blk1, from_card: 1, from_port: 31, to_card: 1, to_port: 32}]
+    leaf_profiles:
+      - name: zz-perim-swprof
+        access_port_profiles: [zz-perim-intprof]
+        selectors:
+          - name: zz-perim-sel
+            selector_type: range
+            node_blocks:
+              - {name: blk1, from_node: 101, to_node: 102}
+  tenants:
+    - name: zz-perim
+      vrfs:
+        - name: zz-inside
+        - name: zz-internet
+      bridge_domains:
+        - name: it-bd
+          vrf: zz-inside
+          subnets:
+            - {ip: 10.253.30.254/24, private: true, shared: true}
+        - name: web-bd
+          vrf: zz-inside
+          subnets:
+            - {ip: 10.253.31.254/24, private: true, shared: true}
+        # The perimeter firewall's dedicated service BD, in the provider VRF: routing on, IP data-plane
+        # learning off (the firewall forwards packets with the servers' source IPs).
+        - name: perim-svc-bd
+          vrf: zz-internet
+          arp_flooding: true
+          ip_data_plane_learning: disabled
+          subnets:
+            - {ip: 10.253.32.1/24, private: true}
+      application_profiles:
+        - name: perim-ap
+          endpoint_groups:
+            - name: it-epg
+              bridge_domain: it-bd
+              physical_domains: [zz-perim-physdom]
+              consumed_contracts: [perim-ct]
+              static_paths:
+                - {pod_id: 1, node_id: 101, module: 1, port: 31, encap: vlan-3932}
+            - name: web-epg
+              bridge_domain: web-bd
+              physical_domains: [zz-perim-physdom]
+              consumed_contracts: [perim-ct]
+              static_paths:
+                - {pod_id: 1, node_id: 101, module: 1, port: 31, encap: vlan-3933}
+      l3outs:
+        - name: inet-l3out
+          vrf: zz-internet
+          domain: zz-perim-l3dom
+          node_profiles:
+            - name: np
+              nodes:
+                - node_id: 101
+                  pod_id: 1
+                  router_id: 10.253.255.101
+                  router_id_as_loopback: false
+                  static_routes:
+                    - prefix: 0.0.0.0/0
+                      next_hops:
+                        - {ip: 10.253.40.2}
+              interface_profiles:
+                - name: ifp
+                  interfaces:
+                    - {node_id: 101, pod_id: 1, module: 1, port: 32, ip: 10.253.40.1/30}
+          external_epgs:
+            - name: inet-ext
+              provided_contracts: [perim-ct]
+              subnets:
+                # 0/0 itself can't be a PBR-destination L3Out EPG subnet (v13): classify with two halves.
+                - {ip: 0.0.0.0/1, scope: [import-security, shared-security]}
+                - {ip: 128.0.0.0/1, scope: [import-security, shared-security]}
+                - {ip: 0.0.0.0/0, scope: [shared-rtctrl]}
+      filters:
+        - name: ip-any
+          entries:
+            - {name: ip, ether_type: ip}
+      contracts:
+        - name: perim-ct
+          scope: tenant
+          subjects:
+            - name: redirect-perim
+              filters: [ip-any]
+              service_graph: perim-pbr-sgt
+      services:
+        redirect_policies:
+          - name: perim-pbr
+            destination_type: L3
+            anycast: true
+            destinations:
+              - {ip: 10.253.32.253, mac: "00:50:56:00:00:CC"}
+        devices:
+          - name: perim-fw
+            service_type: FW
+            device_type: Physical
+            physical_domain: zz-perim-physdom
+            function_type: GoTo
+            managed: false
+            context_aware: single-Context
+            promiscuous_mode: true
+            concrete_devices:
+              - name: perim-dc1
+                interfaces:
+                  - {name: data, path_type: vpc, pod_id: 1, node_id: 101, node_id2: 102, policy_group: zz-perim-fw-vpc}
+            logical_interfaces:
+              - name: perim-onearm
+                encap: vlan-3930
+                concrete_interfaces: ["perim-dc1/data"]
+        service_graphs:
+          - name: perim-pbr-sgt
+            contract: perim-ct
+            device: perim-fw
+            node_name: N1
+            function_type: GoTo
+            managed: false
+            template_type: FW_ROUTED
+            consumer:
+              logical_interface: perim-onearm
+              bridge_domain: perim-svc-bd
+              redirect_policy: perim-pbr
+              l3_destination: true
+            provider:
+              logical_interface: perim-onearm
+              bridge_domain: perim-svc-bd
+              redirect_policy: perim-pbr
+              l3_destination: true

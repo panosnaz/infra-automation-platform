@@ -1563,6 +1563,39 @@ does not exist on the lab APIC**: "accepted and stored" is the most this lab can
 
 **`nip_demo.py verify` ignores cleared faults (2026-12-12).** The first real read-back with faults (482) showed `MP_FW` and `MP_FW_PBR_SGT` WRONG on F0764 / F0765 / F0772 / F0757 "configuration is invalid" -- raised mid-apply while the device was being built, already `severity: cleared, lc: retaining` (history the APIC keeps for a while). `verify` now skips a cleared fault as it skips delegates and TCAs. Unit test failing first; re-run on 482: every A1 row OK.
 
+## Internet perimeter P1: anycast toward an L3Out, and a subject's link to its graph (2026-12-12)
+
+**Why.** The change owner wants the v13 design's perimeter P1 (a dedicated anycast ASA cluster, inter-VRF PBR
+between the servers and an Internet L3Out in `Internet_VRF`) built together with A1 as one firewall solution,
+with both `MP_IT_EPG` and `MP_WEB_EPG` reaching the Internet -- and abandoned if the APIC does not support
+anycast there. Cisco's "Cisco APIC and Anycast Services" neither allows nor forbids an L3Out external EPG as
+the contract's provider (it requires the service node in a bridge domain, the PBR BD to be neither the
+consumer's nor the provider's, and no inter-VRF contract consumed by vzAny), so the APIC had to answer.
+
+**Measured (fixture `l4l7-pbr-anycast-l3out-intervrf.yaml`, isolated local state, pod 1).** Two consumer
+EPGs in one VRF, an L3Out with static 0/0 in a second VRF whose external EPG (0/1 + 128/1 import- and
+shared-security, 0/0 shared-rtctrl) provides a tenant-scope contract redirecting all IP to a one-arm graph
+in a dedicated service BD in the provider VRF, anycast redirect policy. Apply 61, re-plan "No changes",
+`AnycastEnabled=yes`, device without config issues, graph instance `applied`, 0 tenant faults. **Control**
+with anycast off: the leaves get exactly the same rules. **Anycast is supported for P1; P1 stays.**
+Not provable here: the simulator does not render inter-VRF L3Out rules completely (with the graph, leaf
+101 had the Internet -> EPG redirect but no EPG -> Internet rule; as a plain permit contract, no rule
+between the EPGs and the external EPG at all), so zoning rules are no evidence for this shape in this lab.
+
+**Gap found and fixed: a graph removed from a kept subject left its link behind.** `aci_contract_subject`
+set `relation_vz_rs_subj_graph_att` to null when the subject named no graph; the provider reads null as
+"not managed", so the graph was destroyed and `vzRsSubjGraphAtt` stayed, `missing-target` -- a subject in
+that state deploys no rules (measured: the variant above without the graph). The link is now
+`aci_rest_managed.subject_graph`, one per subject that names a graph, deleted with the intent and before
+the graph (the same cure as `l3out_subnet_route_summarization`); `ownership.py` lists it as Ansible's. In
+the pipeline subjects are Ansible's (ADR-023) and were never affected: the link is declared only while the
+subject names a graph, both links on the APIC (`FW_Ct-subj`, `Redirect_FW`) carry `orchestrator:ansible`,
+so the prune takes it -- which the A1 and model resets rely on; now pinned by a unit test.
+**Evidence:** unit tests (main.tf, ownership failing first; the prune decision passing on unchanged code
+as a guard); live apply + destroy with the fixture above: link formed -> graph dropped -> 8 destroyed, the
+link among them, subject kept with its filter, re-plan "No changes" -> destroy -> no zz- object, no new
+fault on any declared object.
+
 ## The pre-apply backup stops on every APIC `fail-*` state (2026-12-08)
 
 Pipeline 401's apply was refused twice by the pre-apply backup: the APIC's configuration database failed ("Begin Transaction Failed on MitStore"), and its export job ended `fail-no-data` ("No configuration was exported") within a second. `apic_backup.py` recognised only `success`, `fail`, `failed` and `partial-success` as final, so the second attempt polled for the full 600 s until the APIC session expired and logged "Token timeout" instead of the reason. Every `fail-*` state now ends the wait at once with the APIC's own message (unit test, three states). Fail-closed behaviour is unchanged: no backup, no apply.

@@ -130,3 +130,19 @@ def test_every_one_node_graph_template_maps_to_a_node_template_type():
 def test_a_logical_interface_sets_its_vlan_from_the_intent():
     body = _resource_body("aci_l4_l7_logical_interface.this")
     assert re.search(r'^\s*encap\s*=\s*lookup\(each.value, "encap", null\)', body, re.M)
+
+
+def test_a_subject_lets_go_of_its_graph_when_the_intent_drops_it():
+    """Found 2026-12-12 (perimeter P1 anycast test, isolated state): removing `service_graph` from a
+    kept subject destroyed the graph and left vzRsSubjGraphAtt behind, `missing-target` -- and a
+    subject in that state deploys no rules at all. aci_contract_subject set the relation to null,
+    which the provider treats as "not managed". Like the route-summarization relation, the link is
+    now a resource of its own, deleted with the intent."""
+    subject = _resource_body("aci_contract_subject.this")
+    assert not re.search(r"^\s*relation_vz_rs_subj_graph_att\s*=", subject, re.M), \
+        "the subject still sets its graph relation: null leaves a removed graph's link on the APIC"
+    link = _resource_body("aci_rest_managed.subject_graph")
+    assert re.search(r'^\s*class_name\s*=\s*"vzRsSubjGraphAtt"', link, re.M)
+    assert re.search(r'^\s*dn\s*=\s*"\$\{aci_contract_subject\.this\[each\.key\]\.id\}/rsSubjGraphAtt"', link, re.M)
+    assert re.search(r'lookup\(s, "service_graph", null\) != null', link), "one link per subject that names a graph"
+    assert "tnVnsAbsGraphName = aci_l4_l7_service_graph_template.this[" in link

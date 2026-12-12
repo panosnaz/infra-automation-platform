@@ -245,6 +245,27 @@ def test_prune_takes_stamped_undeclared_objects_only():
     assert plan["adopt"] == []
 
 
+def test_a_graph_dropped_from_a_kept_subject_is_pruned_and_nothing_else():
+    # The multi-pod model resets drop the graph from Redirect_FW and keep the subject and its filter.
+    # The link is declared only while the subject names a graph, so the prune takes it -- and only it.
+    doc = _doc()
+    del doc["apic"]["tenants"][0]["contracts"][0]["subjects"][0]["service_graph"]
+    _, d, _ = desired.build(doc)
+    dns = [dn for dn, _ in desired.objects(d)]
+    subj = "uni/tn-acme/brc-Ct1/subj-S1"
+    assert subj in dns and subj + "/rssubjFiltAtt-F1" in dns and subj + "/rsSubjGraphAtt" not in dns
+    found = [_o("vzBrCP", "uni/tn-acme/brc-Ct1"), _o("vzSubj", subj),
+             _o("vzRsSubjFiltAtt", subj + "/rssubjFiltAtt-F1"), _o("vzRsSubjGraphAtt", subj + "/rsSubjGraphAtt")]
+    plan = prune.decide(dns, desired.scope(doc), found)
+    assert [o["dn"] for o in plan["prune"]] == [subj + "/rsSubjGraphAtt"]
+    assert plan["foreign"] == []
+
+
+def test_terraform_s_own_subject_graph_link_counts_as_ansible_s():
+    # A local or pre-migration state holding the link as its own resource hands it to Ansible too.
+    assert ownership.is_ansible_address('aci_rest_managed.subject_graph["acme/Ct1/S1"]')
+
+
 def test_prune_lists_only_the_top_of_a_removed_subtree_children_first():
     found = [_o("fvAp", "uni/tn-acme/ap-OLD"),
              _o("fvAEPg", "uni/tn-acme/ap-OLD/epg-E"),

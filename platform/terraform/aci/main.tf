@@ -1185,11 +1185,24 @@ resource "aci_contract_subject" "this" {
     aci_filter.this["${each.value.tenant_name}/${f}"].id
   ]
 
-  relation_vz_rs_subj_graph_att = (
-    lookup(each.value, "service_graph", null) != null
-    ? aci_l4_l7_service_graph_template.this["${each.value.tenant_name}/${each.value.service_graph}"].id
-    : null
-  )
+  # The subject's service graph is NOT set here: see aci_rest_managed.subject_graph below.
+}
+
+# A subject's link to its service graph (vzRsSubjGraphAtt), as a resource of its own (2026-12-12).
+# Set on the subject as relation_vz_rs_subj_graph_att, a graph removed from a KEPT subject went
+# while its link stayed: null means "not managed" to the provider, so the link was left
+# `missing-target`, and a subject in that state deploys no rules at all (measured on the lab APIC in
+# the perimeter P1 test). Same cure as l3out_subnet_route_summarization: the link is deleted with
+# the intent, and before the graph (it depends on the graph). In the pipeline subjects are Ansible's
+# (ADR-023): this only matters to local and fixture runs, which deploy the whole YAML.
+resource "aci_rest_managed" "subject_graph" {
+  for_each = { for k, s in local.contract_subjects : k => s if lookup(s, "service_graph", null) != null }
+
+  dn         = "${aci_contract_subject.this[each.key].id}/rsSubjGraphAtt"
+  class_name = "vzRsSubjGraphAtt"
+  content = {
+    tnVnsAbsGraphName = aci_l4_l7_service_graph_template.this["${each.value.tenant_name}/${each.value.service_graph}"].name
+  }
 }
 
 # ---------------------------------------------------------------------------

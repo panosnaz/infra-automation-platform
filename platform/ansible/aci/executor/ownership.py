@@ -154,6 +154,7 @@ ANSIBLE_TF_RESOURCES = frozenset({
     "aci_bgp_route_summarization",
     "aci_access_port_selector", "aci_access_port_block",
     "aci_rest_managed.l3out_subnet_route_summarization",
+    "aci_rest_managed.subject_graph",     # vzRsSubjGraphAtt (2026-12-12)
 })
 
 
