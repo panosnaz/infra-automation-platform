@@ -198,9 +198,12 @@ def verify_row(row: dict, objects: list[dict]) -> list[str]:
     for o in found:
         if o.get("found") is not True and o["dn"] not in reported:
             problems.append(f"{o['dn']}: not on the APIC")
-        # A delegated fault belongs to another object; a TCA is a traffic statistic, not configuration.
+        # A delegated fault belongs to another object; a TCA is a traffic statistic, not configuration;
+        # a cleared fault (lc retaining) is history the APIC keeps for a while, e.g. "configuration is
+        # invalid" raised mid-apply while a graph's device was still being built (pipeline 482).
         problems += [f"{o['dn']}: fault {f.get('code')}" for f in o.get("faults") or []
-                     if not f.get("delegated") and not str(f.get("descr", "")).startswith("TCA")]
+                     if not f.get("delegated") and not str(f.get("descr", "")).startswith("TCA")
+                     and f.get("severity") != "cleared"]
     return problems
 
 

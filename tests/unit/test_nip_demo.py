@@ -252,3 +252,15 @@ def test_verify_finds_a_missing_object_and_a_faulty_one():
     faulty[0]["faults"] = [{"code": "F1690", "severity": "minor"}]
     assert nip_demo.verify_row(_ROW, faulty) == ["uni/tn-sales/AbsGraph-FW_SGT: fault F1690"]
     assert nip_demo.verify_row({"row": "r", "contains": "AbsGraph-FW_SGT"}, _readback(funcTemplateType="OTHER")) == []
+
+
+def test_verify_ignores_a_fault_the_apic_has_already_cleared():
+    # Pipeline 482 (2026-12-12): F0757 "configuration is invalid" was raised while the graph was being
+    # built and cleared once its device was complete; the APIC keeps it as cleared / retaining for a
+    # while. The graph was valid (configIssues empty, its instance applied), yet the row read WRONG.
+    cleared = _readback()
+    cleared[0]["faults"] = [{"code": "F0757", "severity": "cleared", "lc": "retaining",
+                             "descr": "Service graph template FW_SGT for tenant sales configuration is invalid."}]
+    assert nip_demo.verify_row(_ROW, cleared) == []
+    cleared[0]["faults"].append({"code": "F1690", "severity": "minor", "lc": "raised"})
+    assert nip_demo.verify_row(_ROW, cleared) == ["uni/tn-sales/AbsGraph-FW_SGT: fault F1690"]
