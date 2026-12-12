@@ -1,0 +1,173 @@
+# Demo reset for the NIP "Configure the multi-pod Internet perimeter -- P1": returns the source of truth
+# to the multi-pod BASE as it was before P1 (with or without an east-west model such as A1, which this
+# reset does not touch), so that P1 can be shown again or another perimeter (P2-P6) deployed.
+#
+# Starting point = the base without P1: no perimeter firewall MP_PERIM_FW, no redirect policy
+# MP_PERIM_PBR, no service graph MP_PERIM_PBR_SGT, no contract MP_PERIM_Ct, no L3Out MP_INET_L3Out, no
+# MP_Internet_VRF and its BDs, no cluster control link MP_PERIM_CCL_EPG, none of P1's ports, profiles,
+# policy groups, AAEPs, domains and pool; the base's subnets 10.0.30.254/24 and 10.0.31.254/24 back to
+# private (C1, C2) and MP_IT_EPG / MP_WEB_EPG without MP_PERIM_Ct (C3, C4). The NIP check then reports
+# Steps 3-31 Missing and asks C1-C4 again.
+#
+# Kept: the whole base, any east-west model (A1), and LACP_Active and Leaf101-102_vPC, which the PBR
+# lab and A1 share.
+#
+# Order matters: the EPGs and the external EPG let go of the contract before it goes; the subject lets
+# go of the graph, then the graph goes, then what it used; the L3Out goes before its VRF and domain; a
+# policy group goes only after the profiles that select it, an AAEP after its policy groups, a domain
+# after its AAEP.
+#
+# Run:  mcp-server/.venv/Scripts/python platform/workflows/scripts/nip_demo.py reset <this file>
+# --dry-run first. Tenant writes start pipelines by themselves; approve only the NEWEST one: its plan
+# only deletes (and turns the two base subnets back to private). Run this reset BEFORE the base's reset
+# and before the PBR lab's reset (that one stops at Leaf101-102_vPC and LACP_Active while P1 uses them).
+#
+# done_when uses the change set's check format; `absent: true` = the path finds nothing.
+
+format: 1
+nip_changeset: docs/Configure-MultiPod-FW-NIP-P1.changeset.yaml
+tenant: sales
+
+steps:
+  # ---- tenant: the base's objects back as they were (C1-C4 undone) -----------------------------------
+  - what: MP_IT_BD subnet 10.0.30.254/24 back to private (C1 not applied yet)
+    done_when: {source: tenant, path: "bridge_domains[name=MP_IT_BD].subnets[gateway_ip=10.0.30.254/24]", expect: {scope: private}}
+    write:
+      - update_bridge_domain: {tenant: sales, name: MP_IT_BD, subnet_scope: private}
+
+  - what: MP_WEB_BD subnet 10.0.31.254/24 back to private (C2 not applied yet)
+    done_when: {source: tenant, path: "bridge_domains[name=MP_WEB_BD].subnets[gateway_ip=10.0.31.254/24]", expect: {scope: private}}
+    write:
+      - update_bridge_domain: {tenant: sales, name: MP_WEB_BD, subnet_scope: private}
+
+  # ---- tenant: the redirect and the perimeter firewall removed --------------------------------------
+  - what: Subject Redirect_PERIM without a service graph
+    done_when: {source: tenant, path: "json_intent.aci_contracts.contracts[name=MP_PERIM_Ct].subjects[name=Redirect_PERIM].service_graph", absent: true}
+    note: An empty service_graph removes the graph from the subject; the contract itself goes below.
+    write:
+      - create_contract_subject: {tenant: sales, contract: MP_PERIM_Ct, name: Redirect_PERIM, filters: [MP_Any_Flt], service_graph: ""}
+
+  - what: Service graph MP_PERIM_PBR_SGT removed
+    done_when: {source: tenant, path: "json_intent.aci_l4l7_services.service_graphs[name=MP_PERIM_PBR_SGT]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: service_graph, name: MP_PERIM_PBR_SGT}
+
+  - what: L4-L7 device MP_PERIM_FW removed (with its concrete devices PERIM-DC1 and PERIM-DC2)
+    done_when: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=MP_PERIM_FW]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: l4l7_device, name: MP_PERIM_FW}
+
+  - what: Redirect policy MP_PERIM_PBR removed
+    done_when: {source: tenant, path: "json_intent.aci_l4l7_services.redirect_policies[name=MP_PERIM_PBR]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: pbr_policy, name: MP_PERIM_PBR}
+
+  - what: L3Out MP_INET_L3Out removed (with its external EPG, border leaves, interfaces and static routes)
+    done_when: {source: tenant, path: "json_intent.aci_l3outs.l3outs[name=MP_INET_L3Out]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: l3out, name: MP_INET_L3Out}
+
+  - what: Contract MP_PERIM_Ct removed (both EPG bindings first -- C3 and C4 undone)
+    done_when: {source: tenant, path: "json_intent.aci_contracts.contracts[name=MP_PERIM_Ct]", absent: true}
+    write:
+      - unbind_epg_contract: {tenant: sales, application_profile: MultiPod_AP, epg: MP_IT_EPG, contract: MP_PERIM_Ct, relation: consumed}
+      - unbind_epg_contract: {tenant: sales, application_profile: MultiPod_AP, epg: MP_WEB_EPG, contract: MP_PERIM_Ct, relation: consumed}
+      - delete_tenant_object: {tenant: sales, kind: contract, name: MP_PERIM_Ct}
+
+  - what: EPG MP_PERIM_CCL_EPG removed (with its domain and its two vPC paths)
+    done_when: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_PERIM_CCL_EPG]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: epg, name: MP_PERIM_CCL_EPG, application_profile: MultiPod_AP}
+
+  - what: Bridge domain MP_PERIM_CCL_BD removed
+    done_when: {source: tenant, path: "bridge_domains[name=MP_PERIM_CCL_BD]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: bridge_domain, name: MP_PERIM_CCL_BD}
+
+  - what: Bridge domain MP_PERIM_SVC_BD removed
+    done_when: {source: tenant, path: "bridge_domains[name=MP_PERIM_SVC_BD]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: bridge_domain, name: MP_PERIM_SVC_BD}
+
+  - what: VRF MP_Internet_VRF removed
+    done_when: {source: tenant, path: "vrfs[name=MP_Internet_VRF]", absent: true}
+    write:
+      - delete_tenant_object: {tenant: sales, kind: vrf, name: MP_Internet_VRF}
+
+  # ---- fabric: P1's ports and access policies removed --------------------------------------------------
+  - what: Switch profile MP_P1_Pod1_SwProf removed
+    done_when: {source: fabric, path: "fabric_policies.leaf_profiles[name=MP_P1_Pod1_SwProf]", absent: true}
+    write:
+      - delete_fabric_object: {kind: leaf_profile, name: MP_P1_Pod1_SwProf}
+
+  - what: Switch profile MP_P1_Pod2_SwProf removed
+    done_when: {source: fabric, path: "fabric_policies.leaf_profiles[name=MP_P1_Pod2_SwProf]", absent: true}
+    write:
+      - delete_fabric_object: {kind: leaf_profile, name: MP_P1_Pod2_SwProf}
+
+  - what: Interface profile MP_P1_Pod1_IntProf removed (with its selectors MP_PERIM_Data, MP_PERIM_CCL and MP_INET)
+    done_when: {source: fabric, path: "fabric_policies.access_port_profiles[name=MP_P1_Pod1_IntProf]", absent: true}
+    write:
+      - delete_fabric_object: {kind: access_port_profile, name: MP_P1_Pod1_IntProf}
+
+  - what: Interface profile MP_P1_Pod2_IntProf removed (with its selectors MP_PERIM_Data, MP_PERIM_CCL and MP_INET)
+    done_when: {source: fabric, path: "fabric_policies.access_port_profiles[name=MP_P1_Pod2_IntProf]", absent: true}
+    write:
+      - delete_fabric_object: {kind: access_port_profile, name: MP_P1_Pod2_IntProf}
+
+  - what: Access policy group MP_INET_IPG removed
+    done_when: {source: fabric, path: "fabric_policies.leaf_interface_policy_groups[name=MP_INET_IPG]", absent: true}
+    write:
+      - delete_fabric_object: {kind: leaf_interface_policy_group, name: MP_INET_IPG}
+
+  - what: vPC policy group MP_PERIM_DATA_Pod1_vPC removed
+    done_when: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=MP_PERIM_DATA_Pod1_vPC]", absent: true}
+    write:
+      - delete_fabric_object: {kind: pc_vpc_policy_group, name: MP_PERIM_DATA_Pod1_vPC}
+
+  - what: vPC policy group MP_PERIM_DATA_Pod2_vPC removed
+    done_when: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=MP_PERIM_DATA_Pod2_vPC]", absent: true}
+    write:
+      - delete_fabric_object: {kind: pc_vpc_policy_group, name: MP_PERIM_DATA_Pod2_vPC}
+
+  - what: vPC policy group MP_PERIM_CCL_DC1_vPC removed
+    done_when: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=MP_PERIM_CCL_DC1_vPC]", absent: true}
+    write:
+      - delete_fabric_object: {kind: pc_vpc_policy_group, name: MP_PERIM_CCL_DC1_vPC}
+
+  - what: vPC policy group MP_PERIM_CCL_DC2_vPC removed
+    done_when: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=MP_PERIM_CCL_DC2_vPC]", absent: true}
+    write:
+      - delete_fabric_object: {kind: pc_vpc_policy_group, name: MP_PERIM_CCL_DC2_vPC}
+
+  - what: AAEP MP_INET_AAEP removed
+    done_when: {source: fabric, path: "fabric_policies.aeps[name=MP_INET_AAEP]", absent: true}
+    write:
+      - delete_fabric_object: {kind: aep, name: MP_INET_AAEP}
+
+  - what: AAEP MP_PERIM_AAEP removed
+    done_when: {source: fabric, path: "fabric_policies.aeps[name=MP_PERIM_AAEP]", absent: true}
+    write:
+      - delete_fabric_object: {kind: aep, name: MP_PERIM_AAEP}
+
+  - what: L3 domain MP_INET_L3Dom removed
+    done_when: {source: fabric, path: "fabric_policies.l3_domains[name=MP_INET_L3Dom]", absent: true}
+    write:
+      - delete_fabric_object: {kind: l3_domain, name: MP_INET_L3Dom}
+
+  - what: Physical domain MP_PERIM_PhyDom removed
+    done_when: {source: fabric, path: "fabric_policies.physical_domains[name=MP_PERIM_PhyDom]", absent: true}
+    write:
+      - delete_fabric_object: {kind: physical_domain, name: MP_PERIM_PhyDom}
+
+  - what: VLAN pool MP_PERIM_PhyPool removed
+    done_when: {source: fabric, path: "fabric_policies.vlan_pools[name=MP_PERIM_PhyPool]", absent: true}
+    write:
+      - delete_fabric_object: {kind: vlan_pool, name: MP_PERIM_PhyPool}
+
+# What the NIP check must report at the starting point (the script checks it after the reset).
+# Steps 1-2 are shared with the PBR lab and A1.
+expected_check:
+  missing_steps: ["3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20",
+                  "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31"]
+  changes_to_ask: ["C1", "C2", "C3", "C4"]

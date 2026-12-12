@@ -1,0 +1,502 @@
+# Change set of the NIP "Configure the multi-pod Internet perimeter -- P1" (a dedicated anycast ASA
+# cluster MP_PERIM_FW, one unit per pod, one-arm, inter-VRF PBR between the multi-pod servers and the
+# Internet L3Out). Built on the multi-pod base (Prepare-MultiPod-FW-Base-NIP), which must be in place
+# first. Independent of the east-west model: with Model A1 deployed as well, the two firewalls together
+# are the integrated solution (A1 inspects IT <-> web, P1 inspects both tiers <-> Internet). P2-P6 are
+# other perimeter variants on the same base; only one perimeter is deployed at a time.
+#
+# The NIP (Markdown) is the document people approve. This file is the same change as data, for
+# the platform: every object of the NIP's Section 6 as the exact platform tool call that writes it,
+# and the exact values to check in the source of truth. The Network Platform Operator agent
+# implements THIS file; it does not interpret the NIP's prose.
+#
+# How to read it (format version 1):
+#   check.source  fabric = get_fabric_intent()      tenant = get_tenant_intent(tenant)
+#   check.path    where the object sits in that reply; [key=value] picks one list item
+#   check.expect  every value listed must be equal; a list must contain the items listed.
+#                 Keys not listed are not compared.
+#   Present   = found, every expected value equal       -> nothing written
+#   Missing   = not found                               -> write: the calls, in order
+#   Different = found, a value differs                  -> reported. Written only when the
+#               difference is one of change_existing and the change owner said yes.
+#   shared: true = another lab or NIP uses the object too: created only if missing, never changed.
+#
+#   verify_on_apic  after an approved apply: `contains` finds the row's objects in the APIC read-back;
+#               `expect`, where given, lists an object (end of its DN) and the values the APIC must
+#               hold. Checked by `nip_demo.py verify`.
+#
+# Kept in step with the NIP: when the NIP changes, its version and this file change together.
+
+format: 1
+nip: Configure-MultiPod-FW-NIP-P1
+nip_version: "1.0"
+nip_document: docs/Configure-MultiPod-FW-NIP-P1.md
+title: Multi-pod Internet perimeter P1 -- anycast cluster MP_PERIM_FW, inter-VRF PBR to MP_INET_L3Out, tenant sales
+tenant: sales
+
+steps:
+
+  # ---- 6.1 Shared with the PBR lab and Model A1 ------------------------------------------------------
+  - step: 1
+    what: LACP policy LACP_Active (mode active)
+    shared: true
+    check: {source: fabric, path: "fabric_policies.lacp_policies[name=LACP_Active]",
+            expect: {mode: active}}
+    write:
+      - create_lacp_policy: {name: LACP_Active, mode: active}
+
+  - step: 2
+    what: vPC protection group Leaf101-102_vPC, ID 100, leaf-a and leaf-b (pod 1)
+    shared: true
+    check: {source: fabric, path: "fabric_policies.vpc_domains[name=Leaf101-102_vPC]",
+            expect: {domain_id: 100, node1: 101, node2: 102}}
+    write:
+      - create_vpc_domain: {name: Leaf101-102_vPC, domain_id: 100, node1: 101, node2: 102}
+
+  # ---- 6.2 Access policies: the perimeter firewall's VLANs, the Internet routers' domain --------------
+  - step: 3
+    what: VLAN pool MP_PERIM_PhyPool (static, 230-239)
+    check: {source: fabric, path: "fabric_policies.vlan_pools[name=MP_PERIM_PhyPool]",
+            expect: {alloc_mode: static, ranges: [{from: 230, to: 239, role: external}]}}
+    note: vlan-230 is the firewall's one-arm leg, vlan-239 its cluster control link (NIP decision D3).
+    write:
+      - create_vlan_pool: {name: MP_PERIM_PhyPool, range_from: 230, range_to: 239, alloc_mode: static, range_alloc_mode: inherit,
+                           role: external, description: Multi-pod perimeter firewall VLANs}
+
+  - step: 4
+    what: Physical domain MP_PERIM_PhyDom (MP_PERIM_PhyPool)
+    check: {source: fabric, path: "fabric_policies.physical_domains[name=MP_PERIM_PhyDom]",
+            expect: {vlan_pool: MP_PERIM_PhyPool}}
+    write:
+      - create_physical_domain: {name: MP_PERIM_PhyDom, vlan_pool: MP_PERIM_PhyPool}
+
+  - step: 5
+    what: AAEP MP_PERIM_AAEP (MP_PERIM_PhyDom)
+    check: {source: fabric, path: "fabric_policies.aeps[name=MP_PERIM_AAEP]",
+            expect: {domains: [MP_PERIM_PhyDom]}}
+    write:
+      - create_aep: {name: MP_PERIM_AAEP, domains: [MP_PERIM_PhyDom]}
+
+  - step: 6
+    what: L3 domain MP_INET_L3Dom (no VLAN pool -- routed interfaces only)
+    check: {source: fabric, path: "fabric_policies.l3_domains[name=MP_INET_L3Dom]",
+            expect: {name: MP_INET_L3Dom}}
+    note: >-
+      The border leaves meet the Internet routers on routed interfaces, which carry no VLAN, so the
+      domain needs no pool (NIP decision D5). Measured with the same shape on a throwaway tenant
+      (12 December 2026): no fault.
+    write:
+      - create_l3_domain: {name: MP_INET_L3Dom}
+
+  - step: 7
+    what: AAEP MP_INET_AAEP (L3 domain MP_INET_L3Dom)
+    check: {source: fabric, path: "fabric_policies.aeps[name=MP_INET_AAEP]",
+            expect: {domains: [{name: MP_INET_L3Dom, type: l3}]}}
+    write:
+      - create_aep: {name: MP_INET_AAEP, domains: [{name: MP_INET_L3Dom, type: l3}]}
+
+  # ---- 6.3 The ports: per pod, the firewall's data and cluster-link vPCs and the Internet link -------
+  - step: 8
+    what: vPC policy group MP_PERIM_DATA_Pod1_vPC (MP_PERIM_AAEP, LACP_Active) -- PERIM-DC1's spanned EtherChannel
+    check: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=MP_PERIM_DATA_Pod1_vPC]",
+            expect: {bundle_type: vpc, aep: MP_PERIM_AAEP, lacp_policy: LACP_Active}}
+    write:
+      - create_pc_vpc_policy_group: {name: MP_PERIM_DATA_Pod1_vPC, bundle_type: vpc, aep: MP_PERIM_AAEP, lacp_policy: LACP_Active,
+                                     description: "PERIM-DC1 data (spanned EtherChannel), leaf-a and leaf-b eth1/24"}
+
+  - step: 9
+    what: vPC policy group MP_PERIM_DATA_Pod2_vPC (MP_PERIM_AAEP, LACP_Active) -- PERIM-DC2's spanned EtherChannel
+    check: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=MP_PERIM_DATA_Pod2_vPC]",
+            expect: {bundle_type: vpc, aep: MP_PERIM_AAEP, lacp_policy: LACP_Active}}
+    write:
+      - create_pc_vpc_policy_group: {name: MP_PERIM_DATA_Pod2_vPC, bundle_type: vpc, aep: MP_PERIM_AAEP, lacp_policy: LACP_Active,
+                                     description: "PERIM-DC2 data (spanned EtherChannel), leaf-c and leaf-d eth1/24"}
+
+  - step: 10
+    what: vPC policy group MP_PERIM_CCL_DC1_vPC (MP_PERIM_AAEP, LACP_Active) -- PERIM-DC1's cluster control link
+    check: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=MP_PERIM_CCL_DC1_vPC]",
+            expect: {bundle_type: vpc, aep: MP_PERIM_AAEP, lacp_policy: LACP_Active}}
+    write:
+      - create_pc_vpc_policy_group: {name: MP_PERIM_CCL_DC1_vPC, bundle_type: vpc, aep: MP_PERIM_AAEP, lacp_policy: LACP_Active,
+                                     description: "PERIM-DC1 cluster control link, leaf-a and leaf-b eth1/25"}
+
+  - step: 11
+    what: vPC policy group MP_PERIM_CCL_DC2_vPC (MP_PERIM_AAEP, LACP_Active) -- PERIM-DC2's cluster control link
+    check: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=MP_PERIM_CCL_DC2_vPC]",
+            expect: {bundle_type: vpc, aep: MP_PERIM_AAEP, lacp_policy: LACP_Active}}
+    write:
+      - create_pc_vpc_policy_group: {name: MP_PERIM_CCL_DC2_vPC, bundle_type: vpc, aep: MP_PERIM_AAEP, lacp_policy: LACP_Active,
+                                     description: "PERIM-DC2 cluster control link, leaf-c and leaf-d eth1/25"}
+
+  - step: 12
+    what: Leaf access-port policy group MP_INET_IPG (MP_INET_AAEP) -- the border leaves' links to the Internet routers
+    check: {source: fabric, path: "fabric_policies.leaf_interface_policy_groups[name=MP_INET_IPG]",
+            expect: {aep: MP_INET_AAEP}}
+    note: No CDP, LLDP or other interface policy is set (rule R6).
+    write:
+      - create_leaf_interface_policy_group: {name: MP_INET_IPG, aep: MP_INET_AAEP}
+
+  - step: 13
+    what: Interface profile MP_P1_Pod1_IntProf, selectors MP_PERIM_Data (eth1/24), MP_PERIM_CCL (eth1/25), MP_INET (eth1/12)
+    check: {source: fabric, path: "fabric_policies.access_port_profiles[name=MP_P1_Pod1_IntProf]",
+            expect: {selectors: [{name: MP_PERIM_Data, policy_group: MP_PERIM_DATA_Pod1_vPC, selector_type: range,
+                                  blocks: [{name: blk1, from_card: 1, from_port: 24, to_card: 1, to_port: 24}]},
+                                 {name: MP_PERIM_CCL, policy_group: MP_PERIM_CCL_DC1_vPC, selector_type: range,
+                                  blocks: [{name: blk1, from_card: 1, from_port: 25, to_card: 1, to_port: 25}]},
+                                 {name: MP_INET, policy_group: MP_INET_IPG, selector_type: range,
+                                  blocks: [{name: blk1, from_card: 1, from_port: 12, to_card: 1, to_port: 12}]}]}}
+    note: >-
+      P1's own profile (NIP decision D4): its reset deletes it whole. The platform cannot remove one
+      selector from a profile, so a perimeter never adds its ports to a profile of another NIP.
+    write:
+      - create_access_port_profile: {name: MP_P1_Pod1_IntProf, description: "Multi-pod Internet perimeter P1, pod 1"}
+      - create_access_port_selector: {name: MP_PERIM_Data, access_port_profile: MP_P1_Pod1_IntProf, policy_group: MP_PERIM_DATA_Pod1_vPC, selector_type: range}
+      - create_access_port_block: {access_port_profile: MP_P1_Pod1_IntProf, selector: MP_PERIM_Data, name: blk1, from_card: 1, from_port: 24, to_card: 1, to_port: 24}
+      - create_access_port_selector: {name: MP_PERIM_CCL, access_port_profile: MP_P1_Pod1_IntProf, policy_group: MP_PERIM_CCL_DC1_vPC, selector_type: range}
+      - create_access_port_block: {access_port_profile: MP_P1_Pod1_IntProf, selector: MP_PERIM_CCL, name: blk1, from_card: 1, from_port: 25, to_card: 1, to_port: 25}
+      - create_access_port_selector: {name: MP_INET, access_port_profile: MP_P1_Pod1_IntProf, policy_group: MP_INET_IPG, selector_type: range}
+      - create_access_port_block: {access_port_profile: MP_P1_Pod1_IntProf, selector: MP_INET, name: blk1, from_card: 1, from_port: 12, to_card: 1, to_port: 12}
+
+  - step: 14
+    what: Switch profile MP_P1_Pod1_SwProf (nodes 101-102) with MP_P1_Pod1_IntProf
+    check: {source: fabric, path: "fabric_policies.leaf_profiles[name=MP_P1_Pod1_SwProf]",
+            expect: {access_port_profiles: [MP_P1_Pod1_IntProf],
+                     selectors: [{name: MP_P1_Pod1_Sel, selector_type: range, node_blocks: [{name: blk1, from_node: 101, to_node: 102}]}]}}
+    write:
+      - create_leaf_profile: {name: MP_P1_Pod1_SwProf, access_port_profiles: [MP_P1_Pod1_IntProf], description: "Multi-pod Internet perimeter P1, pod 1"}
+      - create_leaf_selector: {leaf_profile: MP_P1_Pod1_SwProf, name: MP_P1_Pod1_Sel, selector_type: range}
+      - create_leaf_node_block: {leaf_profile: MP_P1_Pod1_SwProf, selector: MP_P1_Pod1_Sel, name: blk1, from_node: 101, to_node: 102}
+
+  - step: 15
+    what: Interface profile MP_P1_Pod2_IntProf, selectors MP_PERIM_Data (eth1/24), MP_PERIM_CCL (eth1/25), MP_INET (eth1/12)
+    check: {source: fabric, path: "fabric_policies.access_port_profiles[name=MP_P1_Pod2_IntProf]",
+            expect: {selectors: [{name: MP_PERIM_Data, policy_group: MP_PERIM_DATA_Pod2_vPC, selector_type: range,
+                                  blocks: [{name: blk1, from_card: 1, from_port: 24, to_card: 1, to_port: 24}]},
+                                 {name: MP_PERIM_CCL, policy_group: MP_PERIM_CCL_DC2_vPC, selector_type: range,
+                                  blocks: [{name: blk1, from_card: 1, from_port: 25, to_card: 1, to_port: 25}]},
+                                 {name: MP_INET, policy_group: MP_INET_IPG, selector_type: range,
+                                  blocks: [{name: blk1, from_card: 1, from_port: 12, to_card: 1, to_port: 12}]}]}}
+    write:
+      - create_access_port_profile: {name: MP_P1_Pod2_IntProf, description: "Multi-pod Internet perimeter P1, pod 2"}
+      - create_access_port_selector: {name: MP_PERIM_Data, access_port_profile: MP_P1_Pod2_IntProf, policy_group: MP_PERIM_DATA_Pod2_vPC, selector_type: range}
+      - create_access_port_block: {access_port_profile: MP_P1_Pod2_IntProf, selector: MP_PERIM_Data, name: blk1, from_card: 1, from_port: 24, to_card: 1, to_port: 24}
+      - create_access_port_selector: {name: MP_PERIM_CCL, access_port_profile: MP_P1_Pod2_IntProf, policy_group: MP_PERIM_CCL_DC2_vPC, selector_type: range}
+      - create_access_port_block: {access_port_profile: MP_P1_Pod2_IntProf, selector: MP_PERIM_CCL, name: blk1, from_card: 1, from_port: 25, to_card: 1, to_port: 25}
+      - create_access_port_selector: {name: MP_INET, access_port_profile: MP_P1_Pod2_IntProf, policy_group: MP_INET_IPG, selector_type: range}
+      - create_access_port_block: {access_port_profile: MP_P1_Pod2_IntProf, selector: MP_INET, name: blk1, from_card: 1, from_port: 12, to_card: 1, to_port: 12}
+
+  - step: 16
+    what: Switch profile MP_P1_Pod2_SwProf (nodes 201-202) with MP_P1_Pod2_IntProf
+    check: {source: fabric, path: "fabric_policies.leaf_profiles[name=MP_P1_Pod2_SwProf]",
+            expect: {access_port_profiles: [MP_P1_Pod2_IntProf],
+                     selectors: [{name: MP_P1_Pod2_Sel, selector_type: range, node_blocks: [{name: blk1, from_node: 201, to_node: 202}]}]}}
+    write:
+      - create_leaf_profile: {name: MP_P1_Pod2_SwProf, access_port_profiles: [MP_P1_Pod2_IntProf], description: "Multi-pod Internet perimeter P1, pod 2"}
+      - create_leaf_selector: {leaf_profile: MP_P1_Pod2_SwProf, name: MP_P1_Pod2_Sel, selector_type: range}
+      - create_leaf_node_block: {leaf_profile: MP_P1_Pod2_SwProf, selector: MP_P1_Pod2_Sel, name: blk1, from_node: 201, to_node: 202}
+
+  # ---- 6.4 The Internet edge: its VRF, the firewall's service BD, the contract, the L3Out -------------
+  - step: 17
+    what: VRF MP_Internet_VRF
+    check: {source: tenant, path: "vrfs[name=MP_Internet_VRF]",
+            expect: {description: Multi-pod Internet edge}}
+    note: >-
+      The Internet edge has its own VRF, so Internet routes never mix with Presales_VRF's unless they
+      are leaked on purpose (only 0.0.0.0/0, step 20).
+    write:
+      - create_vrf: {tenant: sales, name: MP_Internet_VRF, description: Multi-pod Internet edge}
+
+  - step: 18
+    what: Service bridge domain MP_PERIM_SVC_BD (MP_Internet_VRF), subnet 10.0.32.254/24, ARP flooding on, IP data-plane learning off
+    check: {source: tenant, path: "bridge_domains[name=MP_PERIM_SVC_BD]",
+            expect: {vrfs: [MP_Internet_VRF], subnets: [{gateway_ip: 10.0.32.254/24, scope: private}],
+                     attributes: {arp_flooding: true, ip_data_plane_learning: disabled}}}
+    note: >-
+      The perimeter firewall's own BD (the PBR node BD). In inter-VRF PBR it must be in the consumer
+      or the provider VRF: here the provider's, MP_Internet_VRF. Never a server BD -- an anycast
+      redirect needs a dedicated service BD. IP data-plane learning off: the cluster's address is
+      answered in both pods.
+    write:
+      - create_bridge_domain: {tenant: sales, vrf: MP_Internet_VRF, name: MP_PERIM_SVC_BD, gateway_ip: 10.0.32.254/24, subnet_scope: private,
+                               description: Multi-pod perimeter firewall service BD (PBR node BD)}
+      - update_bridge_domain: {tenant: sales, name: MP_PERIM_SVC_BD, arp_flooding: true, ip_data_plane_learning: disabled}
+
+  - step: 19
+    what: Contract MP_PERIM_Ct, scope tenant, one subject Redirect_PERIM (MP_Any_Flt -- all IP)
+    check: {source: tenant, path: "json_intent.aci_contracts.contracts[name=MP_PERIM_Ct]",
+            expect: {scope: tenant, description: Multi-pod servers to the Internet -- all traffic through the perimeter firewall,
+                     subjects: [{name: Redirect_PERIM, filters: [MP_Any_Flt]}]}}
+    note: >-
+      Scope tenant: the consumers (Presales_VRF) and the provider (MP_Internet_VRF) are in different
+      VRFs. All IP is redirected (the reference design's P1); the filter MP_Any_Flt is the base's.
+    write:
+      - create_contract: {tenant: sales, name: MP_PERIM_Ct, filter_name: MP_Any_Flt, scope: tenant, subject_name: Redirect_PERIM,
+                          description: Multi-pod servers to the Internet -- all traffic through the perimeter firewall}
+
+  - step: 20
+    what: >-
+      L3Out MP_INET_L3Out (MP_Internet_VRF, MP_INET_L3Dom, static routing): border leaves 101/102 (pod 1)
+      and 201/202 (pod 2), each with a routed eth1/12 to its Internet router and a static 0.0.0.0/0;
+      external EPG MP_INET_ExtEPG (0/1 and 128/1 classified and shared, 0/0 leaked) providing MP_PERIM_Ct
+    check:
+      source: tenant
+      path: "json_intent.aci_l3outs.l3outs[name=MP_INET_L3Out]"
+      expect: &inet_l3out
+        name: MP_INET_L3Out
+        vrf: MP_Internet_VRF
+        domain: MP_INET_L3Dom
+        description: Multi-pod Internet edge -- INET-RTR-1 (pod 1) and INET-RTR-2 (pod 2)
+        node_profiles:
+          - name: MP_INET_NP
+            nodes:
+              - {node_id: 101, pod_id: 1, router_id: 10.0.40.101, router_id_as_loopback: false,
+                 static_routes: [{prefix: 0.0.0.0/0, next_hops: [{ip: 10.0.40.2}]}]}
+              - {node_id: 102, pod_id: 1, router_id: 10.0.40.102, router_id_as_loopback: false,
+                 static_routes: [{prefix: 0.0.0.0/0, next_hops: [{ip: 10.0.40.6}]}]}
+              - {node_id: 201, pod_id: 2, router_id: 10.0.40.201, router_id_as_loopback: false,
+                 static_routes: [{prefix: 0.0.0.0/0, next_hops: [{ip: 10.0.40.10}]}]}
+              - {node_id: 202, pod_id: 2, router_id: 10.0.40.202, router_id_as_loopback: false,
+                 static_routes: [{prefix: 0.0.0.0/0, next_hops: [{ip: 10.0.40.14}]}]}
+            interface_profiles:
+              - name: MP_INET_IP
+                interfaces:
+                  - {node_id: 101, pod_id: 1, module: 1, port: 12, ip: 10.0.40.1/30}
+                  - {node_id: 102, pod_id: 1, module: 1, port: 12, ip: 10.0.40.5/30}
+                  - {node_id: 201, pod_id: 2, module: 1, port: 12, ip: 10.0.40.9/30}
+                  - {node_id: 202, pod_id: 2, module: 1, port: 12, ip: 10.0.40.13/30}
+        external_epgs:
+          - name: MP_INET_ExtEPG
+            subnets:
+              - {ip: 0.0.0.0/1, scope: [import-security, shared-security]}
+              - {ip: 128.0.0.0/1, scope: [import-security, shared-security]}
+              - {ip: 0.0.0.0/0, scope: [shared-rtctrl]}
+            provided_contracts: [MP_PERIM_Ct]
+    note: >-
+      0.0.0.0/0 cannot classify a PBR provider's traffic, so the two halves 0/1 and 128/1 do
+      (import-security), shared with the consumers' VRF (shared-security). 0/0 itself is only leaked
+      into Presales_VRF (shared-rtctrl) as the servers' default route. No routing protocol: one static
+      default per border leaf (NIP decision D6). create_whole_l3out refuses an L3Out that already
+      exists; a difference is reported, never rewritten.
+    write:
+      - create_whole_l3out: {tenant: sales, l3out: *inet_l3out}
+
+  # ---- 6.5 The perimeter cluster's control link (Layer 2, stretched across the pods) ------------------
+  - step: 21
+    what: Bridge domain MP_PERIM_CCL_BD (MP_Internet_VRF), Layer 2 only (no subnet, unicast routing off, L2 unknown unicast flood, ARP flooding)
+    check: {source: tenant, path: "bridge_domains[name=MP_PERIM_CCL_BD]",
+            expect: {vrfs: [MP_Internet_VRF], attributes: {unicast_routing: false, l2_unknown_unicast: flood, arp_flooding: true}}}
+    note: >-
+      No ACI gateway: the cluster's control link is the firewalls' own network. A bridge domain always
+      belongs to a VRF in ACI; with unicast routing off it routes nothing in it.
+    write:
+      - create_bridge_domain: {tenant: sales, vrf: MP_Internet_VRF, name: MP_PERIM_CCL_BD, description: Multi-pod perimeter cluster control link (Layer 2)}
+      - update_bridge_domain: {tenant: sales, name: MP_PERIM_CCL_BD, unicast_routing: false, l2_unknown_unicast: flood, arp_flooding: true}
+
+  - step: 22
+    what: EPG MP_PERIM_CCL_EPG (MultiPod_AP, MP_PERIM_CCL_BD, VLAN ID 239)
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_PERIM_CCL_EPG]",
+            expect: {bridge_domain: MP_PERIM_CCL_BD, vid: 239, description: Multi-pod perimeter cluster control link}}
+    write:
+      - create_epg: {tenant: sales, application_profile: MultiPod_AP, bridge_domain: MP_PERIM_CCL_BD, name: MP_PERIM_CCL_EPG, vid: 239,
+                     description: Multi-pod perimeter cluster control link}
+
+  - step: 23
+    what: MP_PERIM_CCL_EPG bound to the physical domain MP_PERIM_PhyDom
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_PERIM_CCL_EPG].domains.domains[name=MP_PERIM_PhyDom]",
+            expect: {domain_type: physical}}
+    note: Resolution and deployment immediacy are not set (rule R6).
+    write:
+      - bind_epg_domain: {tenant: sales, application_profile: MultiPod_AP, epg: MP_PERIM_CCL_EPG, domain: MP_PERIM_PhyDom, domain_type: physical}
+
+  - step: 24
+    what: MP_PERIM_CCL_EPG on the vPC MP_PERIM_CCL_DC1_vPC (pod 1, leaf-a and leaf-b), vlan-239
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_PERIM_CCL_EPG].static_paths[policy_group=MP_PERIM_CCL_DC1_vPC]",
+            expect: {pod_id: 1, node_id: 101, node_id2: 102, encap: vlan-239}}
+    write:
+      - create_static_path_binding: {tenant: sales, application_profile: MultiPod_AP, epg: MP_PERIM_CCL_EPG, path_type: vpc,
+                                     node_id: 101, node_id2: 102, pod_id: 1, policy_group: MP_PERIM_CCL_DC1_vPC, encap: vlan-239}
+
+  - step: 25
+    what: MP_PERIM_CCL_EPG on the vPC MP_PERIM_CCL_DC2_vPC (pod 2, leaf-c and leaf-d), vlan-239
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_PERIM_CCL_EPG].static_paths[policy_group=MP_PERIM_CCL_DC2_vPC]",
+            expect: {pod_id: 2, node_id: 201, node_id2: 202, encap: vlan-239}}
+    write:
+      - create_static_path_binding: {tenant: sales, application_profile: MultiPod_AP, epg: MP_PERIM_CCL_EPG, path_type: vpc,
+                                     node_id: 201, node_id2: 202, pod_id: 2, policy_group: MP_PERIM_CCL_DC2_vPC, encap: vlan-239}
+
+  # ---- 6.6 The L4-L7 service: anycast redirect, the cluster device, the service graph ---------------
+  - step: 26
+    what: PBR policy MP_PERIM_PBR, anycast, one destination 10.0.32.253 / 00:50:56:00:00:CC, no threshold
+    check: {source: tenant, path: "json_intent.aci_l4l7_services.redirect_policies[name=MP_PERIM_PBR]",
+            expect: {destination_type: L3, anycast: true, pod_aware: false, threshold_enable: false,
+                     description: Redirect the multi-pod servers' Internet traffic through the perimeter cluster (anycast),
+                     destinations: [{ip: 10.0.32.253, mac: "00:50:56:00:00:CC", description: Perimeter cluster one-arm (both pods)}]}}
+    note: >-
+      One destination for the whole cluster, answered in both pods (anycast). No IP SLA policy, no
+      health group and no threshold: APIC 6.2 refuses the first two with anycast, and without
+      tracking a threshold never acts (NIP decision D8).
+    write:
+      - create_pbr_policy: {tenant: sales, name: MP_PERIM_PBR, anycast: true,
+                            description: Redirect the multi-pod servers' Internet traffic through the perimeter cluster (anycast),
+                            destinations: [{ip: 10.0.32.253, mac: "00:50:56:00:00:CC", description: Perimeter cluster one-arm (both pods)}]}
+
+  - step: 27
+    what: L4-L7 device MP_PERIM_FW (firewall, physical on MP_PERIM_PhyDom, GoTo, single context, one-arm cluster interface PERIM_OneArm on vlan-230)
+    check: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=MP_PERIM_FW]",
+            expect: {device_type: PHYSICAL, physical_domain: MP_PERIM_PhyDom, service_type: FW, function_type: GoTo,
+                     context_aware: single-Context, managed: false,
+                     logical_interfaces: [{name: PERIM_OneArm, encap: vlan-230}],
+                     description: "Perimeter ASA cluster across two pods, spanned EtherChannel, one-arm"}}
+    write:
+      - create_l4l7_device: {tenant: sales, name: MP_PERIM_FW, consumer_interface: PERIM_OneArm,
+                             service_type: FW, device_type: PHYSICAL, function_type: GoTo, context_aware: single-Context,
+                             physical_domain: MP_PERIM_PhyDom, description: "Perimeter ASA cluster across two pods, spanned EtherChannel, one-arm"}
+      - update_l4l7_logical_interface: {tenant: sales, device: MP_PERIM_FW, name: PERIM_OneArm, encap: vlan-230}
+
+  - step: 28
+    what: Concrete device PERIM-DC1 (PERIM-DC1-Data on the vPC MP_PERIM_DATA_Pod1_vPC, pod 1) -> PERIM_OneArm
+    check: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=MP_PERIM_FW].concrete_devices[name=PERIM-DC1]",
+            expect: {interfaces: [{name: PERIM-DC1-Data, path_type: vpc, pod_id: 1, node_id: 101, node_id2: 102, policy_group: MP_PERIM_DATA_Pod1_vPC}]}}
+    write:
+      - create_concrete_device: {tenant: sales, device: MP_PERIM_FW, name: PERIM-DC1, device_type: PHYSICAL,
+                                 description: "Perimeter cluster unit in pod 1, Po10 on vPC MP_PERIM_DATA_Pod1_vPC",
+                                 interfaces: [{name: PERIM-DC1-Data, logical_interface: PERIM_OneArm, path_type: vpc, node_id: 101, node_id2: 102,
+                                               pod_id: 1, policy_group: MP_PERIM_DATA_Pod1_vPC}]}
+
+  - step: 29
+    what: Concrete device PERIM-DC2 (PERIM-DC2-Data on the vPC MP_PERIM_DATA_Pod2_vPC, pod 2) -> PERIM_OneArm
+    check: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=MP_PERIM_FW].concrete_devices[name=PERIM-DC2]",
+            expect: {interfaces: [{name: PERIM-DC2-Data, path_type: vpc, pod_id: 2, node_id: 201, node_id2: 202, policy_group: MP_PERIM_DATA_Pod2_vPC}]}}
+    write:
+      - create_concrete_device: {tenant: sales, device: MP_PERIM_FW, name: PERIM-DC2, device_type: PHYSICAL,
+                                 description: "Perimeter cluster unit in pod 2, Po10 on vPC MP_PERIM_DATA_Pod2_vPC",
+                                 interfaces: [{name: PERIM-DC2-Data, logical_interface: PERIM_OneArm, path_type: vpc, node_id: 201, node_id2: 202,
+                                               pod_id: 2, policy_group: MP_PERIM_DATA_Pod2_vPC}]}
+
+  - step: 30
+    what: Service graph MP_PERIM_PBR_SGT (node N1 on MP_PERIM_FW, routed; both connectors PERIM_OneArm in MP_PERIM_SVC_BD with MP_PERIM_PBR)
+    check: {source: tenant, path: "json_intent.aci_l4l7_services.service_graphs[name=MP_PERIM_PBR_SGT]",
+            expect: {device: MP_PERIM_FW, contract: MP_PERIM_Ct, node_name: N1, template_type: FW_ROUTED,
+                     consumer: {logical_interface: PERIM_OneArm, redirect_policy: MP_PERIM_PBR, bridge_domain: MP_PERIM_SVC_BD, l3_destination: false},
+                     provider: {logical_interface: PERIM_OneArm, redirect_policy: MP_PERIM_PBR, bridge_domain: MP_PERIM_SVC_BD, l3_destination: false}}}
+    note: >-
+      One-arm: the firewall receives and returns the traffic on the same interface, in
+      MP_PERIM_SVC_BD. The connectors name that BD: the provider side is an L3Out external EPG,
+      which has no BD the platform could take instead.
+    write:
+      - create_service_graph: {tenant: sales, name: MP_PERIM_PBR_SGT, contract: MP_PERIM_Ct, device: MP_PERIM_FW, node_name: N1, template_type: FW_ROUTED,
+                               consumer_logical_interface: PERIM_OneArm, consumer_redirect_policy: MP_PERIM_PBR, consumer_bridge_domain: MP_PERIM_SVC_BD,
+                               provider_logical_interface: PERIM_OneArm, provider_redirect_policy: MP_PERIM_PBR, provider_bridge_domain: MP_PERIM_SVC_BD,
+                               description: Multi-pod Internet perimeter P1 -- anycast one-arm inter-VRF redirect}
+
+  - step: 31
+    what: Subject Redirect_PERIM of MP_PERIM_Ct with the service graph MP_PERIM_PBR_SGT
+    check: {source: tenant, path: "json_intent.aci_contracts.contracts[name=MP_PERIM_Ct].subjects[name=Redirect_PERIM]",
+            expect: {filters: [MP_Any_Flt], service_graph: MP_PERIM_PBR_SGT}}
+    note: The subject is this NIP's own (step 19); the graph can be attached only once it exists (step 30).
+    write:
+      - create_contract_subject: {tenant: sales, contract: MP_PERIM_Ct, name: Redirect_PERIM, filters: [MP_Any_Flt],
+                                  service_graph: MP_PERIM_PBR_SGT}
+
+# The changes this NIP makes to EXISTING objects -- the base's (NIP Section 4.4, rule R4).
+change_existing:
+  - id: C1
+    step: 32
+    question: >-
+      The NIP makes the base's IT subnet 10.0.30.254/24 (MP_IT_BD) "shared between VRFs", so that
+      MP_Internet_VRF can route the replies from the Internet back to the IT clients. The subnet stays
+      what it is in Presales_VRF. Change it?
+    check: {source: tenant, path: "bridge_domains[name=MP_IT_BD]",
+            from: {subnets: [{gateway_ip: 10.0.30.254/24, scope: private}]},
+            expect: {subnets: [{gateway_ip: 10.0.30.254/24, scope: shared}]}}
+    write:
+      - update_bridge_domain: {tenant: sales, name: MP_IT_BD, subnet_scope: shared}
+
+  - id: C2
+    step: 33
+    question: >-
+      The NIP makes the base's web subnet 10.0.31.254/24 (MP_WEB_BD) "shared between VRFs", so that
+      MP_Internet_VRF can route the replies from the Internet back to the web servers. Change it?
+    check: {source: tenant, path: "bridge_domains[name=MP_WEB_BD]",
+            from: {subnets: [{gateway_ip: 10.0.31.254/24, scope: private}]},
+            expect: {subnets: [{gateway_ip: 10.0.31.254/24, scope: shared}]}}
+    write:
+      - update_bridge_domain: {tenant: sales, name: MP_WEB_BD, subnet_scope: shared}
+
+  - id: C3
+    step: 34
+    question: >-
+      The NIP lets the base's IT clients (MP_IT_EPG) reach the Internet: MP_IT_EPG consumes
+      MP_PERIM_Ct, whose traffic all passes the perimeter firewall. Its other contracts stay. Bind it?
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_IT_EPG].contracts",
+            from: {consumed: [MP_IT-Web_Ct]}, expect: {consumed: [MP_PERIM_Ct]}}
+    write:
+      - bind_epg_contract: {tenant: sales, application_profile: MultiPod_AP, epg: MP_IT_EPG, contract: MP_PERIM_Ct, relation: consumed}
+
+  - id: C4
+    step: 35
+    question: >-
+      The NIP lets the base's web servers (MP_WEB_EPG) reach the Internet: MP_WEB_EPG consumes
+      MP_PERIM_Ct, whose traffic all passes the perimeter firewall. Its other contracts stay. Bind it?
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_WEB_EPG].contracts",
+            from: {provided: [MP_IT-Web_Ct]}, expect: {consumed: [MP_PERIM_Ct]}}
+    write:
+      - bind_epg_contract: {tenant: sales, application_profile: MultiPod_AP, epg: MP_WEB_EPG, contract: MP_PERIM_Ct, relation: consumed}
+
+# The NIP's Section 8.1 ("Configuration on the APIC"), as read-back checks after the apply.
+verify_on_apic:
+  - row: "VLAN pool MP_PERIM_PhyPool, static, 230-239"
+    contains: "vlanns-[MP_PERIM_PhyPool]-static"
+  - {row: "Physical domain MP_PERIM_PhyDom with MP_PERIM_PhyPool",           contains: "phys-MP_PERIM_PhyDom"}
+  - {row: "L3 domain MP_INET_L3Dom",                                          contains: "l3dom-MP_INET_L3Dom"}
+  - {row: "AAEPs MP_PERIM_AAEP (MP_PERIM_PhyDom) and MP_INET_AAEP (MP_INET_L3Dom)", contains: "attentp-MP_"}
+  - {row: "vPC policy groups MP_PERIM_DATA_Pod1/Pod2_vPC, MP_PERIM_CCL_DC1/DC2_vPC with MP_PERIM_AAEP and LACP_Active", contains: "accbundle-MP_PERIM_"}
+  - {row: "Access policy group MP_INET_IPG with MP_INET_AAEP",                contains: "accportgrp-MP_INET_IPG"}
+  - {row: "MP_P1_Pod1_IntProf: MP_PERIM_Data 1/24, MP_PERIM_CCL 1/25, MP_INET 1/12", contains: "accportprof-MP_P1_Pod1_IntProf"}
+  - {row: "MP_P1_Pod2_IntProf: MP_PERIM_Data 1/24, MP_PERIM_CCL 1/25, MP_INET 1/12", contains: "accportprof-MP_P1_Pod2_IntProf"}
+  - {row: "MP_P1_Pod1_SwProf: nodes 101-102",                                 contains: "nprof-MP_P1_Pod1_SwProf"}
+  - {row: "MP_P1_Pod2_SwProf: nodes 201-202",                                 contains: "nprof-MP_P1_Pod2_SwProf"}
+  - {row: "VRF MP_Internet_VRF",                                              contains: "ctx-MP_Internet_VRF"}
+  - row: "MP_PERIM_SVC_BD: MP_Internet_VRF, 10.0.32.254/24, ARP flooding, no IP data-plane learning"
+    contains: "BD-MP_PERIM_SVC_BD"
+    expect:
+      - {object: BD-MP_PERIM_SVC_BD, values: {arpFlood: "yes", ipLearning: "no", unicastRoute: "yes"}}
+  - row: "MP_PERIM_Ct: scope tenant; Redirect_PERIM (MP_Any_Flt) with the service graph MP_PERIM_PBR_SGT"
+    contains: "brc-MP_PERIM_Ct"
+    expect:
+      - {object: brc-MP_PERIM_Ct, values: {scope: tenant}}
+  - row: "MP_INET_L3Out: MP_Internet_VRF, MP_INET_L3Dom; leaves 101, 102, 201, 202 on eth1/12 with a static 0.0.0.0/0"
+    contains: "out-MP_INET_L3Out"
+  - row: "MP_INET_ExtEPG: 0.0.0.0/1 and 128.0.0.0/1 import- and shared-security, 0.0.0.0/0 shared route control; provides MP_PERIM_Ct"
+    contains: "instP-MP_INET_ExtEPG"
+    expect:
+      - {object: "extsubnet-[0.0.0.0/1]", values: {scope: "import-security,shared-security"}}
+      - {object: "extsubnet-[128.0.0.0/1]", values: {scope: "import-security,shared-security"}}
+      - {object: "extsubnet-[0.0.0.0/0]", values: {scope: shared-rtctrl}}
+  - row: "MP_PERIM_CCL_BD: Layer 2 only (no unicast routing), L2 unknown unicast flood, ARP flooding"
+    contains: "BD-MP_PERIM_CCL_BD"
+    expect:
+      - {object: BD-MP_PERIM_CCL_BD, values: {unicastRoute: "no", unkMacUcastAct: flood, arpFlood: "yes"}}
+  - {row: "MP_PERIM_CCL_EPG: MP_PERIM_CCL_BD, MP_PERIM_PhyDom, vPCs in pod 1 and pod 2 on vlan-239", contains: "epg-MP_PERIM_CCL_EPG"}
+  - row: "L4-L7 device MP_PERIM_FW: physical, MP_PERIM_PhyDom, GoTo, single context; PERIM_OneArm on vlan-230; PERIM-DC1 (pod 1) and PERIM-DC2 (pod 2)"
+    contains: "lDevVip-MP_PERIM_FW"
+    expect:
+      - {object: lDevVip-MP_PERIM_FW, values: {devtype: PHYSICAL, svcType: FW, funcType: GoTo, contextAware: single-Context, managed: "no"}}
+      - {object: lIf-PERIM_OneArm, values: {encap: vlan-230}}
+  - row: "PBR policy MP_PERIM_PBR: anycast, no threshold; destination 10.0.32.253 / 00:50:56:00:00:CC"
+    contains: "svcRedirectPol-MP_PERIM_PBR"
+    expect:
+      - {object: svcRedirectPol-MP_PERIM_PBR, values: {destType: L3, AnycastEnabled: "yes", programLocalPodOnly: "no",
+                                                       thresholdEnable: "no"}}
+      - {object: "RedirectDest_ip-[10.0.32.253]", values: {ip: 10.0.32.253, mac: "00:50:56:00:00:CC"}}
+  - row: "Service graph MP_PERIM_PBR_SGT: node N1 on MP_PERIM_FW, routed, redirect"
+    contains: "AbsGraph-MP_PERIM_PBR_SGT"
+    expect:
+      - {object: AbsGraph-MP_PERIM_PBR_SGT, values: {uiTemplateType: ONE_NODE_FW_ROUTED}}
+      - {object: AbsNode-N1, values: {funcTemplateType: FW_ROUTED, funcType: GoTo, routingMode: Redirect}}
+  - row: "MP_IT_BD and MP_WEB_BD: subnets shared between VRFs (C1, C2)"
+    contains: "subnet-[10.0.3"
+    expect:
+      - {object: "subnet-[10.0.30.254/24]", values: {scope: shared}}
+      - {object: "subnet-[10.0.31.254/24]", values: {scope: shared}}
+  - {row: "MP_IT_EPG and MP_WEB_EPG consume MP_PERIM_Ct (C3, C4)",           contains: "rscons-MP_PERIM_Ct"}
