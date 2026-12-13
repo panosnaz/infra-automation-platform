@@ -83,6 +83,17 @@ leaves the manual gate approvable (GitLab does not cancel a waiting manual job) 
 `write_results`, so nothing is recorded. Cancelling the gate job lets `write_results` run and record
 `not_applied`.
 
+**Cancel the older gates BEFORE you approve the newest (found 2026-12-13).** `terraform_apply` deploys to
+the GitLab environment `lab`, and the project keeps GitLab's default *Prevent outdated deployment jobs*. The
+moment the newest pipeline has deployed, GitLab marks every older `lab` deployment job as outdated and refuses
+any change to it -- play and cancel alike, even for root (`403 Forbidden`; the policy trace shows
+`has_outdated_deployment => prevent`). The old gates are then harmless (they cannot be approved, and
+`check_superseded.py` would stop them anyway) but stay waiting, and their parent pipelines show `running`.
+Keep the protection on. To clear gates that are already outdated, an administrator cancels them inside
+GitLab: `gitlab-rails runner` with `Ci::Build.find(<job id>).cancel` on each manual `terraform_apply` that
+reports `has_outdated_deployment?` true (done for pipelines 491-527 on 2026-12-13); the rest of each pipeline
+then runs and `write_results` records nothing over the newer result.
+
 **Declining outdated pipelines is safe in any order (since 2026-12-03).** When a newer pipeline has already
 recorded its result on the tenant, an older one leaves it alone and says so in its `write_results` log. Before,
 cancelling an older gate after the newest was applied replaced `stable` with `not_applied`. A run that was applied

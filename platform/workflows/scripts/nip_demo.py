@@ -337,9 +337,10 @@ async def run_reset(p: Platform, reset: dict, dry_run: bool) -> int:
     if wrote:
         # show_status names the last pipeline that RECORDED results, not the ones just started.
         print(f"These {wrote} write(s) started pipelines of their own (one per tenant write). When their plans are",
-              "ready, approve only the NEWEST one in GitLab (it removes the demo's objects from the APIC) and",
-              "cancel the terraform_apply job of the older ones. The agent's plan report (\"what will it change",
-              "on the APIC?\") names the newest one waiting for approval.")
+              "ready, FIRST cancel the terraform_apply job of the older ones, THEN approve only the NEWEST one in",
+              "GitLab (it removes the demo's objects from the APIC): once the newest has deployed, GitLab treats the",
+              "older gates as outdated deployments and refuses to cancel them. The agent's plan report (\"what will",
+              "it change on the APIC?\") names the newest one waiting for approval.")
     return 0
 
 
