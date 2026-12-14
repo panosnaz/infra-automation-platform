@@ -121,6 +121,62 @@ def test_playbook_has_no_task_for_a_terraform_class_and_never_deletes():
     assert 'annotation: "orchestrator:ansible"' in PLAYBOOK
 
 
+# ---- static-route BFD: set it, and clear it again (found 2026-12-14) ----
+# "unspecified" is stored by the APIC as an empty value, so sending it on every run reports a change
+# every run. Omitting it always (the old task) meant BFD, once set, could never be switched off:
+# Nautobot said no BFD, the APIC kept rtCtrl=bfd, and every run reported "changed 0".
+
+def _playbook_tasks():
+    return yaml.safe_load(PLAYBOOK)[0]["tasks"]
+
+
+def _static_route_tasks():
+    tasks = _playbook_tasks()
+    names = [t["name"] for t in tasks]
+    read = names.index("L3Out static routes, as they are on the APIC now")
+    write = names.index("L3Out static routes (add or change)")
+    return read, write, tasks[read], tasks[write]
+
+
+def test_static_routes_are_read_before_they_are_written_and_the_read_runs_in_the_dry_run():
+    read, write, r, w = _static_route_tasks()
+    assert read < write
+    assert r["check_mode"] is False and r["cisco.aci.aci_l3out_static_routes"]["state"] == "query"
+    assert r["register"] == "static_route_before"
+    # Both loop over the same list, so the write can find its own route's read by index.
+    assert r["loop"] == w["loop"] == "{{ static_route_set }}"
+    assert w["loop_control"]["index_var"] == "route_idx"
+
+
+def _bfd_sent(intent_bfd, apic_routes):
+    """What the write task sends as `bfd` for one route: 'bfd', 'unspecified' or the omit marker."""
+    import jinja2
+    _, _, _, w = _static_route_tasks()
+    template = w["cisco.aci.aci_l3out_static_routes"]["bfd"]
+    return jinja2.Environment().from_string(template).render(
+        item={"bfd": intent_bfd}, route_idx=0, omit="__omit__",
+        static_route_before={"results": [{"current": apic_routes}]})
+
+
+def _apic_route(rt_ctrl):
+    return [{"ipRouteP": {"attributes": {"ip": "0.0.0.0/0", "rtCtrl": rt_ctrl}, "children": []}}]
+
+
+def test_static_route_bfd_is_sent_when_the_intent_has_it():
+    assert _bfd_sent("bfd", []) == "bfd"
+    assert _bfd_sent("bfd", _apic_route("")) == "bfd"
+
+
+def test_static_route_bfd_is_cleared_when_the_intent_drops_it():
+    assert _bfd_sent("unspecified", _apic_route("bfd")) == "unspecified"
+
+
+def test_static_route_bfd_is_not_sent_when_neither_side_has_it():
+    # Sending "unspecified" here would report a change on every run.
+    assert _bfd_sent("unspecified", _apic_route("")) == "__omit__"
+    assert _bfd_sent("unspecified", []) == "__omit__"  # a route that does not exist yet
+
+
 # ---- the full declared set ----
 
 def test_full_set_covers_every_ansible_object_of_the_document():

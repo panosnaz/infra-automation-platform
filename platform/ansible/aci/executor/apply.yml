@@ -423,6 +423,22 @@
       loop: "{{ extsubnet_set }}"
       loop_control: { label: "{{ item.l3out }}/{{ item.extepg }} {{ item.network }}" }
 
+    # A read, so it runs in the dry run too: which of these routes have BFD on the APIC now. The write
+    # below needs it to switch BFD off (2026-12-14).
+    - name: L3Out static routes, as they are on the APIC now
+      cisco.aci.aci_l3out_static_routes:
+        tenant: "{{ item.tenant }}"
+        l3out: "{{ item.l3out }}"
+        logical_node: "{{ item.node_profile }}"
+        pod_id: "{{ item.pod }}"
+        node_id: "{{ item.node }}"
+        prefix: "{{ item.prefix }}"
+        state: query
+      check_mode: false
+      loop: "{{ static_route_set }}"
+      loop_control: { label: "{{ item.l3out }} node-{{ item.node }} {{ item.prefix }}" }
+      register: static_route_before
+
     - name: L3Out static routes (add or change)
       cisco.aci.aci_l3out_static_routes:
         tenant: "{{ item.tenant }}"
@@ -432,12 +448,14 @@
         node_id: "{{ item.node }}"
         prefix: "{{ item.prefix }}"
         preference: "{{ item.preference }}"
-        # Same as OSPF controls: "unspecified" never compares equal to the APIC's empty value.
-        bfd: "{{ omit if item.bfd == 'unspecified' else item.bfd }}"
+        # "unspecified" is stored by the APIC as an empty value, so sending it every run reports a change
+        # every run (as with OSPF controls). It is sent only to clear BFD that the APIC still has and the
+        # intent no longer does; otherwise omitted. The read above loops over the same list: same index.
+        bfd: "{{ item.bfd if item.bfd == 'bfd' else ('unspecified' if 'bfd' in (static_route_before.results[route_idx].current | default([]) | map(attribute='ipRouteP.attributes.rtCtrl', default='') | join(',')) else omit) }}"
         description: "{{ item.description | default(omit) }}"
         state: present
       loop: "{{ static_route_set }}"
-      loop_control: { label: "{{ item.l3out }} node-{{ item.node }} {{ item.prefix }}" }
+      loop_control: { label: "{{ item.l3out }} node-{{ item.node }} {{ item.prefix }}", index_var: route_idx }
 
     - name: L3Out static route next hops (add or change)
       cisco.aci.aci_l3out_static_routes_nexthop:

@@ -1608,6 +1608,28 @@ all on pod-2 nodes 201/202, which this lab does not have: F1298 "Node belongs to
 connector EPG, `MP_PERIM_CCL_EPG`, `MP_INET_ExtEPG`) and F0699 "Node Not Leaf" (the pod-2 policy groups).
 **Evidence:** live-verified (apply); redirect behaviour not provable on the simulator (above).
 
+## Static-route BFD can be switched off again (2026-12-14)
+
+**Why.** Found while checking which failover settings P1's `MP_INET_L3Out` could take (BFD and IP SLA on its four
+default routes). Since the L3Out moved to the Ansible executor (ADR-023), its static-route task omitted `bfd`
+whenever the intent had none: the APIC stores `unspecified` as an empty value, so sending it reported a change on
+every run (measured 2026-11-11 for OSPF controls). Setting BFD worked; switching it off did not: Nautobot said no
+BFD, the APIC kept `rtCtrl=bfd`, and every later run reported "changed 0". A rollback would have left BFD on
+without anyone seeing it.
+
+**What.** `apply.yml` first reads each declared static route from the APIC (`state: query`, `check_mode: false`,
+so it runs in the dry run too, the same pattern as the BGP-peer password read). The write sends `bfd` when the
+intent has it, `unspecified` only when the APIC still has BFD and the intent no longer does, and nothing
+otherwise. A route without BFD on either side is still left alone, so there is no change reported every run.
+
+**Evidence:** unit-tested. Four tests in `tests/unit/test_ansible_executor.py`, which fail on the old task: the read
+comes before the write, runs in the dry run, and loops over the same list; and the template, rendered, gives
+`bfd`, `unspecified` or omit in the three cases. The `current` shape the template reads (`[{"ipRouteP":
+{"attributes": {"rtCtrl": ...}}}]`) was taken from cisco.aci 3.0.0's own query path and checked read-only
+against the lab APIC: rendered on the real answer for `MP_INET_L3Out`'s four routes (all `rtCtrl` empty), the
+template omits the field, so the next `sales` pipeline plans as before. **Not live-verified:** an actual
+switch-off on the APIC (needs a pipeline apply: BFD on, then off).
+
 ## The pre-apply backup stops on every APIC `fail-*` state (2026-12-08)
 
 Pipeline 401's apply was refused twice by the pre-apply backup: the APIC's configuration database failed ("Begin Transaction Failed on MitStore"), and its export job ended `fail-no-data` ("No configuration was exported") within a second. `apic_backup.py` recognised only `success`, `fail`, `failed` and `partial-success` as final, so the second attempt polled for the full 600 s until the APIC session expired and logged "Token timeout" instead of the reason. Every `fail-*` state now ends the wait at once with the APIC's own message (unit test, three states). Fail-closed behaviour is unchanged: no backup, no apply.
