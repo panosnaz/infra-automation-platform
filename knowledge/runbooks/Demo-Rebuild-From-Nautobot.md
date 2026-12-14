@@ -52,7 +52,11 @@ original hand-run demo of 2026-09-17, kept for a laptop rehearsal.
 configuration was exported"), the APIC's own configuration database is failing: the platform will not apply
 without a backup. Restart the APIC (restore if a restart does not help), then follow the steps above.
 Since 2026-12-08 the backup stops at once with the APIC's message; before, it waited 600 s and reported
-"Token timeout".
+"Token timeout". **A third form (2026-12-14, pipeline 556):** the export never fails but stays `running` on
+step 1 of 39, "Fetching configuration"; the APIC's own `DailyAutoBackup` had ended `fail-no-data` since
+01:00, while the controller still reported itself fully fit. Since that day the backup stops after 240 s
+without progress and names the step ("stuck at step 1/39 'Fetching configuration' since ..."). Same remedy.
+The restart again left the APIC empty (system tenants only, switches still registered, no passphrase).
 
 ---
 

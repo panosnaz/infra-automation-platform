@@ -138,6 +138,63 @@ def test_a_job_the_apic_failed_stops_the_wait_at_once_with_its_reason(monkeypatc
     assert polls.count("configJob") == 1
 
 
+def _clock(monkeypatch, step=10.0):
+    """A monotonic clock that advances `step` seconds per call, so time-based waits run instantly."""
+    now = [0.0]
+
+    def tick():
+        now[0] += step
+        return now[0]
+    monkeypatch.setattr(apic_backup.time, "monotonic", tick)
+
+
+def test_a_job_stuck_on_one_step_stops_the_wait_with_the_step_it_is_stuck_on(monkeypatch):
+    """2026-12-14, pipeline 556: the export sat at step 1 of 39, 'Fetching configuration', while the
+    APIC's configuration database was failing (its own daily backups had ended fail-no-data since
+    01:00). 'running' is not a final state, so the script polled until the APIC session expired at
+    600 s and logged "Token timeout" instead of where the job was stuck."""
+    _clock(monkeypatch)
+    stuck = {**_job("running"), "details": "", "lastStepIndex": "1", "totalStepCount": "39",
+             "lastStepDescr": "Fetching configuration", "lastStepTime": "2026-12-14T10:59:49.591+00:00"}
+    apic = FakeApic(crypt=CONFIGURED, jobs=[stuck])
+    polls = []
+    real = apic.class_under
+    apic.class_under = lambda cls, frag: (polls.append(cls), real(cls, frag))[1]
+    with pytest.raises(ApicError, match=r"stuck at step 1/39 'Fetching configuration' since "
+                                        r"2026-12-14T10:59:49.*no progress for 2\d\d s.*Demo-Rebuild-From-Nautobot"):
+        apic_backup.create_backup(apic, "x", keep=20)
+    # Stopped by the stall rule (240 s), well before the APIC session's 600 s.
+    assert polls.count("configJob") * 10 < apic_backup.JOB_TIMEOUT
+
+
+def test_a_slow_job_that_keeps_progressing_is_not_stuck(monkeypatch):
+    _clock(monkeypatch, step=100.0)  # each poll 100 s apart: 3 polls on one step would be a stall
+    steps = iter([1, 2, 3, 4, 5])
+    snaps = [{"dn": "snap-new", "fileName": "f-new.tar.gz", "createTime": "2026-10-17T10:00:06"}]
+    apic = FakeApic(crypt=CONFIGURED, snapshots=snaps)
+
+    def jobs(cls, frag):
+        if cls != "configJob":
+            return snaps
+        i = next(steps, None)
+        if i is None:
+            return [_job("success")]
+        return [{**_job("running"), "lastStepIndex": str(i), "lastStepDescr": f"step {i}", "totalStepCount": "39"}]
+    apic.class_under = jobs
+    monkeypatch.setattr(apic_backup, "JOB_TIMEOUT", 10_000)
+    assert apic_backup.create_backup(apic, "x", keep=20)["file_name"] == "f-new.tar.gz"
+
+
+def test_a_restore_on_one_step_for_long_is_not_cut_short(monkeypatch):
+    """The stall rule is the backup's only: an import can spend minutes on one step."""
+    _clock(monkeypatch)
+    polls = iter(range(40))
+    slow = {**_job("running"), "lastStepIndex": "3", "lastStepDescr": "Applying configuration"}
+    apic = FakeApic(crypt=CONFIGURED)
+    apic.class_under = lambda cls, frag: [slow] if next(polls) < 30 else [_job("success")]
+    assert apic_backup._wait(apic, "configJob", apic_backup.IMPORT_POLICY, "2026-10-17T10:00:00", "restore")["operSt"] == "success"
+
+
 def test_a_job_that_names_a_missing_snapshot_fails_the_backup():
     apic = FakeApic(crypt=CONFIGURED, jobs=[_job("success")], snapshots=[])
     with pytest.raises(ApicError, match="no snapshot named f-new.tar.gz"):

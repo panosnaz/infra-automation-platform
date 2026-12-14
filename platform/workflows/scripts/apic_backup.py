@@ -48,6 +48,9 @@ IMPORT_POLICY = "platform-restore"
 IMPORT_DN = f"uni/fabric/configimp-{IMPORT_POLICY}"
 DEFAULT_KEEP = 20
 JOB_TIMEOUT = 600
+# A job still 'running' on the same step this long is stuck: stop and say where. Well inside the
+# APIC session's 600 s, which otherwise ends the wait as "Token timeout" (pipeline 556, 2026-12-14).
+STALL_TIMEOUT = 240
 KEY_READBACK_TRIES = 15  # x 2 s: how long the APIC gets to apply a new key
 _DONE = {"success", "fail", "failed", "partial-success"}
 
@@ -162,9 +165,12 @@ def enable_encryption(apic: Apic, passphrase: str) -> str:
     return "configured and enabled"
 
 
-def _wait(apic: Apic, cls: str, fragment: str, started: str, what: str) -> dict:
+def _wait(apic: Apic, cls: str, fragment: str, started: str, what: str, stall: bool = False) -> dict:
+    """Until the job ends. With `stall`, also stop when it stays on one step for STALL_TIMEOUT: the backup
+    only -- a restore's import can spend minutes on one step, and the import runs on regardless."""
     deadline = time.monotonic() + JOB_TIMEOUT
     job = None
+    step, step_since = None, time.monotonic()
     while time.monotonic() < deadline:
         time.sleep(5)
         job = newest_job_after(apic.class_under(cls, fragment), started)
@@ -172,6 +178,18 @@ def _wait(apic: Apic, cls: str, fragment: str, started: str, what: str) -> dict:
         # second, yet was polled for the full JOB_TIMEOUT until the session expired.
         if job and (job.get("operSt") in _DONE or str(job.get("operSt", "")).startswith("fail")):
             break
+        if job and stall:
+            now = time.monotonic()
+            current = (job.get("lastStepIndex"), job.get("lastStepDescr"))
+            if current != step:
+                step, step_since = current, now
+            elif now - step_since >= STALL_TIMEOUT:
+                raise ApicError(
+                    f"{what} job stuck at step {job.get('lastStepIndex', '?')}/{job.get('totalStepCount', '?')} "
+                    f"'{job.get('lastStepDescr', '')}' since {job.get('lastStepTime', '?')}: no progress for "
+                    f"{int(now - step_since)} s. The APIC's configuration database may be failing (its own "
+                    f"scheduled exports end fail-no-data too): restart the APIC, see "
+                    f"knowledge/runbooks/Demo-Rebuild-From-Nautobot.md")
     if not job:
         raise ApicError(f"no {what} job appeared within {JOB_TIMEOUT}s")
     if job.get("operSt") != "success":
@@ -204,7 +222,7 @@ def create_backup(apic: Apic, reason: str, keep: int, arm_passphrase: str | None
     apic.post(POLICY_DN, "configExportP", {
         "name": POLICY, "snapshot": "true", "format": "json", "includeSecureFields": "yes",
         "adminSt": "triggered", "descr": reason[:128]})
-    job = _wait(apic, "configJob", POLICY, started, "backup")
+    job = _wait(apic, "configJob", POLICY, started, "backup", stall=True)
     snapshots = apic.class_under("configSnapshot", POLICY)
     snapshot = next((s for s in snapshots if s.get("fileName") == job.get("fileName")), None)
     if snapshot is None:

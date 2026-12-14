@@ -1648,6 +1648,19 @@ off reaches the APIC since the executor fix above. P1 NIP 1.2 uses it as C5, one
 **Evidence:** unit-tested (schema, dispatch, client). Not yet called over the real MCP protocol: the VM's
 mcp-server does not have it until it is rebuilt.
 
+## The pre-apply backup also stops on an export stuck on one step (2026-12-14)
+
+Pipeline 556 (P1 NIP 1.2's C5) failed closed at the pre-apply backup: the export sat at step 1 of 39,
+"Fetching configuration", for the whole wait, while the APIC's own scheduled exports had ended
+`fail-no-data` since 01:00 -- the configuration-database failure of 2026-12-03 and 2026-12-08 in a third
+form. `running` is not final, so the script polled until the APIC session expired and reported "Token
+timeout". `apic_backup.py` now stops a backup whose job stays on the same step for 240 s (`STALL_TIMEOUT`,
+inside the session's 600 s) and names the step, its start time and the runbook. Restores keep the old wait:
+an import can spend minutes on one step and runs on regardless. **Evidence:** unit-tested (three tests: the
+stuck export, a slow export that keeps progressing, a slow restore); not live -- the APIC was restarted (and
+came back empty) before the fix existed. Nothing was applied by 556; its three older gates were cancelled
+first, without a 403.
+
 ## The pre-apply backup stops on every APIC `fail-*` state (2026-12-08)
 
 Pipeline 401's apply was refused twice by the pre-apply backup: the APIC's configuration database failed ("Begin Transaction Failed on MitStore"), and its export job ended `fail-no-data` ("No configuration was exported") within a second. `apic_backup.py` recognised only `success`, `fail`, `failed` and `partial-success` as final, so the second attempt polled for the full 600 s until the APIC session expired and logged "Token timeout" instead of the reason. Every `fail-*` state now ends the wait at once with the APIC's own message (unit test, three states). Fail-closed behaviour is unchanged: no backup, no apply.
