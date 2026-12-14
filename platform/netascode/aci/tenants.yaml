@@ -615,15 +615,6 @@ apic:
             module: 1
             pod_id: 2
             node_id: 202
-          bfd_interface_policy: zz-bfd-test
-    bfd_interface_policies:
-    - name: zz-bfd-test
-      admin_state: enabled
-      description: 'throwaway: executor BFD check 2026-12-14'
-      min_rx_interval: 300
-      min_tx_interval: 300
-      echo_admin_state: disabled
-      detect_multiplier: 3
     match_rules:
     - name: match-permit-prefix-out
       prefixes:
