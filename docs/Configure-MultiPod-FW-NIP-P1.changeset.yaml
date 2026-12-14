@@ -29,7 +29,7 @@
 
 format: 1
 nip: Configure-MultiPod-FW-NIP-P1
-nip_version: "1.2"
+nip_version: "1.3"
 nip_document: docs/Configure-MultiPod-FW-NIP-P1.md
 title: Multi-pod Internet perimeter P1 -- anycast cluster MP_PERIM_FW, inter-VRF PBR to MP_INET_L3Out, tenant sales
 tenant: sales

@@ -88,6 +88,25 @@ checks with the expected fault families, 8.3 Functional tests, 8.4 Limits of the
 cited but not defined, or Sections 4.4 and `change_existing` disagree. The transit NIP predates
 the form and is exempt by name until its next version; a new NIP is never exempt.
 
+## BFD: what the platform can set (14 December 2026)
+
+A design that asks for BFD is checked against this table before it becomes a decision. Only the first
+two rows can be implemented today; for anything else the NIP says so and the change owner chooses an
+alternative or to wait. It is never written as if the platform will apply it.
+
+| BFD on | Settable | How, and how far proven |
+|---|---|---|
+| An L3Out static route | Yes | `create_l3out_static_route` / `update_l3out_static_route` with `bfd`. Live: P1 C5, pipeline 561 |
+| BFD timers, admin state and echo, as a BFD interface policy bound on an L3Out interface profile | Yes, since 2026-12-14 | `create_bfd_interface_policy`, `bind_l3out_interface_profile_policies(bfd_interface_policy=...)`. Live: pipelines 571 / 574 / 578 (throwaway). Multiplier 50 and 999 ms intervals are refused (cisco.aci 3.0.0). A hand-made echo change is restored but not reported |
+| A BGP peer | **No** (NS-29) | The session falls back to the BGP hold timer (default 180 s) |
+| OSPF on an interface (the OSPF interface policy's BFD control) | **No** (no NS id yet) | `create_ospf_interface_policy` has no BFD control; OSPF falls back to its dead interval |
+| BFD authentication, multihop BFD | **No** (NS-27) | Single-hop, unauthenticated |
+| IP SLA tracking of a static route | **No** (NS-28) | The route stays up whatever its next hop's reachability, BFD aside |
+
+The lab's simulator forms no BFD session: configuration is verifiable there, failover times are not.
+A NIP that relies on BFD states its timers and lists the peer devices' matching BFD configuration as a
+precondition (see P1, Section 3.1).
+
 ## Rules the change owner has given
 
 - Check the guide's screenshots for every setting; never assume from the text.

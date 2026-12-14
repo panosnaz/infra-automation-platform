@@ -7,7 +7,7 @@
 | Document | Network Implementation Plan (NIP) |
 | Change | Internet access for the multi-pod IT clients and web servers, all of it inspected by a dedicated perimeter ASA cluster stretched across two pods, with the Internet edge in its own VRF |
 | Variant | **Perimeter P1**: one cluster unit per pod (1 + 1), spanned EtherChannel, one-arm, anycast redirect between the servers' VRF and the Internet VRF. Deployed on the base Prepare-MultiPod-FW-Base-NIP, beside the east-west model (Configure-MultiPod-FW-NIP-A1): the two firewalls together are the integrated solution. Other perimeters (P2–P6) replace P1 on the same base, one at a time. |
-| Version / date | 1.2 · 14 December 2026 (revision history: Section 4.5) |
+| Version / date | 1.3 · 14 December 2026 (revision history: Section 4.5) |
 | Prepared by | Network Platform Engineering |
 | Reference | ACI Multi-Pod — Anycast PBR to an ASA Cluster (design document v13), Section 13.3, option P1. Where this document differs from it, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -108,7 +108,7 @@ All values below are decided. D3–D7 were proposed in draft 0.9 and confirmed b
 | D8 | (P1 as Model A: IP SLA and health group on the anycast destination) | **No IP SLA, no health group, no threshold** | APIC 6.2 refuses IP SLA tracking and health groups with anycast (HTTP 400, measured 11 December 2026); without tracking a threshold never acts. Failover comes from the fabric's anycast forwarding and the cluster. |
 | D9 | Protected tier DB_EPG (10.0.2.0/24 leaked) | **MP_IT_EPG and MP_WEB_EPG**, both consumers; their subnets shared (C1–C4) | Change-owner decision, 12 December 2026: both multi-pod tiers reach the Internet. DB_EPG belongs to the single-pod PBR lab. |
 | D10 | Internet_VRF, INET_L3Out, INET_ExtEPG, PERIM_SVC_BD, PERIM_PBR, PERIM_Ct | **MP_Internet_VRF**, **MP_INET_L3Out**, **MP_INET_ExtEPG**, **MP_PERIM_SVC_BD**, **MP_PERIM_PBR**, **MP_PERIM_Ct** | The MP_ prefix on every multi-pod object (change-owner decision, 11 December 2026). |
-| D11 | (Not addressed: static routes or eBGP, no failure detection) | **BFD on the four static 0.0.0.0/0 routes, at the default BFD timers (50 ms × 3)**; IP SLA tracking of the static routes later | Change-owner decision, 14 December 2026. A hung router, or a link that stays up but no longer forwards, is detected in about 150 ms instead of never; link-down was already covered. IP SLA, which would also catch a router's provider failure (all of a pod's exits share one router), cannot be set by the platform yet (NS-28); nor can BFD timers other than the default (the Ansible executor has no BFD interface policy). eBGP with BFD stays the alternative to D6. |
+| D11 | (Not addressed: static routes or eBGP, no failure detection) | **BFD on the four static 0.0.0.0/0 routes, at the default BFD timers (50 ms × 3)**; IP SLA tracking of the static routes later | Change-owner decision, 14 December 2026. A hung router, or a link that stays up but no longer forwards, is detected in about 150 ms instead of never; link-down was already covered. IP SLA, which would also catch a router's provider failure (all of a pod's exits share one router), cannot be set by the platform yet (NS-28). BFD timers other than the default can be set since 14 December 2026 (a BFD interface policy bound on MP_INET_IP); this NIP keeps the default, as decided. eBGP with BFD stays the alternative to D6, but the platform cannot yet set BFD on a BGP peer (NS-29). |
 
 ### 4.2  Design rules
 
@@ -117,6 +117,10 @@ All values below are decided. D3–D7 were proposed in draft 0.9 and confirmed b
 - **The firewall's interface lives only in MP_PERIM_SVC_BD**, in the provider VRF, never in a server BD.
 - **Only 0.0.0.0/0 is leaked into Presales_VRF**; the Internet's own prefixes stay in MP_Internet_VRF.
 - **Every static default route is tracked with BFD** (D11), at the fabric's default BFD timers: no BFD interface policy is bound to MP_INET_IP.
+- **What the platform can and cannot set for BFD** (14 December 2026; full table in the NIP authoring runbook):
+  - **Can:** BFD on a static route (this NIP, C5); a BFD interface policy (timers, admin state, echo) bound on an L3Out interface profile, should the change owner want timers other than the default.
+  - **Cannot yet:** BFD on a BGP peer (NS-29), so the eBGP alternative to D6 would detect a failed router only at the BGP hold timer; BFD on OSPF; BFD authentication or multihop (NS-27); IP SLA tracking (NS-28).
+  - **In this lab:** the simulator forms no BFD session. The APIC holds the setting (verified, `rtCtrl=bfd`), but the failover time of test T5 can only be shown on a real fabric with INET-RTR-1/2 running BFD.
 
 ### 4.3  Coexistence with the other labs
 
@@ -146,6 +150,7 @@ As in the base's Section 4.3. **Shared with the PBR lab and Model A1**, created 
 | 1.0 | 12 December 2026 | D3–D7 confirmed by the change owner. | Pipeline 532: stopped at the APIC (MP_PERIM_PBR's description held an apostrophe, which the APIC refuses); the rest of Terraform's part created, Ansible's not run |
 | 1.1 | 12 December 2026 | Change set: MP_PERIM_PBR's description without the apostrophe. | Pipeline 535 (with 532's objects); verified 22/22 rows; 12 faults, all pod 2 |
 | 1.2 | 14 December 2026 | D11: BFD on the four static default routes (Step 20; C5 where 1.1 is deployed). Section 7: cancel the older gates before approving the newest. | Deployed 14 December 2026 by pipeline 560 / child 561 (a full rebuild after an APIC restart): C5 verified, `rtCtrl=bfd` on all four routes |
+| 1.3 | 14 December 2026 | Documentation only: what the platform can and cannot set for BFD (Section 4.2), D11's reason corrected (BFD interface policies are settable since 14 December 2026; BGP-peer BFD is not, NS-29). No change to the design or the change set. | Nothing to deploy |
 
 ## 5  Implementation rules
 
