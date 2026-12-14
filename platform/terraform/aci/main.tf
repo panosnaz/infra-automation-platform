@@ -2118,6 +2118,7 @@ resource "aci_l3out_ospf_interface_profile" "this" {
   auth_key_id                  = lookup(each.value, "authentication_key_id", null)
 }
 
+# NOT-SETTABLE[NS-30]: ctrl is passive or unspecified only -- no BFD, advertise subnet or MTU ignore.
 resource "aci_ospf_interface_policy" "this" {
   for_each = local.all_ospf_interface_policies
 

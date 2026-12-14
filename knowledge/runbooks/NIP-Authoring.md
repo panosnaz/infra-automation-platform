@@ -99,7 +99,7 @@ alternative or to wait. It is never written as if the platform will apply it.
 | An L3Out static route | Yes | `create_l3out_static_route` / `update_l3out_static_route` with `bfd`. Live: P1 C5, pipeline 561 |
 | BFD timers, admin state and echo, as a BFD interface policy bound on an L3Out interface profile | Yes, since 2026-12-14 | `create_bfd_interface_policy`, `bind_l3out_interface_profile_policies(bfd_interface_policy=...)`. Live: pipelines 571 / 574 / 578 (throwaway). Multiplier 50 and 999 ms intervals are refused (cisco.aci 3.0.0). A hand-made echo change is restored but not reported |
 | A BGP peer | **No** (NS-29) | The session falls back to the BGP hold timer (default 180 s) |
-| OSPF on an interface (the OSPF interface policy's BFD control) | **No** (no NS id yet) | `create_ospf_interface_policy` has no BFD control; OSPF falls back to its dead interval |
+| OSPF on an interface (the OSPF interface policy's BFD control) | **No** (NS-30) | `create_ospf_interface_policy` has no BFD control; OSPF falls back to its dead interval |
 | BFD authentication, multihop BFD | **No** (NS-27) | Single-hop, unauthenticated |
 | IP SLA tracking of a static route | **No** (NS-28) | The route stays up whatever its next hop's reachability, BFD aside |
 

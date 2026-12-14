@@ -191,6 +191,12 @@ NOT_SETTABLE: dict[str, Gap] = {
         "The peer runs without BFD: a neighbour that fails while its link stays up is noticed only when the BGP hold timer expires (APIC default 180 s, or the bound BGP timers policy); APIC defaults for the other flags.",
         "A bfd field on create_bgp_peer / create_whole_l3out's peers, carried by the generator, sent by the executor as peer_controls with a read-first clear (as for static-route BFD), Terraform peer_ctrl; live-verified on the lab APIC.",
     ),
+    "NS-30": Gap(
+        "BFD on OSPF (the OSPF interface policy's BFD control), and its other controls: advertise subnet, MTU ignore",
+        "create_ospf_interface_policy carries only passive; the executor's OSPF task sends passive or nothing, and refuses other intent keys; aci_ospf_interface_policy sets ctrl to passive or unspecified only.",
+        "OSPF runs without BFD: a neighbour that fails while its link stays up is noticed only when the dead interval expires (default 40 s); APIC defaults for the other controls.",
+        "A bfd field (and the other controls) on create_ospf_interface_policy, carried in controls by the executor with a read-first clear (its task cannot clear a control today), Terraform ctrl; live-verified on the lab APIC.",
+    ),
 }
 
 

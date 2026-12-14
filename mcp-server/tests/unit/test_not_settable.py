@@ -126,3 +126,9 @@ def test_every_tool_that_writes_a_bgp_peer_says_bfd_cannot_be_set():
     for name in ("create_bgp_peer", "create_whole_l3out"):
         assert "NS-29" in registry.get(name).not_settable, name
         assert "NS-29" in registry.get(name).client_description(), name
+
+
+def test_the_ospf_policy_tool_says_bfd_cannot_be_set():
+    """NS-30 (2026-12-14): without its BFD control, OSPF falls back to the dead interval."""
+    assert "NS-30" in registry.get("create_ospf_interface_policy").not_settable
+    assert "NS-30" in registry.get("create_ospf_interface_policy").client_description()

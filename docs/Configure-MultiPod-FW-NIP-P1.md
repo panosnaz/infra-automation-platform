@@ -119,7 +119,7 @@ All values below are decided. D3–D7 were proposed in draft 0.9 and confirmed b
 - **Every static default route is tracked with BFD** (D11), at the fabric's default BFD timers: no BFD interface policy is bound to MP_INET_IP.
 - **What the platform can and cannot set for BFD** (14 December 2026; full table in the NIP authoring runbook):
   - **Can:** BFD on a static route (this NIP, C5); a BFD interface policy (timers, admin state, echo) bound on an L3Out interface profile, should the change owner want timers other than the default.
-  - **Cannot yet:** BFD on a BGP peer (NS-29), so the eBGP alternative to D6 would detect a failed router only at the BGP hold timer; BFD on OSPF; BFD authentication or multihop (NS-27); IP SLA tracking (NS-28).
+  - **Cannot yet:** BFD on a BGP peer (NS-29), so the eBGP alternative to D6 would detect a failed router only at the BGP hold timer; BFD on OSPF (NS-30); BFD authentication or multihop (NS-27); IP SLA tracking (NS-28).
   - **In this lab:** the simulator forms no BFD session. The APIC holds the setting (verified, `rtCtrl=bfd`), but the failover time of test T5 can only be shown on a real fabric with INET-RTR-1/2 running BFD.
 
 ### 4.3  Coexistence with the other labs

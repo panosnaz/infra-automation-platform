@@ -1028,6 +1028,7 @@ Two new Custom Fields, declared in the bootstrap and created in the lab before a
 * **NS-27** — BFD authentication (the key is a secret and needs a sensitive variable) and multihop BFD.
 * **NS-28** — static-route IP SLA tracking, the shared virtual IP of a vPC SVI, OSPF route summarization, BGP address-family context policies.
 * **NS-29** (declared 2026-12-14) — BFD on a BGP peer, and the peer's other control flags: no field, no executor task, no Terraform `peer_ctrl`. Found while comparing P1's failover options; until it closes, a peer that fails with its link up is noticed only at the BGP hold timer.
+* **NS-30** (declared 2026-12-14) — BFD on OSPF: the OSPF interface policy's BFD control, and its advertise-subnet and MTU-ignore controls. `create_ospf_interface_policy` carries only `passive`; OSPF falls back to the dead interval.
 
 ## Endpoint Security Groups and vzAny (2026-10-15) — NS-01 closed
 

@@ -749,7 +749,8 @@ def create_ospf_interface(request: CreateOspfInterfaceRequest, *, nautobot: Naut
     return {"ospf_interface": nautobot.create_ospf_interface(**request.model_dump())}
 
 
-@registry.register(name="create_ospf_interface_policy", domain="cisco_aci", description="Create an OSPF interface policy with network type, timers, passive control, and authentication intent.", schema=CreateOspfInterfacePolicyRequest)
+@registry.register(name="create_ospf_interface_policy", domain="cisco_aci", description="Create an OSPF interface policy with network type, timers, passive control, and authentication intent.", schema=CreateOspfInterfacePolicyRequest,
+                   not_settable=("NS-30",))
 def create_ospf_interface_policy(request: CreateOspfInterfacePolicyRequest, *, nautobot: NautobotClient) -> dict:
     result = nautobot.create_ospf_interface_policy(**request.model_dump())
     return {"ospf_interface_policy": result, "note": f"OSPF interface policy '{request.name}' written to tenant '{request.tenant}'."}
