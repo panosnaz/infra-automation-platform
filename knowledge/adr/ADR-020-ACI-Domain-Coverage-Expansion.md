@@ -1632,9 +1632,23 @@ removing one from Nautobot removes it from the APIC. Details that came from read
   name must be declared in the tenant; a DN is accepted for the tenant's own policy, or for
   `common`'s when the tenant declares no policy of that name; any other DN is refused.
 
-**Evidence:** unit-tested (9 tests: accepted, without echo, DN forms, refused references, module maxima,
-unknown keys, prune declaration, read-before-write order, the echo condition). The `when` expression was
-rendered with Jinja 3.1.6, not Ansible. Not yet run by a pipeline: that needs BFD intent in Nautobot.
+**Evidence:** live-verified 2026-12-14 on the lab VM (create, no re-send, prune), plus 9 unit tests.
+A throwaway policy `zz-bfd-test` in `sales` (enabled, multiplier 3, 300/300 ms, echo disabled) was written
+over MCP with `create_bfd_interface_policy` and bound on MP_INET_L3Out / MP_INET_NP / MP_INET_IP with
+`bind_l3out_interface_profile_policies`:
+
+* Pipeline 571 (child of 569) planned and applied exactly three Ansible writes (policy, echo, binding),
+  Terraform 0/0/0. On the APIC: `bfdIfPol` with those values and `orchestrator:ansible`; `bfdIfP` stamped;
+  `bfdRsIfPol` `formed` on `uni/tn-sales/bfdIfPol-zz-bfd-test`; faults 1173 before and after; read back
+  330/330.
+* Pipeline 574, the next dry run with both on the APIC: Ansible `changed=0`, drift none (the echo task
+  was skipped, as the APIC already matched).
+* The binding cleared (`bfd_interface_policy=""`) and the policy deleted (`delete_tenant_object`) over
+  MCP: pipeline 578 planned two prune deletions and nothing else, deleted `bfdIfP` and `bfdIfPol`,
+  faults 1173 -> 1173, read back 328/328; neither object on the APIC afterwards.
+
+Not live: the DN forms, the refusals and a hand-made echo change (unit-tested only). No BFD session can
+form in the simulator, so the timers themselves are not proven to take effect.
 
 ## Static-route BFD can be switched off again (2026-12-14)
 
