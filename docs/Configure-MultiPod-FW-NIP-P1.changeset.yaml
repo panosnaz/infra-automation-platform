@@ -29,7 +29,7 @@
 
 format: 1
 nip: Configure-MultiPod-FW-NIP-P1
-nip_version: "1.1"
+nip_version: "1.2"
 nip_document: docs/Configure-MultiPod-FW-NIP-P1.md
 title: Multi-pod Internet perimeter P1 -- anycast cluster MP_PERIM_FW, inter-VRF PBR to MP_INET_L3Out, tenant sales
 tenant: sales
@@ -236,7 +236,7 @@ steps:
   - step: 20
     what: >-
       L3Out MP_INET_L3Out (MP_Internet_VRF, MP_INET_L3Dom, static routing): border leaves 101/102 (pod 1)
-      and 201/202 (pod 2), each with a routed eth1/12 to its Internet router and a static 0.0.0.0/0;
+      and 201/202 (pod 2), each with a routed eth1/12 to its Internet router and a static 0.0.0.0/0 with BFD;
       external EPG MP_INET_ExtEPG (0/1 and 128/1 classified and shared, 0/0 leaked) providing MP_PERIM_Ct
     check:
       source: tenant
@@ -250,13 +250,13 @@ steps:
           - name: MP_INET_NP
             nodes:
               - {node_id: 101, pod_id: 1, router_id: 10.0.40.101, router_id_as_loopback: false,
-                 static_routes: [{prefix: 0.0.0.0/0, next_hops: [{ip: 10.0.40.2}]}]}
+                 static_routes: [{prefix: 0.0.0.0/0, bfd: true, next_hops: [{ip: 10.0.40.2}]}]}
               - {node_id: 102, pod_id: 1, router_id: 10.0.40.102, router_id_as_loopback: false,
-                 static_routes: [{prefix: 0.0.0.0/0, next_hops: [{ip: 10.0.40.6}]}]}
+                 static_routes: [{prefix: 0.0.0.0/0, bfd: true, next_hops: [{ip: 10.0.40.6}]}]}
               - {node_id: 201, pod_id: 2, router_id: 10.0.40.201, router_id_as_loopback: false,
-                 static_routes: [{prefix: 0.0.0.0/0, next_hops: [{ip: 10.0.40.10}]}]}
+                 static_routes: [{prefix: 0.0.0.0/0, bfd: true, next_hops: [{ip: 10.0.40.10}]}]}
               - {node_id: 202, pod_id: 2, router_id: 10.0.40.202, router_id_as_loopback: false,
-                 static_routes: [{prefix: 0.0.0.0/0, next_hops: [{ip: 10.0.40.14}]}]}
+                 static_routes: [{prefix: 0.0.0.0/0, bfd: true, next_hops: [{ip: 10.0.40.14}]}]}
             interface_profiles:
               - name: MP_INET_IP
                 interfaces:
@@ -275,8 +275,9 @@ steps:
       0.0.0.0/0 cannot classify a PBR provider's traffic, so the two halves 0/1 and 128/1 do
       (import-security), shared with the consumers' VRF (shared-security). 0/0 itself is only leaked
       into Presales_VRF (shared-rtctrl) as the servers' default route. No routing protocol: one static
-      default per border leaf (NIP decision D6). create_whole_l3out refuses an L3Out that already
-      exists; a difference is reported, never rewritten.
+      default per border leaf (NIP decision D6), tracked with BFD at the default timers (D11, since 1.2).
+      create_whole_l3out refuses an L3Out that already exists; a difference is reported, never rewritten
+      -- on an L3Out built by 1.1, without BFD, C5 turns it on.
     write:
       - create_whole_l3out: {tenant: sales, l3out: *inet_l3out}
 
@@ -398,7 +399,8 @@ steps:
       - create_contract_subject: {tenant: sales, contract: MP_PERIM_Ct, name: Redirect_PERIM, filters: [MP_Any_Flt],
                                   service_graph: MP_PERIM_PBR_SGT}
 
-# The changes this NIP makes to EXISTING objects -- the base's (NIP Section 4.4, rule R4).
+# The changes this NIP makes to EXISTING objects -- the base's (C1-C4), and since 1.2 the BFD of P1's own
+# default routes where 1.1 built them without it (C5) (NIP Section 4.4, rule R4).
 change_existing:
   - id: C1
     step: 32
@@ -442,6 +444,25 @@ change_existing:
             from: {provided: [MP_IT-Web_Ct]}, expect: {consumed: [MP_PERIM_Ct]}}
     write:
       - bind_epg_contract: {tenant: sales, application_profile: MultiPod_AP, epg: MP_WEB_EPG, contract: MP_PERIM_Ct, relation: consumed}
+
+  - id: C5
+    step: 36
+    question: >-
+      NIP 1.2 turns on BFD for P1's own four default routes (MP_INET_L3Out, 0.0.0.0/0 on leaves 101, 102,
+      201 and 202), at the default BFD timers (50 ms x 3). A hung Internet router, or a link that stays up
+      but no longer forwards, then withdraws that leaf's default route in about 150 ms instead of never.
+      The next hops do not change. On a real fabric INET-RTR-1 and INET-RTR-2 must run BFD for these
+      static routes first: without it, all four default routes are withdrawn. Turn it on?
+    check:
+      source: tenant
+      path: "json_intent.aci_l3outs.l3outs[name=MP_INET_L3Out].node_profiles[name=MP_INET_NP]"
+      from: {nodes: [{node_id: 101, static_routes: [{prefix: 0.0.0.0/0}]}, {node_id: 102, static_routes: [{prefix: 0.0.0.0/0}]}, {node_id: 201, static_routes: [{prefix: 0.0.0.0/0}]}, {node_id: 202, static_routes: [{prefix: 0.0.0.0/0}]}]}
+      expect: {nodes: [{node_id: 101, static_routes: [{prefix: 0.0.0.0/0, bfd: true}]}, {node_id: 102, static_routes: [{prefix: 0.0.0.0/0, bfd: true}]}, {node_id: 201, static_routes: [{prefix: 0.0.0.0/0, bfd: true}]}, {node_id: 202, static_routes: [{prefix: 0.0.0.0/0, bfd: true}]}]}
+    write:
+      - update_l3out_static_route: {tenant: sales, l3out: MP_INET_L3Out, node_profile: MP_INET_NP, node_id: 101, prefix: 0.0.0.0/0, bfd: true}
+      - update_l3out_static_route: {tenant: sales, l3out: MP_INET_L3Out, node_profile: MP_INET_NP, node_id: 102, prefix: 0.0.0.0/0, bfd: true}
+      - update_l3out_static_route: {tenant: sales, l3out: MP_INET_L3Out, node_profile: MP_INET_NP, node_id: 201, prefix: 0.0.0.0/0, bfd: true}
+      - update_l3out_static_route: {tenant: sales, l3out: MP_INET_L3Out, node_profile: MP_INET_NP, node_id: 202, prefix: 0.0.0.0/0, bfd: true}
 
 # The NIP's Section 8.1 ("Configuration on the APIC"), as read-back checks after the apply.
 verify_on_apic:
@@ -500,3 +521,10 @@ verify_on_apic:
       - {object: "subnet-[10.0.30.254/24]", values: {scope: shared}}
       - {object: "subnet-[10.0.31.254/24]", values: {scope: shared}}
   - {row: "MP_IT_EPG and MP_WEB_EPG consume MP_PERIM_Ct (C3, C4)",           contains: "rscons-MP_PERIM_Ct"}
+  - row: "MP_INET_L3Out: BFD on the static 0.0.0.0/0 of leaves 101, 102, 201 and 202 (C5)"
+    contains: "out-MP_INET_L3Out/lnodep-MP_INET_NP"
+    expect:
+      - {object: "rsnodeL3OutAtt-[topology/pod-1/node-101]/rt-[0.0.0.0/0]", values: {rtCtrl: bfd}}
+      - {object: "rsnodeL3OutAtt-[topology/pod-1/node-102]/rt-[0.0.0.0/0]", values: {rtCtrl: bfd}}
+      - {object: "rsnodeL3OutAtt-[topology/pod-2/node-201]/rt-[0.0.0.0/0]", values: {rtCtrl: bfd}}
+      - {object: "rsnodeL3OutAtt-[topology/pod-2/node-202]/rt-[0.0.0.0/0]", values: {rtCtrl: bfd}}

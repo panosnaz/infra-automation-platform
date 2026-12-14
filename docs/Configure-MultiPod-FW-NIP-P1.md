@@ -7,7 +7,7 @@
 | Document | Network Implementation Plan (NIP) |
 | Change | Internet access for the multi-pod IT clients and web servers, all of it inspected by a dedicated perimeter ASA cluster stretched across two pods, with the Internet edge in its own VRF |
 | Variant | **Perimeter P1**: one cluster unit per pod (1 + 1), spanned EtherChannel, one-arm, anycast redirect between the servers' VRF and the Internet VRF. Deployed on the base Prepare-MultiPod-FW-Base-NIP, beside the east-west model (Configure-MultiPod-FW-NIP-A1): the two firewalls together are the integrated solution. Other perimeters (P2–P6) replace P1 on the same base, one at a time. |
-| Version / date | 1.1 · 12 December 2026 (revision history: Section 4.5) |
+| Version / date | 1.2 · 14 December 2026 (revision history: Section 4.5) |
 | Prepared by | Network Platform Engineering |
 | Reference | ACI Multi-Pod — Anycast PBR to an ASA Cluster (design document v13), Section 13.3, option P1. Where this document differs from it, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -23,7 +23,7 @@ This document deploys **perimeter option P1** of the multi-pod design: a dedicat
 
 ### 1.2  Scope
 
-**In scope:** the perimeter firewall's ports and access policies (pool, domain, AAEP, four vPC policy groups) and the Internet links' (L3 domain, AAEP, access policy group), P1's own interface and switch profiles, the VRF MP_Internet_VRF with the firewall's service BD, the contract MP_PERIM_Ct, the L3Out MP_INET_L3Out with its external EPG, the cluster control link, the anycast redirect policy MP_PERIM_PBR, the L4-L7 device MP_PERIM_FW with its concrete devices PERIM-DC1 (pod 1) and PERIM-DC2 (pod 2), the service graph MP_PERIM_PBR_SGT, and four changes to the base's objects (C1–C4).
+**In scope:** the perimeter firewall's ports and access policies (pool, domain, AAEP, four vPC policy groups) and the Internet links' (L3 domain, AAEP, access policy group), P1's own interface and switch profiles, the VRF MP_Internet_VRF with the firewall's service BD, the contract MP_PERIM_Ct, the L3Out MP_INET_L3Out with its external EPG, the cluster control link, the anycast redirect policy MP_PERIM_PBR, the L4-L7 device MP_PERIM_FW with its concrete devices PERIM-DC1 (pod 1) and PERIM-DC2 (pod 2), the service graph MP_PERIM_PBR_SGT, four changes to the base's objects (C1–C4), and BFD on P1's own four default routes where version 1.1 built them without it (C5).
 
 **Out of scope:** the base's objects other than C1–C4; the east-west firewall MP_FW and its models; perimeters P2–P6; the ASA configuration and its NAT; the Internet routers; the IPN and pod 2's spines; the system tenants; the objects of the other labs (Section 4.3).
 
@@ -69,6 +69,7 @@ The two firewalls never see each other's traffic: the contracts have different p
 | Public NAT | per pod, on the cluster (replies must return to the pod that has the session) |
 | INET-RTR-1 (pod 1) | 10.0.40.2 (to leaf-a), 10.0.40.6 (to leaf-b) |
 | INET-RTR-2 (pod 2) | 10.0.40.10 (to leaf-c), 10.0.40.14 (to leaf-d) |
+| BFD for the static routes (since 1.2) | On INET-RTR-1 toward 10.0.40.1 and 10.0.40.5, on INET-RTR-2 toward 10.0.40.9 and 10.0.40.13, single-hop, timers compatible with the fabric's default (50 ms × 3). **Required before C5 on a real fabric**: without a BFD neighbour the leaves withdraw their default routes. |
 
 ### 3.2  Fabric addresses
 
@@ -93,7 +94,7 @@ The two firewalls never see each other's traffic: the contracts have different p
 
 ### 4.1  Deviations from the reference lab guide
 
-All values below are decided. D3–D7 were proposed in draft 0.9 and confirmed by the change owner on 12 December 2026.
+All values below are decided. D3–D7 were proposed in draft 0.9 and confirmed by the change owner on 12 December 2026; D11 was decided on 14 December 2026 (version 1.2).
 
 | # | The reference design | This design | Reason |
 |---|---|---|---|
@@ -107,6 +108,7 @@ All values below are decided. D3–D7 were proposed in draft 0.9 and confirmed b
 | D8 | (P1 as Model A: IP SLA and health group on the anycast destination) | **No IP SLA, no health group, no threshold** | APIC 6.2 refuses IP SLA tracking and health groups with anycast (HTTP 400, measured 11 December 2026); without tracking a threshold never acts. Failover comes from the fabric's anycast forwarding and the cluster. |
 | D9 | Protected tier DB_EPG (10.0.2.0/24 leaked) | **MP_IT_EPG and MP_WEB_EPG**, both consumers; their subnets shared (C1–C4) | Change-owner decision, 12 December 2026: both multi-pod tiers reach the Internet. DB_EPG belongs to the single-pod PBR lab. |
 | D10 | Internet_VRF, INET_L3Out, INET_ExtEPG, PERIM_SVC_BD, PERIM_PBR, PERIM_Ct | **MP_Internet_VRF**, **MP_INET_L3Out**, **MP_INET_ExtEPG**, **MP_PERIM_SVC_BD**, **MP_PERIM_PBR**, **MP_PERIM_Ct** | The MP_ prefix on every multi-pod object (change-owner decision, 11 December 2026). |
+| D11 | (Not addressed: static routes or eBGP, no failure detection) | **BFD on the four static 0.0.0.0/0 routes, at the default BFD timers (50 ms × 3)**; IP SLA tracking of the static routes later | Change-owner decision, 14 December 2026. A hung router, or a link that stays up but no longer forwards, is detected in about 150 ms instead of never; link-down was already covered. IP SLA, which would also catch a router's provider failure (all of a pod's exits share one router), cannot be set by the platform yet (NS-28); nor can BFD timers other than the default (the Ansible executor has no BFD interface policy). eBGP with BFD stays the alternative to D6. |
 
 ### 4.2  Design rules
 
@@ -114,6 +116,7 @@ All values below are decided. D3–D7 were proposed in draft 0.9 and confirmed b
 - **One anycast destination** for the whole cluster; no pod-aware redirection (not allowed with anycast).
 - **The firewall's interface lives only in MP_PERIM_SVC_BD**, in the provider VRF, never in a server BD.
 - **Only 0.0.0.0/0 is leaked into Presales_VRF**; the Internet's own prefixes stay in MP_Internet_VRF.
+- **Every static default route is tracked with BFD** (D11), at the fabric's default BFD timers: no BFD interface policy is bound to MP_INET_IP.
 
 ### 4.3  Coexistence with the other labs
 
@@ -133,6 +136,7 @@ As in the base's Section 4.3. **Shared with the PBR lab and Model A1**, created 
 | C2 | Bridge domain MP_WEB_BD (the base's), subnet 10.0.31.254/24 | Scope | private | **shared** | D9 |
 | C3 | EPG MP_IT_EPG (the base's) | Consumed contracts | MP_IT-Web_Ct | + **MP_PERIM_Ct** | D9 |
 | C4 | EPG MP_WEB_EPG (the base's) | Consumed contracts | none | + **MP_PERIM_Ct** | D9 |
+| C5 | L3Out MP_INET_L3Out (P1's own, as version 1.1 built it), static route 0.0.0.0/0 on leaves 101, 102, 201, 202 | BFD | off | **on** | D11 |
 
 ### 4.5  Revision history
 
@@ -141,6 +145,7 @@ As in the base's Section 4.3. **Shared with the PBR lab and Model A1**, created 
 | 0.9 | 12 December 2026 | Draft; D3–D7 in Section 4.1 proposed. | Not deployed |
 | 1.0 | 12 December 2026 | D3–D7 confirmed by the change owner. | Pipeline 532: stopped at the APIC (MP_PERIM_PBR's description held an apostrophe, which the APIC refuses); the rest of Terraform's part created, Ansible's not run |
 | 1.1 | 12 December 2026 | Change set: MP_PERIM_PBR's description without the apostrophe. | Pipeline 535 (with 532's objects); verified 22/22 rows; 12 faults, all pod 2 |
+| 1.2 | 14 December 2026 | D11: BFD on the four static default routes (Step 20; C5 where 1.1 is deployed). Section 7: cancel the older gates before approving the newest. | Not deployed yet |
 
 ## 5  Implementation rules
 
@@ -149,7 +154,7 @@ As in the base's Section 4.3. **Shared with the PBR lab and Model A1**, created 
 | R1 — Through the platform only | Enter every object as intent in the source of truth through the platform. |
 | R2 — Verify before configuring | Check every step against the source of truth; report Present / Missing / Different; make no change. |
 | R3 — Configure only what is missing | After approval, create only what is Missing, in order, and read each back. |
-| R4 — Change only C1–C4 | Never modify an existing object except C1–C4, each only if the change owner approved it. |
+| R4 — Change only C1–C5 | Never modify an existing object except C1–C5, each only if the change owner approved it. |
 | R5 — Stay in scope | Do not touch the system tenants or the objects of Section 4.3. |
 | R6 — Defaults stay unset | A setting this document does not give is not written. |
 | R7 — Deployment belongs to the engineer | Do not start, retry, approve or cancel a pipeline. |
@@ -167,6 +172,7 @@ As in the base's Section 4.3. **Shared with the PBR lab and Model A1**, created 
 | 6.5 Cluster control link | MP_PERIM_CCL_BD → MP_PERIM_CCL_EPG → domain → two vPC paths | base, 6.3, 6.4 |
 | 6.6 L4-L7 service | MP_PERIM_PBR → MP_PERIM_FW → PERIM-DC1, PERIM-DC2 → MP_PERIM_PBR_SGT → Redirect_PERIM | 6.3, 6.4 |
 | 6.7 The base's servers | C1–C4 | 6.4 |
+| 6.8 Failure detection on the default routes | C5 | 6.4 |
 
 ### 6.1  Shared with the PBR lab and Model A1
 
@@ -302,7 +308,7 @@ As in the base's Section 4.3. **Shared with the PBR lab and Model A1**, created 
 | Setting | Value |
 |---|---|
 | VRF / domain / routing | MP_Internet_VRF / MP_INET_L3Dom / static |
-| Node profile MP_INET_NP | 101 (router ID 10.0.40.101, 0.0.0.0/0 via 10.0.40.2), 102 (10.0.40.102, via 10.0.40.6), 201 (10.0.40.201, via 10.0.40.10), 202 (10.0.40.202, via 10.0.40.14) |
+| Node profile MP_INET_NP | 101 (router ID 10.0.40.101, 0.0.0.0/0 via 10.0.40.2), 102 (10.0.40.102, via 10.0.40.6), 201 (10.0.40.201, via 10.0.40.10), 202 (10.0.40.202, via 10.0.40.14); BFD on each 0.0.0.0/0 (D11) |
 | Interface profile MP_INET_IP | routed eth1/12: 101 10.0.40.1/30, 102 10.0.40.5/30, 201 10.0.40.9/30, 202 10.0.40.13/30 |
 | External EPG MP_INET_ExtEPG | 0.0.0.0/1 and 128.0.0.0/1: external subnets for the external EPG + shared security import; 0.0.0.0/0: shared route control |
 | Provided contract | MP_PERIM_Ct |
@@ -405,18 +411,35 @@ As in the base's Section 4.3. **Shared with the PBR lab and Model A1**, created 
 
 #### Step 35 — MP_WEB_EPG consumes MP_PERIM_Ct (C4)
 
+### 6.8  Failure detection on the default routes (C5)
+
+#### Step 36 — BFD on the four static default routes (C5)
+
+Only where version 1.1 is deployed (its routes have no BFD); a new build gets BFD in Step 20.
+
+| Setting | Value |
+|---|---|
+| Routes | MP_INET_L3Out / MP_INET_NP, 0.0.0.0/0 on nodes 101, 102, 201, 202 |
+| BFD | on (route control BFD); next hops, preference and description unchanged |
+| Precondition (real fabric) | INET-RTR-1/2 run BFD for these static routes (Section 3.1) |
+
 ## 7  Deployment (engineer)
 
 Carried out by the engineer (rule R7). Tenant writes start pipelines by themselves; only the **newest** carries the complete change.
 
-#### Step 36 — Pre-change checks
+#### Step 37 — Pre-change checks
 
 - The base is Present (check the multi-pod base NIP; with P1 deployed its Steps 13–14 read Different, Section 4.3) and no other perimeter is deployed.
 - The lab containers are running; `bootstrap_nautobot.py --verify` prints OK.
+- For C5 on a real fabric: INET-RTR-1/2 already run BFD for the static routes toward the four leaves (Section 3.1).
 
-#### Step 37 — Review and approve the newest pipeline
+#### Step 38 — Review and approve the newest pipeline
 
-**Expected plan:** creations only, plus C1–C4: the two subnets' scope (Ansible) and two new contract bindings. Nothing removed or replaced. Approve its terraform_apply job; cancel that job in older pipelines.
+**Expected plan, new build:** creations only, plus C1–C4: the two subnets' scope (Ansible) and two new contract bindings. Nothing removed or replaced.
+
+**Expected plan, 1.1 → 1.2 (C5 only):** Terraform no change; Ansible changes the four static routes (BFD on), nothing created or removed. C5 is four writes, so four pipelines; only the newest carries all four routes.
+
+**First** cancel the terraform_apply job of every older pipeline, **then** approve the newest one's. In the other order GitLab treats the older jobs as outdated deployments and refuses to cancel them (knowledge/runbooks/Nautobot-Pipeline-Webhook.md).
 
 ## 8  Verification
 
@@ -434,6 +457,7 @@ Carried out by the engineer (rule R7). Tenant writes start pipelines by themselv
 | Tenants > sales > Networking > Bridge Domains > MP_PERIM_SVC_BD | MP_Internet_VRF, 10.0.32.254/24, ARP flooding, no IP data-plane learning |
 | Tenants > sales > Networking > Bridge Domains > MP_IT_BD, MP_WEB_BD | Subnets 10.0.30.254/24 and 10.0.31.254/24 shared between VRFs (C1, C2) |
 | Tenants > sales > Networking > L3Outs > MP_INET_L3Out | MP_Internet_VRF, MP_INET_L3Dom; nodes 101, 102, 201, 202 with a static 0.0.0.0/0; routed eth1/12 |
+| … > MP_INET_L3Out > Logical Node Profiles > MP_INET_NP > Configured Nodes > (each node) > Static Routes > 0.0.0.0/0 | Route Control: BFD checked (C5) |
 | Tenants > sales > Networking > L3Outs > MP_INET_L3Out > External EPGs > MP_INET_ExtEPG | 0.0.0.0/1 and 128.0.0.0/1 external subnets + shared security import; 0.0.0.0/0 shared route control; provides MP_PERIM_Ct |
 | Tenants > sales > Contracts > Standard > MP_PERIM_Ct | Scope tenant; Redirect_PERIM (MP_Any_Flt) with MP_PERIM_PBR_SGT |
 | Tenants > sales > Application Profiles > MultiPod_AP | MP_IT_EPG and MP_WEB_EPG consume MP_PERIM_Ct (C3, C4); MP_PERIM_CCL_EPG on MP_PERIM_PhyDom, vPCs in pod 1 and 2 on vlan-239 |
@@ -444,7 +468,7 @@ Carried out by the engineer (rule R7). Tenant writes start pipelines by themselv
 
 ### 8.2  Platform checks
 
-Expected fault families, all from the pod that does not exist in this lab: **"Node Cannot Deploy EPG, Node belongs to different POD"** (F1298) and **"Node Not Leaf For Infra Policies"** (F0699 / F1299) on nodes 201 and 202, as for Model A1; the L3Out's pod-2 border leaves are expected to raise the same family (not yet measured). The rest of the design was measured on a throwaway tenant with the same shape, pod 1 only (12 December 2026): anycast accepted, the device without configuration issue, the graph instance applied, no fault.
+Expected fault families, all from the pod that does not exist in this lab: **"Node Cannot Deploy EPG, Node belongs to different POD"** (F1298) and **"Node Not Leaf For Infra Policies"** (F0699 / F1299) on nodes 201 and 202, as for Model A1; the L3Out's pod-2 border leaves are expected to raise the same family (not yet measured). With BFD on the static routes (C5), whether the simulator raises a fault for a BFD session that has no neighbour is not yet measured; a new fault there is a lab effect, not a configuration error. The rest of the design was measured on a throwaway tenant with the same shape, pod 1 only (12 December 2026): anycast accepted, the device without configuration issue, the graph instance applied, no fault.
 
 ### 8.3  Functional tests (with real pods, firewalls and routers)
 
@@ -454,6 +478,7 @@ Expected fault families, all from the pod that does not exist in this lab: **"No
 | T2 | With A1 deployed, from an IT client: curl http://web | Through MP_FW only, never through MP_PERIM_FW |
 | T3 | Fail PERIM-DC1's data link | Pod 1's Internet traffic still reaches the cluster (spanned EtherChannel, other leaf) |
 | T4 | Fail PERIM-DC1 | Pod 1's Internet traffic goes to PERIM-DC2 (anycast) |
+| T5 | On INET-RTR-1, stop forwarding toward leaf-a with the link up (or stop its BFD toward 10.0.40.1) | Within about 150 ms leaf-a withdraws its 0.0.0.0/0; pod 1 leaves through leaf-b. Restored: the route returns. |
 
 ### 8.4  Limits of the lab simulator
 
@@ -462,6 +487,7 @@ Single pod: the APIC stores pod 2's border leaves, paths and concrete device and
 ## 9  Rollback
 
 - **APIC:** restore the pre-apply backup (knowledge/runbooks/ACI-Restore-From-Pre-Apply-Backup.md).
+- **C5 alone:** `update_l3out_static_route` with BFD off on the four routes; the next pipeline clears BFD on the APIC.
 - **Source of truth:** the demo reset Configure-MultiPod-FW-NIP-P1.demo-reset.yaml turns the base's subnets back to private, unbinds MP_PERIM_Ct from the base's EPGs and removes everything P1 added, back to the base. An east-west model stays as it is.
 
 ## Appendix A — Object checklist in dependency order
@@ -478,12 +504,13 @@ Single pod: the APIC stores pod 2's border leaves, paths and concrete device and
 | MP_Internet_VRF | VRF | — | 17 |
 | MP_PERIM_SVC_BD | Bridge domain | 10.0.32.254/24, no IP learning | 18 |
 | MP_PERIM_Ct | Contract | tenant; Redirect_PERIM (MP_Any_Flt) | 19 |
-| MP_INET_L3Out | L3Out | four border leaves, static 0/0, MP_INET_ExtEPG | 20 |
+| MP_INET_L3Out | L3Out | four border leaves, static 0/0 with BFD, MP_INET_ExtEPG | 20 |
 | MP_PERIM_CCL_BD, MP_PERIM_CCL_EPG | Cluster control link | Layer 2; vlan-239, pods 1 and 2 | 21–25 |
 | MP_PERIM_PBR | Redirect policy | anycast, 10.0.32.253 | 26 |
 | MP_PERIM_FW, PERIM-DC1, PERIM-DC2 | L4-L7 device | physical, PERIM_OneArm vlan-230 | 27–29 |
 | MP_PERIM_PBR_SGT | Service graph | N1 routed; PERIM_OneArm / MP_PERIM_SVC_BD / MP_PERIM_PBR | 30–31 |
 | MP_IT_BD, MP_WEB_BD, MP_IT_EPG, MP_WEB_EPG | The base's | subnets shared; consume MP_PERIM_Ct (C1–C4) | 32–35 |
+| MP_INET_L3Out's four 0.0.0.0/0 | P1's own (1.1) | BFD on (C5) | 36 |
 
 ## Appendix B — Using this document with the platform's AI agent
 
@@ -491,6 +518,6 @@ The agent implements the change set Configure-MultiPod-FW-NIP-P1.changeset.yaml,
 
 | You type | The agent |
 |---|---|
-| Check the multi-pod P1 NIP | Reports what is Present, Missing or Different, and asks C1–C4 as yes/no questions. Writes nothing. |
-| Yes, implement it | Creates what is missing and C1–C4 where approved, in order, reads each back, and names the pipeline to review. |
+| Check the multi-pod P1 NIP | Reports what is Present, Missing or Different, and asks C1–C5 as yes/no questions. Writes nothing. |
+| Yes, implement it | Creates what is missing and C1–C5 where approved, in order, reads each back, and names the pipeline to review. |
 | Is the APIC as the NIP says? | After the approved apply, checks Section 8.1 against the APIC's read-back. |
