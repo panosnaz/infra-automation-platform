@@ -2090,6 +2090,7 @@ resource "aci_l3out_bgp_protocol_profile" "this" {
 # EVIDENCE: plan-verified only -- see aci_l3out_path_attachment above. No
 # BGP session can ever establish on this fabric (no switches), so only the
 # configuration half is verifiable here.
+# NOT-SETTABLE[NS-29]: peer_ctrl (BFD, disable connected check) and the peer's other control flags are not set.
 resource "aci_bgp_peer_connectivity_profile" "this" {
   for_each            = local.bgp_peers
   parent_dn           = aci_l3out_path_attachment.this[each.value.interface_key].id

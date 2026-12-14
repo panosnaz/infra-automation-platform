@@ -738,7 +738,8 @@ def create_l3out_interface(request: CreateL3OutInterfaceRequest, *, nautobot: Na
     return {"interface": nautobot.create_l3out_interface(**request.model_dump())}
 
 
-@registry.register(name="create_bgp_peer", domain="cisco_aci", description="Add a BGP peer to an L3Out interface.", schema=CreateBgpPeerRequest)
+@registry.register(name="create_bgp_peer", domain="cisco_aci", description="Add a BGP peer to an L3Out interface.", schema=CreateBgpPeerRequest,
+                   not_settable=("NS-29",))
 def create_bgp_peer(request: CreateBgpPeerRequest, *, nautobot: NautobotClient) -> dict:
     return {"bgp_peer": nautobot.create_bgp_peer(**request.model_dump())}
 

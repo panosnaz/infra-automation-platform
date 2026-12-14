@@ -119,3 +119,10 @@ def test_the_matrix_terraform_column_matches_the_markers():
     for nid in NOT_SETTABLE:
         listed = set(re.findall(r"`(aci_[a-z0-9_]+)`", rows[nid][3]))
         assert listed == marks.get(nid, set()), f"{nid}: matrix lists {sorted(listed)}, main.tf marks {sorted(marks.get(nid, set()))}"
+
+
+def test_every_tool_that_writes_a_bgp_peer_says_bfd_cannot_be_set():
+    """NS-29 (2026-12-14): a peer without BFD falls back to the BGP hold timer; the agent must know before it calls."""
+    for name in ("create_bgp_peer", "create_whole_l3out"):
+        assert "NS-29" in registry.get(name).not_settable, name
+        assert "NS-29" in registry.get(name).client_description(), name

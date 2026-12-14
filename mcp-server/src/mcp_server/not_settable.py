@@ -185,6 +185,12 @@ NOT_SETTABLE: dict[str, Gap] = {
         "Static routes stay up whatever their next hop's reachability (BFD aside); a vPC SVI has only its two side addresses; APIC defaults for OSPF summarization and BGP address-family settings.",
         "Add each as a field or tool when a design needs it, live-verified like the rest.",
     ),
+    "NS-29": Gap(
+        "BFD on a BGP peer (the peer's BFD control), and the peer's other control flags",
+        "No tool, Nautobot field or generator key carries it: create_bgp_peer and create_whole_l3out have no bfd field, the Ansible executor (which owns L3Outs) sends no peer_controls and refuses intent keys it does not know, and aci_bgp_peer_connectivity_profile leaves peer_ctrl unset. The peer's other flags (disable connected check, send community, next-hop self, AS override, private-AS) are not modelled either.",
+        "The peer runs without BFD: a neighbour that fails while its link stays up is noticed only when the BGP hold timer expires (APIC default 180 s, or the bound BGP timers policy); APIC defaults for the other flags.",
+        "A bfd field on create_bgp_peer / create_whole_l3out's peers, carried by the generator, sent by the executor as peer_controls with a read-first clear (as for static-route BFD), Terraform peer_ctrl; live-verified on the lab APIC.",
+    ),
 }
 
 

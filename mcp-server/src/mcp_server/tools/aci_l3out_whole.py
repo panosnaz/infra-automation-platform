@@ -38,6 +38,7 @@ def _clean(value):
         "OSPF interface policies and match rules it names must already be in Nautobot."
     ),
     schema=CreateWholeL3OutRequest,
+    not_settable=("NS-29",),
     evidence="live-verified",
     evidence_note=(
         "Live 2026-11-17 on the lab VM over the real MCP protocol, as the one write of adopt_gui_change: a throwaway L3Out built by hand on the APIC (tenant sales: BGP, one border leaf with a static route, an SVI, one peer with a password, one external EPG providing a contract) was reported by pipeline 174 as one proposal; the call wrote it in one Nautobot write with the peer's password reference; pipeline 175 planned only the owner label on its 11 objects and applied it (faults 26 -> 26, no password sent); removed with delete_tenant_object, pipeline 178 pruned exactly it (faults back to 25). The schema's refusals are unit-tested only."

@@ -1027,6 +1027,7 @@ Two new Custom Fields, declared in the bootstrap and created in the lab before a
 
 * **NS-27** — BFD authentication (the key is a secret and needs a sensitive variable) and multihop BFD.
 * **NS-28** — static-route IP SLA tracking, the shared virtual IP of a vPC SVI, OSPF route summarization, BGP address-family context policies.
+* **NS-29** (declared 2026-12-14) — BFD on a BGP peer, and the peer's other control flags: no field, no executor task, no Terraform `peer_ctrl`. Found while comparing P1's failover options; until it closes, a peer that fails with its link up is noticed only at the BGP hold timer.
 
 ## Endpoint Security Groups and vzAny (2026-10-15) — NS-01 closed
 
@@ -1634,7 +1635,7 @@ switch-off on the APIC (needs a pipeline apply: BFD on, then off).
 
 **Why.** The change owner chose BFD on P1's four static default routes (P1 NIP 1.2, decision D11) after
 comparing it with IP SLA tracking (not settable, NS-28) and eBGP with BFD (BFD on a BGP peer is settable
-nowhere). The routes already exist, and `create_l3out_static_route` refuses an existing route. The only
+nowhere: NS-29, declared 2026-12-14). The routes already exist, and `create_l3out_static_route` refuses an existing route. The only
 other way was delete and re-create, which a NIP change set may not contain (a removal must leave the object
 gone), and which would leave each leaf without its default route for one pipeline.
 
