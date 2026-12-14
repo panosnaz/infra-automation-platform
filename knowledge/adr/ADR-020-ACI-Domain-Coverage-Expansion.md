@@ -969,7 +969,7 @@ The L3Out tools could build the L3Out, its nodes, routed interfaces, BGP peers a
 **14 MCP tools, live-verified:**
 
 * Tenant policies: `create_bfd_interface_policy`, `create_bgp_timers_policy`, `create_bgp_best_path_policy`, `create_bgp_route_summarization_policy`, `create_ospf_timers_policy`, `create_route_tag_policy`.
-* Per node: `create_l3out_static_route` / `delete_l3out_static_route` (next hops, optional BFD) and `create_l3out_loopback` / `delete_l3out_loopback`.
+* Per node: `create_l3out_static_route` / `delete_l3out_static_route` (next hops, optional BFD; since 2026-12-14 `update_l3out_static_route` changes BFD, preference or description in place) and `create_l3out_loopback` / `delete_l3out_loopback`.
 * Per interface profile: `create_l3out_vpc_svi` / `delete_l3out_vpc_svi` (side A/B addresses).
 * References: `set_l3out_bgp_policies` (BGP timers + best path on the L3Out's BGP protocol profile) and `set_external_subnet_route_summarization`.
 * Existing tools extended: `update_vrf` takes the VRF-wide BGP timers, OSPF timers and route tag; `bind_l3out_interface_profile_policies` takes BFD; `delete_tenant_object` takes the six policy kinds, each refused while a VRF, L3Out, interface profile or subnet uses it.
@@ -1630,6 +1630,24 @@ against the lab APIC: rendered on the real answer for `MP_INET_L3Out`'s four rou
 template omits the field, so the next `sales` pipeline plans as before. **Not live-verified:** an actual
 switch-off on the APIC (needs a pipeline apply: BFD on, then off).
 
+## `update_l3out_static_route`: BFD on an existing route in place (2026-12-14)
+
+**Why.** The change owner chose BFD on P1's four static default routes (P1 NIP 1.2, decision D11) after
+comparing it with IP SLA tracking (not settable, NS-28) and eBGP with BFD (BFD on a BGP peer is settable
+nowhere). The routes already exist, and `create_l3out_static_route` refuses an existing route. The only
+other way was delete and re-create, which a NIP change set may not contain (a removal must leave the object
+gone), and which would leave each leaf without its default route for one pipeline.
+
+**What.** `update_l3out_static_route(tenant, l3out, node_profile, node_id, prefix, bfd?, preference?,
+description?)`: only the fields given change, the next hops stay. BFD off and an empty description are
+stored as no key, as a route created without them. Refused: nothing to change, an unknown route or node,
+next hops (`extra="forbid"`), preference outside 1-255. Declares NS-28 (no IP SLA tracking). Switching BFD
+off reaches the APIC since the executor fix above. P1 NIP 1.2 uses it as C5, one call per leaf, with a
+`verify_on_apic` row per route (`rtCtrl: bfd`).
+
+**Evidence:** unit-tested (schema, dispatch, client). Not yet called over the real MCP protocol: the VM's
+mcp-server does not have it until it is rebuilt.
+
 ## The pre-apply backup stops on every APIC `fail-*` state (2026-12-08)
 
 Pipeline 401's apply was refused twice by the pre-apply backup: the APIC's configuration database failed ("Begin Transaction Failed on MitStore"), and its export job ended `fail-no-data` ("No configuration was exported") within a second. `apic_backup.py` recognised only `success`, `fail`, `failed` and `partial-success` as final, so the second attempt polled for the full 600 s until the APIC session expired and logged "Token timeout" instead of the reason. Every `fail-*` state now ends the wait at once with the APIC's own message (unit test, three states). Fail-closed behaviour is unchanged: no backup, no apply.
@@ -1707,7 +1725,7 @@ The catalogue had drifted badly out of sync with the code: this ADR and the stat
 cd mcp-server && PYTHONPATH=src python -c "import mcp_server.tools.aci, mcp_server.tools.evpn, mcp_server.tools.generic; from mcp_server.tools.registry import registry; print(len(registry.catalogue()))"
 ```
 
-**158 tools: 153 `cisco_aci`, 3 `vxlan_evpn`, 2 generic** (156 until 2026-12-07, when `update_vlan_pool` and `update_l4l7_logical_interface` were added; 155 until 2026-12-03, when `update_pbr_policy` was added; 153 until 2026-11-30, when `create_vpc_domain_policy` and `update_vpc_domain_policy` were added; 152 until 2026-11-27, when `update_l4l7_device` was added; 151 until 2026-11-23, when `update_contract` was added; 150 until 2026-11-20, when `get_apic_readback` was added; 149 until 2026-11-17, when `create_whole_l3out` was added; 146 until later on 2026-11-13, when `delete_filter_entry`, `delete_contract_subject` and `remove_external_epg_subnet` were added; 145 until `start_pipeline` was added the same day; 143 until 2026-11-12, when the two approved-adoption tools were added; 65 until 2026-10-12; 76 after the lifecycle tools; 88 after port-channel / vPC / management; 107 after the fabric-wide policies; 111 after the BGP route reflector policy; 121 after ESG / vzAny; 135 after L3Out depth; 137 after the diagnosis reads; 138 after `get_plan_changes`; 141 after CDP / LLDP). Grouped by the phase that introduced them:
+**159 tools: 154 `cisco_aci`, 3 `vxlan_evpn`, 2 generic** (158 until 2026-12-14, when `update_l3out_static_route` was added; 156 until 2026-12-07, when `update_vlan_pool` and `update_l4l7_logical_interface` were added; 155 until 2026-12-03, when `update_pbr_policy` was added; 153 until 2026-11-30, when `create_vpc_domain_policy` and `update_vpc_domain_policy` were added; 152 until 2026-11-27, when `update_l4l7_device` was added; 151 until 2026-11-23, when `update_contract` was added; 150 until 2026-11-20, when `get_apic_readback` was added; 149 until 2026-11-17, when `create_whole_l3out` was added; 146 until later on 2026-11-13, when `delete_filter_entry`, `delete_contract_subject` and `remove_external_epg_subnet` were added; 145 until `start_pipeline` was added the same day; 143 until 2026-11-12, when the two approved-adoption tools were added; 65 until 2026-10-12; 76 after the lifecycle tools; 88 after port-channel / vPC / management; 107 after the fabric-wide policies; 111 after the BGP route reflector policy; 121 after ESG / vzAny; 135 after L3Out depth; 137 after the diagnosis reads; 138 after `get_plan_changes`; 141 after CDP / LLDP). Grouped by the phase that introduced them:
 
 | Group | Tools |
 |---|---|
@@ -1731,7 +1749,7 @@ cd mcp-server && PYTHONPATH=src python -c "import mcp_server.tools.aci, mcp_serv
 | CDP / LLDP interface policies (2026-10-30) | `create_cdp_interface_policy`, `create_lldp_interface_policy`, `update_leaf_interface_policy_group` |
 | Bridge-domain subnets (2026-10-30) | `add_bridge_domain_subnet`, `remove_bridge_domain_subnet` (see the Bridge-domain subnet tools section) |
 | Approved adoption of hand-made APIC changes (2026-11-12, [ADR-023](ADR-023-Config-Ownership-Per-ACI-Class.md)) | `list_gui_changes` (read-only: the pipeline's report of what was added, changed or deleted on the APIC by hand), `adopt_gui_change` (writes ONE approved difference into Nautobot through an existing typed tool; needs the approver's name), `start_pipeline` (2026-11-13: starts the pipeline through the Nautobot webhook's trigger after a named person confirmed; cannot approve or apply), `create_whole_l3out` (2026-11-17: one whole L3Out in one Nautobot write, the adoption of a hand-made L3Out; a BGP peer may carry `password_ref`, a Vault reference, never the password) |
-| L3Out depth (2026-10-16) | `create_bfd_interface_policy`, `create_bgp_timers_policy`, `create_bgp_best_path_policy`, `create_bgp_route_summarization_policy`, `create_ospf_timers_policy`, `create_route_tag_policy`, `create_l3out_static_route`, `delete_l3out_static_route`, `create_l3out_loopback`, `delete_l3out_loopback`, `create_l3out_vpc_svi`, `delete_l3out_vpc_svi`, `set_l3out_bgp_policies`, `set_external_subnet_route_summarization` |
+| L3Out depth (2026-10-16) | `create_bfd_interface_policy`, `create_bgp_timers_policy`, `create_bgp_best_path_policy`, `create_bgp_route_summarization_policy`, `create_ospf_timers_policy`, `create_route_tag_policy`, `create_l3out_static_route`, `delete_l3out_static_route`, `update_l3out_static_route` (2026-12-14), `create_l3out_loopback`, `delete_l3out_loopback`, `create_l3out_vpc_svi`, `delete_l3out_vpc_svi`, `set_l3out_bgp_policies`, `set_external_subnet_route_summarization` |
 | Endpoint Security Groups / vzAny (2026-10-15) | `create_esg`, `update_esg`, `create_esg_epg_selector`, `create_esg_ip_subnet_selector`, `create_esg_tag_selector`, `delete_esg_selector`, `bind_esg_contract`, `unbind_esg_contract`, `bind_vzany_contract`, `unbind_vzany_contract` |
 | BGP route reflector policy / pod assignment (2026-10-14) | `set_bgp_route_reflector_policy`, `create_bgp_route_reflector_node`, `delete_bgp_route_reflector_node`, `assign_pod_policy_group` |
 | Fabric-wide policies (2026-10-13) | `set_ntp_policy`, `create_ntp_server`, `update_ntp_server`, `delete_ntp_server`, `create_dns_server`, `update_dns_server`, `delete_dns_server`, `create_dns_domain`, `update_dns_domain`, `delete_dns_domain`, `set_snmp_policy`, `create_snmp_community`, `delete_snmp_community`, `set_coop_policy`, `set_isis_policy`, `set_fault_lifecycle_policy`, `set_syslog_message_policy`, `set_syslog_rate_limit`, `reset_fabric_policy` |

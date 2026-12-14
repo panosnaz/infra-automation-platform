@@ -291,6 +291,9 @@ def test_live_verified_tools_match_the_documented_count():
 
     Live 129 -> 130, unit-tested 29 -> 28 on 2026-12-08: create_contract_subject,
     called over the real MCP protocol when it gained service_graph (pipeline 400).
+
+    158 -> 159 and unit-tested 28 -> 29 on 2026-12-14: update_l3out_static_route,
+    BFD on an existing static route in place (P1 1.2); not yet called live.
     """
     import mcp_server.tools.aci  # noqa: F401
     import mcp_server.tools.evpn  # noqa: F401
@@ -298,8 +301,8 @@ def test_live_verified_tools_match_the_documented_count():
     from mcp_server.tools.registry import registry
 
     assert len(registry.by_evidence("live-verified")) == 130
-    assert len(registry.by_evidence("unit-tested")) == 28
-    assert len(registry.catalogue()) == 158
+    assert len(registry.by_evidence("unit-tested")) == 29
+    assert len(registry.catalogue()) == 159
 
 
 def test_live_verified_tools_carry_a_note_saying_how():

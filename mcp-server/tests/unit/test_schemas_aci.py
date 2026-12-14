@@ -2260,6 +2260,7 @@ from mcp_server.schemas.aci_l3out_depth import (  # noqa: E402
     L3OutLoopbackRequest,
     SetExternalSubnetRouteSummarizationRequest,
     SetL3OutBgpPoliciesRequest,
+    UpdateL3OutStaticRouteRequest,
 )
 
 
@@ -2318,6 +2319,21 @@ def test_vpc_svi_request_rules(change, message):
         CreateL3OutVpcSviRequest(**{**base, **change})
     DeleteL3OutVpcSviRequest(tenant="t", l3out="o", node_profile="np", interface_profile="ifp",
                              node_id=101, node_id2=102, policy_group="vpc-ipg")
+
+def test_update_static_route_needs_something_to_change():
+    """2026-12-14: BFD on an existing route without deleting it (P1 1.2)."""
+    base = dict(tenant="t", l3out="o", node_profile="np", node_id=101, prefix="0.0.0.0/0")
+    assert UpdateL3OutStaticRouteRequest(**base, bfd=True).bfd is True
+    assert UpdateL3OutStaticRouteRequest(**base, bfd=False).bfd is False
+    assert UpdateL3OutStaticRouteRequest(**base, description="").description == ""
+    with pytest.raises(ValidationError, match="nothing to update"):
+        UpdateL3OutStaticRouteRequest(**base)
+    with pytest.raises(ValidationError, match="host bits"):
+        UpdateL3OutStaticRouteRequest(**{**base, "prefix": "10.9.100.1/24"}, bfd=True)
+    with pytest.raises(ValidationError):
+        UpdateL3OutStaticRouteRequest(**base, preference=0)
+    with pytest.raises(ValidationError):
+        UpdateL3OutStaticRouteRequest(**base, bfd=True, next_hops=[{"ip": "10.0.0.1"}])  # next hops are not this tool's
 
 
 def test_reference_setters():

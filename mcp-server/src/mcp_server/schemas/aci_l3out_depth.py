@@ -10,7 +10,7 @@ from __future__ import annotations
 import ipaddress
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from mcp_server.schemas.aci import _validate_aci_name
 from mcp_server.schemas.aci_fabric import _require_a_change
@@ -120,6 +120,29 @@ class CreateL3OutStaticRouteRequest(_L3OutNode):
             return str(ipaddress.ip_network(v, strict=True))
         except ValueError as exc:
             raise ValueError(f"'{v}' is not a valid prefix (host bits must be zero): {exc}") from exc
+
+
+class UpdateL3OutStaticRouteRequest(_L3OutNode):
+    """Change an existing static route in place (2026-12-14). Next hops are not this tool's: they stay as they are."""
+    model_config = ConfigDict(extra="forbid")
+
+    prefix: str = Field(description="Prefix of the existing static route, as stored, e.g. '0.0.0.0/0'.")
+    preference: int | None = Field(default=None, ge=1, le=255, description="New route preference (distance). Unset: unchanged.")
+    bfd: bool | None = Field(default=None, description="true: track the next hops with BFD; false: stop. Unset: unchanged.")
+    description: str | None = Field(default=None, description="New description; an empty string removes it. Unset: unchanged.")
+
+    @field_validator("prefix")
+    @classmethod
+    def _prefix(cls, v: str) -> str:
+        try:
+            return str(ipaddress.ip_network(v, strict=True))
+        except ValueError as exc:
+            raise ValueError(f"'{v}' is not a valid prefix (host bits must be zero): {exc}") from exc
+
+    @model_validator(mode="after")
+    def _something_changes(self):
+        _require_a_change(self, {"tenant", "l3out", "node_profile", "node_id", "prefix"})
+        return self
 
 
 class DeleteL3OutStaticRouteRequest(_L3OutNode):

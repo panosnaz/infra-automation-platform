@@ -187,6 +187,29 @@ class L3OutDepthMixin:
             node["static_routes"] = routes + [entry]
             return self._save(tenant_obj, fields, tenant, {"l3out": l3out, "node_id": node_id, "static_route": entry})
 
+    def update_l3out_static_route(self, tenant, l3out, node_profile, node_id, prefix, preference=None,
+                                  bfd=None, description=None) -> dict:
+        """Only what is given changes; next hops stay. BFD off and an empty description are stored as no key,
+        as create_l3out_static_route stores a route without them."""
+        with _nautobot_errors(f"static route {prefix}"):
+            tenant_obj, fields, out = self._l3out_state(tenant, l3out)
+            node = self._node(self._node_profile(out, node_profile), node_id)
+            routes = node.get("static_routes") or []
+            route = next((r for r in routes if r.get("prefix") == prefix), None)
+            if route is None:
+                raise NautobotError(f"no static route {prefix} on node {node_id} (known: {_known(routes, 'prefix')})")
+            if preference is not None:
+                route["preference"] = preference
+            if bfd is True:
+                route["bfd"] = True
+            elif bfd is False:
+                route.pop("bfd", None)
+            if description:
+                route["description"] = description
+            elif description == "":
+                route.pop("description", None)
+            return self._save(tenant_obj, fields, tenant, {"l3out": l3out, "node_id": node_id, "static_route": dict(route)})
+
     def delete_l3out_static_route(self, tenant, l3out, node_profile, node_id, prefix) -> dict:
         with _nautobot_errors(f"static route {prefix}"):
             tenant_obj, fields, out = self._l3out_state(tenant, l3out)

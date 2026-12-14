@@ -95,6 +95,24 @@ def test_static_routes_create_and_delete(lab):
         lab.client.delete_l3out_static_route(T, "bgp-out", "np", 101, "10.9.100.0/24")
 
 
+
+def test_static_route_update_changes_only_what_is_given(lab):
+    """2026-12-14: BFD on and off on an existing route, next hops untouched (P1 1.2)."""
+    lab.client.create_l3out_static_route(T, "bgp-out", "np", 101, "0.0.0.0/0", next_hops=[{"ip": "10.0.40.2"}],
+                                         description="to INET-RTR-1")
+    lab.client.update_l3out_static_route(T, "bgp-out", "np", 101, "0.0.0.0/0", bfd=True)
+    assert _node(lab)["static_routes"] == [{"prefix": "0.0.0.0/0", "description": "to INET-RTR-1", "bfd": True,
+                                            "next_hops": [{"ip": "10.0.40.2"}]}]
+    lab.client.update_l3out_static_route(T, "bgp-out", "np", 101, "0.0.0.0/0", bfd=False, preference=5)
+    assert _node(lab)["static_routes"] == [{"prefix": "0.0.0.0/0", "description": "to INET-RTR-1", "preference": 5,
+                                            "next_hops": [{"ip": "10.0.40.2"}]}]  # bfd off = no key, as created
+    lab.client.update_l3out_static_route(T, "bgp-out", "np", 101, "0.0.0.0/0", description="")
+    assert "description" not in _node(lab)["static_routes"][0]
+    with pytest.raises(NautobotError, match="no static route 10.9.9.0/24 on node 101 .*known: 0.0.0.0/0"):
+        lab.client.update_l3out_static_route(T, "bgp-out", "np", 101, "10.9.9.0/24", bfd=True)
+    with pytest.raises(NautobotError, match="no static route 0.0.0.0/0 on node 102"):
+        lab.client.update_l3out_static_route(T, "bgp-out", "np", 102, "0.0.0.0/0", bfd=True)
+
 def test_loopbacks_create_and_delete(lab):
     lab.client.create_l3out_loopback(T, "bgp-out", "np", 102, "10.9.254.2")
     assert _node(lab, 102)["loopbacks"] == [{"ip": "10.9.254.2"}]

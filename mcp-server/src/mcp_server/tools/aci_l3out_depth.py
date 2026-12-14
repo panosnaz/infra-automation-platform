@@ -25,6 +25,7 @@ from mcp_server.schemas.aci_l3out_depth import (
     L3OutLoopbackRequest,
     SetExternalSubnetRouteSummarizationRequest,
     SetL3OutBgpPoliciesRequest,
+    UpdateL3OutStaticRouteRequest,
 )
 from mcp_server.tools.registry import registry
 
@@ -102,6 +103,17 @@ def create_route_tag_policy(request: CreateRouteTagPolicyRequest, *, nautobot: N
            "BFD tracking.", not_settable=("NS-28",))
 def create_l3out_static_route(request: CreateL3OutStaticRouteRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.create_l3out_static_route(**_fields(request))
+
+
+# Registered on its own: the helper above claims the 2026-10-16 live run, which did not include this tool.
+@registry.register(
+    name="update_l3out_static_route", domain="cisco_aci", schema=UpdateL3OutStaticRouteRequest,
+    description="Change an existing static route on a border leaf of an L3Out in place: BFD on or off, preference, "
+                "description. Only the fields given change; the next hops stay as they are. Use it instead of "
+                "deleting and re-creating a route, which leaves the default route missing in between.",
+    not_settable=("NS-28",))
+def update_l3out_static_route(request: UpdateL3OutStaticRouteRequest, *, nautobot: NautobotClient) -> dict:
+    return nautobot.update_l3out_static_route(**_fields(request))
 
 
 @_register("delete_l3out_static_route", DeleteL3OutStaticRouteRequest, "Remove a static route from a border leaf of an L3Out.")

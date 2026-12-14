@@ -2314,6 +2314,7 @@ from mcp_server.schemas.aci_l3out_depth import (  # noqa: E402
     L3OutLoopbackRequest,
     SetExternalSubnetRouteSummarizationRequest,
     SetL3OutBgpPoliciesRequest,
+    UpdateL3OutStaticRouteRequest,
 )
 from mcp_server.tools.aci_l3out_depth import (  # noqa: E402
     create_bfd_interface_policy,
@@ -2330,6 +2331,7 @@ from mcp_server.tools.aci_l3out_depth import (  # noqa: E402
     delete_l3out_vpc_svi,
     set_external_subnet_route_summarization,
     set_l3out_bgp_policies,
+    update_l3out_static_route,
 )
 
 _NODE = dict(tenant="t", l3out="o", node_profile="np", node_id=101)
@@ -2360,6 +2362,8 @@ _VPC = dict(tenant="t", l3out="o", node_profile="np", interface_profile="ifp", n
                                    "preference": None, "bfd": None, "description": None}),
     (delete_l3out_static_route, DeleteL3OutStaticRouteRequest(**_NODE, prefix="10.9.0.0/16"),
      "delete_l3out_static_route", {**_NODE, "prefix": "10.9.0.0/16"}),
+    (update_l3out_static_route, UpdateL3OutStaticRouteRequest(**_NODE, prefix="0.0.0.0/0", bfd=True),
+     "update_l3out_static_route", {**_NODE, "prefix": "0.0.0.0/0", "preference": None, "bfd": True, "description": None}),
     (create_l3out_loopback, L3OutLoopbackRequest(**_NODE, ip="10.9.254.1"), "create_l3out_loopback", {**_NODE, "ip": "10.9.254.1"}),
     (delete_l3out_loopback, L3OutLoopbackRequest(**_NODE, ip="10.9.254.1"), "delete_l3out_loopback", {**_NODE, "ip": "10.9.254.1"}),
     (create_l3out_vpc_svi, CreateL3OutVpcSviRequest(**_VPC, vlan=9, side_a_ip="10.9.2.2/24", side_b_ip="10.9.2.3/24"),
