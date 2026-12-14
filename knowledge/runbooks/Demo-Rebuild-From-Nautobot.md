@@ -47,6 +47,7 @@ original hand-run demo of 2026-09-17, kept for a laptop rehearsal.
 |---|---|---|---|
 | 2026-12-03 | Restored after its configuration database failed (pipeline 356 stopped at the backup) | 357 / child 358 | 67 added; 170/170 objects read back; all three NIPs verified; graph `applied` |
 | 2026-12-08 | Restarted after the same database error (pipeline 401: backup `fail-no-data`) | 407 / child 408 | 67 added, 4 changed, 0 destroyed; 96 Ansible writes, 0 deletes; faults `clean`; NIPs 13/13, 17/17, 23/23; graph `applied` on VLANs 200/201 |
+| 2026-12-14 | Restarted after the same database failure (pipeline 556: export stuck at step 1/39) | 560 / child 561 | 144 added, 4 changed (switch registrations), 0 destroyed; 177 Ansible writes, 0 deletes; passphrase re-armed by the backup step; 328/328 objects read back; `verify_apic_faults` failed on 25 new faults, all on the absent pod 2 (F1298, F0699, F1299, F0749); every NIP row OK except Base's Leaf201-202_vPC (F0749) and the superseded FW_Virtual; P1 1.2's C5: `rtCtrl=bfd` on all four static default routes; three graph instances `applied`, no device config issues |
 
 **If the pre-apply backup fails with "Begin Transaction Failed on MitStore" or `fail-no-data`** ("No
 configuration was exported"), the APIC's own configuration database is failing: the platform will not apply

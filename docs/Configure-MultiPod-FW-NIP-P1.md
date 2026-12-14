@@ -145,7 +145,7 @@ As in the base's Section 4.3. **Shared with the PBR lab and Model A1**, created 
 | 0.9 | 12 December 2026 | Draft; D3–D7 in Section 4.1 proposed. | Not deployed |
 | 1.0 | 12 December 2026 | D3–D7 confirmed by the change owner. | Pipeline 532: stopped at the APIC (MP_PERIM_PBR's description held an apostrophe, which the APIC refuses); the rest of Terraform's part created, Ansible's not run |
 | 1.1 | 12 December 2026 | Change set: MP_PERIM_PBR's description without the apostrophe. | Pipeline 535 (with 532's objects); verified 22/22 rows; 12 faults, all pod 2 |
-| 1.2 | 14 December 2026 | D11: BFD on the four static default routes (Step 20; C5 where 1.1 is deployed). Section 7: cancel the older gates before approving the newest. | Not deployed yet |
+| 1.2 | 14 December 2026 | D11: BFD on the four static default routes (Step 20; C5 where 1.1 is deployed). Section 7: cancel the older gates before approving the newest. | Deployed 14 December 2026 by pipeline 560 / child 561 (a full rebuild after an APIC restart): C5 verified, `rtCtrl=bfd` on all four routes |
 
 ## 5  Implementation rules
 
