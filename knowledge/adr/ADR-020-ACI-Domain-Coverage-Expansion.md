@@ -1645,8 +1645,10 @@ next hops (`extra="forbid"`), preference outside 1-255. Declares NS-28 (no IP SL
 off reaches the APIC since the executor fix above. P1 NIP 1.2 uses it as C5, one call per leaf, with a
 `verify_on_apic` row per route (`rtCtrl: bfd`).
 
-**Evidence:** unit-tested (schema, dispatch, client). Not yet called over the real MCP protocol: the VM's
-mcp-server does not have it until it is rebuilt.
+**Evidence:** live-verified (2026-12-14). Called over the real MCP protocol on the lab VM as C5: BFD on the
+four routes, each read back from Nautobot with its next hops unchanged; pipeline 556 planned only those four
+Ansible writes (Terraform 0/0/0) but failed closed at the backup; the rebuild pipeline 561 applied them and the
+APIC holds `rtCtrl=bfd` on all four. The refusals, BFD off, preference and description are unit-tested only.
 
 ## The pre-apply backup also stops on an export stuck on one step (2026-12-14)
 

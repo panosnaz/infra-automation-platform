@@ -105,13 +105,15 @@ def create_l3out_static_route(request: CreateL3OutStaticRouteRequest, *, nautobo
     return nautobot.create_l3out_static_route(**_fields(request))
 
 
-# Registered on its own: the helper above claims the 2026-10-16 live run, which did not include this tool.
+# Registered on its own: the helper above claims the 2026-10-16 live run, which did not include this tool;
+# this one has its own live run (2026-12-14).
 @registry.register(
     name="update_l3out_static_route", domain="cisco_aci", schema=UpdateL3OutStaticRouteRequest,
     description="Change an existing static route on a border leaf of an L3Out in place: BFD on or off, preference, "
                 "description. Only the fields given change; the next hops stay as they are. Use it instead of "
                 "deleting and re-creating a route, which leaves the default route missing in between.",
-    not_settable=("NS-28",))
+    not_settable=("NS-28",), evidence="live-verified",
+    evidence_note="2026-12-14, over the real MCP protocol on the lab VM: P1 NIP 1.2's C5 turned BFD on for MP_INET_L3Out's four 0.0.0.0/0 routes (nodes 101, 102, 201, 202), each read back from Nautobot with next hops unchanged; pipeline 556 planned only those four Ansible writes (TF 0/0/0); applied by pipeline 561, the APIC holds rtCtrl=bfd on all four. Refusals and BFD off: unit-tested only.")
 def update_l3out_static_route(request: UpdateL3OutStaticRouteRequest, *, nautobot: NautobotClient) -> dict:
     return nautobot.update_l3out_static_route(**_fields(request))
 

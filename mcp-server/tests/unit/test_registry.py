@@ -294,14 +294,17 @@ def test_live_verified_tools_match_the_documented_count():
 
     158 -> 159 and unit-tested 28 -> 29 on 2026-12-14: update_l3out_static_route,
     BFD on an existing static route in place (P1 1.2); not yet called live.
+
+    Live 130 -> 131, unit-tested 29 -> 28 the same day: update_l3out_static_route,
+    called over the real MCP protocol as P1 1.2's C5 and applied by pipeline 561.
     """
     import mcp_server.tools.aci  # noqa: F401
     import mcp_server.tools.evpn  # noqa: F401
     import mcp_server.tools.generic  # noqa: F401
     from mcp_server.tools.registry import registry
 
-    assert len(registry.by_evidence("live-verified")) == 130
-    assert len(registry.by_evidence("unit-tested")) == 29
+    assert len(registry.by_evidence("live-verified")) == 131
+    assert len(registry.by_evidence("unit-tested")) == 28
     assert len(registry.catalogue()) == 159
 
 
