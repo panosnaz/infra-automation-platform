@@ -170,6 +170,48 @@
       loop: "{{ ospf_policy_set }}"
       loop_control: { label: "{{ item.tenant }}/{{ item.policy }}" }
 
+    # A read, so it runs in the dry run too: the echo task below compares against it.
+    - name: BFD interface policies, as they are on the APIC now
+      cisco.aci.aci_interface_policy_bfd:
+        tenant: "{{ item.tenant }}"
+        name: "{{ item.policy }}"
+        state: query
+      check_mode: false
+      loop: "{{ bfd_policy_set }}"
+      loop_control: { label: "{{ item.tenant }}/{{ item.policy }}" }
+      register: bfd_policy_before
+
+    - name: BFD interface policies (add or change)
+      cisco.aci.aci_interface_policy_bfd:
+        tenant: "{{ item.tenant }}"
+        name: "{{ item.policy }}"
+        description: "{{ item.description | default(omit) }}"
+        admin_state: "{{ item.admin_state | default(omit) }}"
+        detection_multiplier: "{{ item.detection_multiplier | default(omit) }}"
+        min_receive_interval: "{{ item.min_receive_interval | default(omit) }}"
+        min_transmit_interval: "{{ item.min_transmit_interval | default(omit) }}"
+        state: present
+      loop: "{{ bfd_policy_set }}"
+      loop_control: { label: "{{ item.tenant }}/{{ item.policy }}" }
+
+    # cisco.aci 3.0.0's BFD policy module has no echo settings, so they go through aci_rest. aci_rest
+    # reports a change on every dry run, hence only where the APIC lacks the policy or holds other
+    # values. Known gap: a hand-made echo change is restored by the next run but not listed by drift.py
+    # (aci_rest returns no "previous").
+    - name: BFD interface policy echo settings (change)
+      cisco.aci.aci_rest:
+        path: "/api/mo/uni/tn-{{ item.tenant }}/bfdIfPol-{{ item.policy }}.json"
+        method: post
+        content:
+          bfdIfPol:
+            attributes: "{{ item.echo }}"
+      when: >-
+        item.echo is defined and
+        (bfd_policy_before.results[bfd_idx].current | default([]) | map(attribute='bfdIfPol.attributes')
+         | first | default({}) | dictsort | selectattr('0', 'in', item.echo) | list) != (item.echo | dictsort)
+      loop: "{{ bfd_policy_set }}"
+      loop_control: { label: "{{ item.tenant }}/{{ item.policy }}", index_var: bfd_idx }
+
     - name: Bridge domain subnets (add)
       cisco.aci.aci_bd_subnet:
         tenant: "{{ item.tenant }}"
@@ -399,6 +441,18 @@
         state: present
       loop: "{{ ospfif_set }}"
       loop_control: { label: "{{ item.l3out }}/{{ item.node_profile }}/{{ item.interface_profile }}" }
+
+    # The policy by name: the APIC resolves it in the tenant, then in common (yaml_delta checks which).
+    - name: L3Out BFD interface profiles (add or change)
+      cisco.aci.aci_l3out_bfd_interface_profile:
+        tenant: "{{ item.tenant }}"
+        l3out: "{{ item.l3out }}"
+        l3out_logical_node_profile: "{{ item.node_profile }}"
+        l3out_logical_interface_profile: "{{ item.interface_profile }}"
+        bfd_interface_policy: "{{ item.policy }}"
+        state: present
+      loop: "{{ bfdif_set }}"
+      loop_control: { label: "{{ item.l3out }}/{{ item.node_profile }}/{{ item.interface_profile }} {{ item.policy }}" }
 
     - name: External EPG contract bindings (add)
       cisco.aci.aci_l3out_extepg_to_contract:

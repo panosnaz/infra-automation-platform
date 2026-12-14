@@ -14,7 +14,8 @@ selectors and port blocks, and switch profiles with their selectors and interfac
 Filter entries may also carry one TCP flag, an ICMP type, an ARP opcode and source ports; and
 external EPGs may gain or lose contract bindings. L3Outs: a whole L3Out (BGP, OSPF or neither),
 external EPGs, node profiles, nodes, interface profiles, port interfaces, the OSPF area, the
-per-interface OSPF policy, route control profiles with contexts, and tenant match rules. Anything else that differs is listed as
+per-interface OSPF policy, route control profiles with contexts, and tenant match rules. Since 2026-12-14
+also BFD interface policies and the BFD policy of an L3Out interface profile. Anything else that differs is listed as
 unsupported and the script exits 3 without writing OUT, so this lane never silently skips part
 of a change. Exit 0: delta written (possibly empty). Exit 1: bad input.
 
@@ -23,6 +24,7 @@ Evaluation prototype on branch eval/day2-ansible; not platform code.
 from __future__ import annotations
 
 import copy
+import re
 import sys
 
 import yaml
@@ -38,7 +40,7 @@ KINDS = ("bd_update", "bd_subnet_add", "bd_subnet_remove", "epg_add", "epg_remov
          "filter_set", "filter_remove", "filter_entry_set", "filter_entry_remove",
          "ct_set", "ct_remove", "subject_set", "subject_remove",
          "subject_filter_add", "subject_filter_remove",
-         "ospf_policy_set", "ospf_policy_remove",
+         "ospf_policy_set", "ospf_policy_remove", "bfd_policy_set", "bfd_policy_remove",
          "static_route_set", "static_route_remove", "static_nh_set", "static_nh_remove",
          "extsubnet_set", "extsubnet_remove", "bgp_peer_set", "bgp_peer_remove",
          # Batch 3: access policies. These belong to the fabric, not to a tenant.
@@ -57,7 +59,8 @@ KINDS = ("bd_update", "bd_subnet_add", "bd_subnet_remove", "epg_add", "epg_remov
          "match_rule_set", "match_rule_remove", "match_prefix_set", "match_prefix_remove",
          "l3out_set", "l3out_remove", "rcp_set", "rcp_remove", "rctx_set", "rctx_remove",
          "extepg_set", "extepg_remove", "np_set", "np_remove", "node_set", "node_remove",
-         "ifp_set", "ifp_remove", "intf_set", "intf_remove", "ospfif_set", "ospfif_remove")
+         "ifp_set", "ifp_remove", "intf_set", "intf_remove", "ospfif_set", "ospfif_remove",
+         "bfdif_set", "bfdif_remove")
 
 # Keys each object may carry for this lane to handle it. Anything else refuses the whole change.
 ENTRY_KEYS = {"name", "description", "ether_type", "ip_protocol", "dest_from_port", "dest_to_port",
@@ -107,6 +110,14 @@ EXTSUBNET_KEYS = {"ip", "scope", "aggregate"}
 PEER_KEYS = {"ip", "remote_as", "local_as", "admin_state", "ttl", "weight", "allowed_self_as_count",
              "interface_key", "password_ref"}
 OSPF_NETWORK_TYPE = {"point-to-point": "p2p", "broadcast": "bcast"}
+BFD_POLICY_KEYS = {"name", "description", "admin_state", "detect_multiplier", "min_rx_interval", "min_tx_interval",
+                   "echo_admin_state", "echo_rx_interval"}
+# YAML key -> (cisco.aci 3.0.0 parameter of aci_interface_policy_bfd, the largest value that module accepts).
+# Its checks are range(1, 50) and range(50, 999), so the APIC's maxima 50 and 999 fail there.
+BFD_MODULE_PARAMS = {"admin_state": ("admin_state", None), "detect_multiplier": ("detection_multiplier", 49),
+                     "min_rx_interval": ("min_receive_interval", 998), "min_tx_interval": ("min_transmit_interval", 998)}
+# The module has no echo settings: apply.yml sends these APIC attributes with aci_rest, only where they differ.
+BFD_ECHO_ATTRS = {"echo_admin_state": "echoAdminSt", "echo_rx_interval": "echoRxIntvl"}
 
 
 def _diff(old: dict, new: dict):
@@ -193,6 +204,48 @@ def ospf_policies(delta, unsupported, tn, o, n):
             **{k: p[k] for k in ("description", "hello_interval", "dead_interval", "cost", "priority") if k in p}})
     for name in rem:
         delta["ospf_policy_remove"].append({"tenant": tn, "policy": name})
+
+
+def bfd_policies(delta, unsupported, tn, o, n):
+    op, np_ = by_name(o.get("bfd_interface_policies")), by_name(n.get("bfd_interface_policies"))
+    add, chg, rem = _diff(op, np_)
+    for name in add + chg:
+        p = np_[name]
+        label = f"{tn}/BFD interface policy {name}"
+        _check_keys(unsupported, label, p, BFD_POLICY_KEYS)
+        item = {"tenant": tn, "policy": name, "new": name in add,
+                **({"description": p["description"]} if "description" in p else {})}
+        for key, (param, top) in BFD_MODULE_PARAMS.items():
+            if p.get(key) is None:
+                continue
+            if top is not None and isinstance(p[key], int) and p[key] > top:
+                unsupported.append(f"{label}: {key} {p[key]} (cisco.aci 3.0.0 accepts at most {top})")
+            item[param] = p[key]
+        echo = {attr: str(p[key]) for key, attr in BFD_ECHO_ATTRS.items() if p.get(key) is not None}
+        if echo:
+            item["echo"] = {"name": name, **echo}
+        delta["bfd_policy_set"].append(item)
+    for name in rem:
+        delta["bfd_policy_remove"].append({"tenant": tn, "policy": name})
+
+
+def _bfd_policy_name(ref, tn, declared):
+    """(name the binding sends, problem). The module relates by name, which the APIC resolves in the
+    tenant first and in common second, so a DN is accepted only where the name resolves to it."""
+    ref = str(ref)
+    if not ref.startswith("uni/"):
+        return ref, None if ref in declared else f"BFD interface policy {ref} is not declared in the tenant"
+    m = re.fullmatch(r"uni/tn-([^/]+)/bfdIfPol-([^/]+)", ref)
+    if not m:
+        return None, f"{ref} is not a BFD interface policy DN"
+    owner, name = m.groups()
+    if owner == tn:
+        return name, None if name in declared else f"BFD interface policy {name} is not declared in the tenant"
+    if owner != "common":
+        return None, f"{ref} is in another tenant (the binding names a policy, resolved in {tn} or common only)"
+    if name in declared:
+        return None, f"{ref}: the tenant declares a policy of the same name, which the APIC would use instead"
+    return name, None
 
 
 def access_policies(delta, unsupported, old_apic, new_apic):
@@ -414,7 +467,7 @@ OSPFIF_KEYS = {"area", "name", "policy", "area_type", "interface_key"}
 RCTX_KEYS = {"name", "order", "action", "set_rule", "match_rule", "description"}
 PREFIX_KEYS = {"ip", "aggregate", "description", "less_than_mask", "greater_than_mask"}
 L3OUT_PARTS = ("meta", "extepg", "extrp", "subnet", "ct", "np", "node", "route", "hop", "ifp", "intf", "peer",
-               "ospfif", "rcp", "rctx")
+               "ospfif", "bfdif", "rcp", "rctx")
 
 
 def _flatten_l3out(l3, check=None):
@@ -461,8 +514,10 @@ def _flatten_l3out(l3, check=None):
                 for h in r.get("next_hops") or []:
                     m["hop"][(*rk, h["ip"])] = h
         for ifp in prof.get("interface_profiles") or []:
-            check(f"interface profile {ifp['name']}", ifp, {"name", "description", "interfaces"})
+            check(f"interface profile {ifp['name']}", ifp, {"name", "description", "interfaces", "bfd_interface_policy"})
             m["ifp"][(prof["name"], ifp["name"])] = {k: ifp[k] for k in ("description",) if k in ifp}
+            if ifp.get("bfd_interface_policy") is not None:
+                m["bfdif"][(prof["name"], ifp["name"])] = {"policy": ifp["bfd_interface_policy"]}
             for it in ifp.get("interfaces") or []:
                 label = f"interface profile {ifp['name']}/interface"
                 if it.get("path_type", "port") != "port":
@@ -526,6 +581,7 @@ def l3outs(delta, unsupported, tn, o, n, declared_l3_domains=()):
     old_domains = {l.get("domain") for l in ol.values()} | set(declared_l3_domains)
     known_ospf = {p["name"] for p in n.get("ospf_interface_policies") or []} | \
                  {x.get("policy") for l in ol.values() for x in l.get("ospf_interfaces") or []}
+    known_bfd = {p["name"] for p in n.get("bfd_interface_policies") or []}
     for name in sorted(set(ol) - set(nl)):
         delta["l3out_remove"].append({"tenant": tn, "l3out": name})  # everything inside goes with it
     for name in sorted(nl):
@@ -636,6 +692,15 @@ def l3outs(delta, unsupported, tn, o, n, declared_l3_domains=()):
             delta["ospfif_set"].append({**base, "node_profile": k[0], "interface_profile": k[1], "new": k in add, **v})
         for k in rem:
             delta["ospfif_remove"].append({**base, "node_profile": k[0], "interface_profile": k[1]})
+        add, chg, rem = _diff(fo["bfdif"], fn["bfdif"])
+        for k in add + chg:
+            policy, problem = _bfd_policy_name(fn["bfdif"][k]["policy"], tn, known_bfd)
+            if problem:
+                unsupported.append(f"{tn}/{name}: interface profile {k[0]}/{k[1]}: {problem}")
+            delta["bfdif_set"].append({**base, "node_profile": k[0], "interface_profile": k[1], "new": k in add,
+                                       "policy": policy})
+        for k in rem:
+            delta["bfdif_remove"].append({**base, "node_profile": k[0], "interface_profile": k[1]})
 
         def route(k):
             return {**base, "node_profile": k[0], "pod": k[1], "node": k[2], "prefix": k[3]}
@@ -854,12 +919,13 @@ def compute(old, new):
                 unsupported.append(f"{tn}/{an}: application profile attributes changed")
         filters_and_contracts(delta, unsupported, tn, o, n)
         ospf_policies(delta, unsupported, tn, o, n)
+        bfd_policies(delta, unsupported, tn, o, n)
         match_rules(delta, unsupported, tn, o, n)
         declared = [d["name"] for d in ((old.get("apic") or {}).get("access_policies") or {}).get("l3_domains") or []]
         l3outs(delta, unsupported, tn, o, n, declared)
         for t in (o, n):
             for section in ("bridge_domains", "application_profiles", "filters", "contracts",
-                            "ospf_interface_policies", "l3outs", "match_rules"):
+                            "ospf_interface_policies", "bfd_interface_policies", "l3outs", "match_rules"):
                 t.pop(section, None)
         changed = sorted(k for k in set(o) | set(n) if o.get(k) != n.get(k))
         if changed:

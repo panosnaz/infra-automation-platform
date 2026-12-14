@@ -470,3 +470,111 @@ def test_adding_a_vmm_domain_to_an_aep_by_delta_is_still_refused():
     old["apic"]["access_policies"]["aeps"][0]["domains"] = ["Sales_PhyDom"]
     _, unsupported = yaml_delta.compute(old, _nac_with_vmm_on_aep())
     assert any("vCenter_VMM of type vmm" in u for u in unsupported)
+
+
+# ---- BFD interface policies and their binding on an L3Out interface profile (2026-12-14) ----
+# Until then the executor refused both: create_bfd_interface_policy and
+# bind_l3out_interface_profile_policies(bfd_interface_policy=...) wrote intent that stopped every
+# later pipeline of the tenant at the Ansible step.
+
+def _doc_with_bfd(policy=None, ref="BFD_Fast"):
+    doc = _doc()
+    t = doc["apic"]["tenants"][0]
+    t["bfd_interface_policies"] = [policy or {
+        "name": "BFD_Fast", "description": "fast", "admin_state": "enabled", "detect_multiplier": 3,
+        "min_rx_interval": 100, "min_tx_interval": 150, "echo_admin_state": "disabled", "echo_rx_interval": 200}]
+    t["l3outs"][0]["node_profiles"][0]["interface_profiles"][0]["bfd_interface_policy"] = ref
+    return doc
+
+
+def test_a_bfd_policy_and_its_binding_are_declared_not_refused():
+    _, d, unsupported = desired.build(_doc_with_bfd())
+    assert unsupported == []
+    assert d["bfd_policy_set"] == [{
+        "tenant": "acme", "policy": "BFD_Fast", "new": True, "description": "fast", "admin_state": "enabled",
+        "detection_multiplier": 3, "min_receive_interval": 100, "min_transmit_interval": 150,
+        "echo": {"name": "BFD_Fast", "echoAdminSt": "disabled", "echoRxIntvl": "200"}}]
+    assert d["bfdif_set"] == [{"tenant": "acme", "l3out": "Out1", "node_profile": "NP", "interface_profile": "IP",
+                               "new": True, "policy": "BFD_Fast"}]
+
+
+def test_a_bfd_policy_without_echo_settings_sends_none():
+    _, d, unsupported = desired.build(_doc_with_bfd({"name": "BFD_Fast", "detect_multiplier": 5}))
+    assert unsupported == []
+    assert d["bfd_policy_set"] == [{"tenant": "acme", "policy": "BFD_Fast", "new": True, "detection_multiplier": 5}]
+
+
+def test_a_bfd_binding_by_dn_becomes_the_name_the_module_takes():
+    for ref in ("BFD_Fast", "uni/tn-acme/bfdIfPol-BFD_Fast"):
+        _, d, unsupported = desired.build(_doc_with_bfd(ref=ref))
+        assert unsupported == [] and d["bfdif_set"][0]["policy"] == "BFD_Fast", ref
+    # common's policy: the APIC resolves a name in the tenant first, then in common.
+    _, d, unsupported = desired.build(_doc_with_bfd(ref="uni/tn-common/bfdIfPol-default"))
+    assert unsupported == [] and d["bfdif_set"][0]["policy"] == "default"
+
+
+def test_a_bfd_binding_the_apic_would_resolve_elsewhere_is_refused():
+    for ref, why in (("BFD_Missing", "not declared"),
+                     ("uni/tn-other/bfdIfPol-X", "another tenant"),
+                     # The tenant's own BFD_Fast would win over common's: not what the DN says.
+                     ("uni/tn-common/bfdIfPol-BFD_Fast", "same name"),
+                     ("uni/tn-acme/ospfIfPol-BFD_Fast", "not a BFD interface policy")):
+        _, _, unsupported = desired.build(_doc_with_bfd(ref=ref))
+        assert any(why in u for u in unsupported), (ref, unsupported)
+
+
+def test_bfd_values_cisco_aci_refuses_are_refused_here_by_name():
+    # cisco.aci 3.0.0 checks range(1, 50) and range(50, 999): the maxima the APIC and the tool allow fail.
+    for key, value in (("detect_multiplier", 50), ("min_rx_interval", 999), ("min_tx_interval", 999)):
+        _, _, unsupported = desired.build(_doc_with_bfd({"name": "BFD_Fast", key: value}))
+        assert any(key in u and str(value) in u for u in unsupported), (key, unsupported)
+
+
+def test_unknown_bfd_policy_keys_are_still_refused():
+    _, _, unsupported = desired.build(_doc_with_bfd({"name": "BFD_Fast", "authentication_key": "x"}))
+    assert any("authentication_key" in u for u in unsupported)
+
+
+def test_bfd_objects_are_declared_for_the_prune():
+    _, d, _ = desired.build(_doc_with_bfd())
+    dns = [dn for dn, _ in desired.objects(d)]
+    assert "uni/tn-acme/bfdIfPol-BFD_Fast" in dns
+    assert "uni/tn-acme/out-Out1/lnodep-NP/lifp-IP/bfdIfP" in dns
+    assert {"bfdIfPol", "bfdIfP"} <= set(prune.PRUNABLE)
+
+
+def _task(name):
+    tasks = _playbook_tasks()
+    names = [t["name"] for t in tasks]
+    return names.index(name), tasks[names.index(name)]
+
+
+def test_bfd_policies_are_read_before_they_are_written_and_the_read_runs_in_the_dry_run():
+    r_i, r = _task("BFD interface policies, as they are on the APIC now")
+    w_i, w = _task("BFD interface policies (add or change)")
+    e_i, e = _task("BFD interface policy echo settings (change)")
+    b_i, _ = _task("L3Out BFD interface profiles (add or change)")
+    i_i, _ = _task("L3Out interface profiles (add or change)")
+    assert r_i < w_i < e_i < b_i and i_i < b_i  # policy before its binding; the profile before both
+    assert r["check_mode"] is False and r["cisco.aci.aci_interface_policy_bfd"]["state"] == "query"
+    assert r["register"] == "bfd_policy_before"
+    assert r["loop"] == e["loop"] == w["loop"] == "{{ bfd_policy_set }}"
+    assert e["loop_control"]["index_var"] == "bfd_idx"
+
+
+def _echo_sent(echo, apic):
+    """Whether the echo task runs for one policy: the APIC lacks the policy or holds other echo values."""
+    import jinja2
+    _, e = _task("BFD interface policy echo settings (change)")
+    item = {"tenant": "acme", "policy": "BFD_Fast", **({"echo": echo} if echo is not None else {})}
+    current = [] if apic is None else [{"bfdIfPol": {"attributes": {"name": "BFD_Fast", "adminSt": "enabled", **apic}}}]
+    return bool(jinja2.Environment().compile_expression(e["when"])(
+        item=item, bfd_idx=0, bfd_policy_before={"results": [{"current": current}]}))
+
+
+def test_bfd_echo_settings_are_sent_only_where_the_apic_differs():
+    echo = {"name": "BFD_Fast", "echoAdminSt": "disabled", "echoRxIntvl": "200"}
+    assert _echo_sent(echo, None)                                                   # not there yet
+    assert _echo_sent(echo, {"echoAdminSt": "enabled", "echoRxIntvl": "200"})       # changed by hand
+    assert not _echo_sent(echo, {"echoAdminSt": "disabled", "echoRxIntvl": "200"})  # as declared
+    assert not _echo_sent(None, {"echoAdminSt": "enabled", "echoRxIntvl": "50"})    # no echo intent

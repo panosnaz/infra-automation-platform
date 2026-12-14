@@ -42,6 +42,7 @@ PRUNABLE = (
     "l3extOut", "l3extInstP", "l3extSubnet", "l3extRsInstPToProfile", "l3extLNodeP",
     "l3extRsNodeL3OutAtt", "ipRouteP", "ipNexthopP", "l3extLIfP", "l3extRsPathL3OutAtt",
     "bgpPeerP", "ospfIfP", "rtctrlProfile", "rtctrlCtxP", "infraHPortS", "infraPortBlk",
+    "bfdIfPol", "bfdIfP",   # 2026-12-14
 )
 
 # cisco.aci 3.0.0 creates these as part of their parent's task and writes no annotation on them

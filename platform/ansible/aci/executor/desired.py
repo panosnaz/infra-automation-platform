@@ -32,10 +32,10 @@ import yaml_delta  # noqa: E402
 KINDS = (
     "port_selector_set", "port_block_set",
     "filter_set", "filter_entry_set", "ct_set", "subject_set", "subject_filter_add",
-    "subject_graph_set", "vzany_contract_add", "ospf_policy_set",
+    "subject_graph_set", "vzany_contract_add", "ospf_policy_set", "bfd_policy_set",
     "bd_subnet_add", "ap_set", "epg_add", "domain_add", "epg_subnet_add", "contract_add", "static_path_add",
     "match_rule_set", "match_prefix_set", "l3out_set", "bd_l3out_add", "rcp_set", "rctx_set",
-    "extepg_set", "np_set", "node_set", "ifp_set", "intf_set", "ospfif_set",
+    "extepg_set", "np_set", "node_set", "ifp_set", "intf_set", "ospfif_set", "bfdif_set",
     "extepg_contract_add", "extsubnet_set", "static_route_set", "static_nh_set", "bgp_peer_set",
 )
 

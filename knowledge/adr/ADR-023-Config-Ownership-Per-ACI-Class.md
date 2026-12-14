@@ -213,14 +213,15 @@ unit-tested only. The operator agent has not yet been tried with its new instruc
 
 The executor **refuses** a YAML that contains any of these, rather than skipping them:
 
-- Endpoint security groups; EIGRP; L3Out loopbacks, vPC and floating-SVI interfaces; BFD, PIM,
-  IGMP and custom-QoS interface sub-policies and their tenant policies; BGP best-path and route
+- Endpoint security groups; EIGRP; L3Out loopbacks, vPC and floating-SVI interfaces; PIM,
+  IGMP and custom-QoS interface sub-policies and their tenant policies (BFD interface policies and
+  their binding on an interface profile are handled since 2026-12-14, ADR-020); BGP best-path and route
   summarization policies; route-control set rules; filter entries with several TCP flags or DSCP.
 - A subject's service graph and EPG bindings to a VMM domain were **adopted** live in the lab
   (2026-11-12, label only); creating or changing them through the playbook is unit-tested only.
   vzAny contract bindings through the playbook's own task: unit-tested only.
-- Clearing an OSPF control or a static-route BFD setting that was set before (the task omits
-  `unspecified`).
+- Clearing an OSPF control that was set before (the task omits `unspecified`). A static-route
+  BFD setting can be cleared since 2026-12-14 (the task reads the route first, ADR-020).
 - The L4-L7 device selection policy still lives in Terraform and names its contract by label; the
   table assigns it to Ansible. Until it moves, a contract a device selection policy names must not
   be deleted or renamed.

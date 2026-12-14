@@ -1609,6 +1609,33 @@ all on pod-2 nodes 201/202, which this lab does not have: F1298 "Node belongs to
 connector EPG, `MP_PERIM_CCL_EPG`, `MP_INET_ExtEPG`) and F0699 "Node Not Leaf" (the pod-2 policy groups).
 **Evidence:** live-verified (apply); redirect behaviour not provable on the simulator (above).
 
+## The executor accepts BFD interface policies and their binding (2026-12-14)
+
+**Why.** Since L3Outs moved to the Ansible executor (ADR-023, 2026-11-12) it refused two kinds of
+intent that MCP tools write: a tenant's `bfd_interface_policies` (`create_bfd_interface_policy`) and
+an interface profile's `bfd_interface_policy` (`bind_l3out_interface_profile_policies`). Using either
+stopped every later pipeline of that tenant at the Ansible step, while the ownership table already gave
+both classes (`bfdIfPol`, `bfdIfP`) to Ansible.
+
+**What.** `yaml_delta.py` turns them into `bfd_policy_set` and `bfdif_set`; `apply.yml` writes them with
+`aci_interface_policy_bfd` and `aci_l3out_bfd_interface_profile`; the prune may delete both classes, so
+removing one from Nautobot removes it from the APIC. Details that came from reading cisco.aci 3.0.0:
+
+* The policy module has no echo settings. `echo_admin_state` / `echo_rx_interval` are sent with
+  `aci_rest`, after a read, only where the APIC lacks the policy or holds other values: `aci_rest`
+  reports a change on every dry run otherwise. Gap: a hand-made echo change is restored by the next
+  run, but neither the drift report nor the plan's before/after shows it (`aci_rest` returns no
+  `previous`); the approver sees only "changed" on that task.
+* The module's range checks exclude the maxima the APIC and the tool allow (`range(1, 50)`,
+  `range(50, 999)`): a multiplier of 50 or an interval of 999 ms is refused by name, not sent.
+* The binding names the policy; the APIC resolves a name in the tenant, then in `common`. A plain
+  name must be declared in the tenant; a DN is accepted for the tenant's own policy, or for
+  `common`'s when the tenant declares no policy of that name; any other DN is refused.
+
+**Evidence:** unit-tested (9 tests: accepted, without echo, DN forms, refused references, module maxima,
+unknown keys, prune declaration, read-before-write order, the echo condition). The `when` expression was
+rendered with Jinja 3.1.6, not Ansible. Not yet run by a pipeline: that needs BFD intent in Nautobot.
+
 ## Static-route BFD can be switched off again (2026-12-14)
 
 **Why.** Found while checking which failover settings P1's `MP_INET_L3Out` could take (BFD and IP SLA on its four

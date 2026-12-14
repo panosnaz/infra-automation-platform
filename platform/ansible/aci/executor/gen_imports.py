@@ -87,6 +87,9 @@ def _all(delta: dict) -> list[tuple[str, str]]:
     for o in new("ospf_policy_set"):
         out.append((f'aci_ospf_interface_policy.this["{o["tenant"]}/{o["policy"]}"]',
                     f"uni/tn-{o['tenant']}/ospfIfPol-{o['policy']}"))
+    for b in new("bfd_policy_set"):
+        out.append((f'aci_bfd_interface_policy.this["{b["tenant"]}/{b["policy"]}"]',
+                    f"uni/tn-{b['tenant']}/bfdIfPol-{b['policy']}"))
     for x in new("extsubnet_set"):
         out.append((f'aci_l3_ext_subnet.this["{x["tenant"]}/{x["l3out"]}/{x["extepg"]}/{x["network"]}"]',
                     f"uni/tn-{x['tenant']}/out-{x['l3out']}/instP-{x['extepg']}/extsubnet-[{x['network']}]"))
@@ -196,6 +199,9 @@ def _all(delta: dict) -> list[tuple[str, str]]:
     for o in new("ospfif_set"):
         out.append((f'aci_l3out_ospf_interface_profile.this["{out_key(o)}/{o["node_profile"]}/{o["interface_profile"]}"]',
                     f"{out_dn(o)}/lnodep-{o['node_profile']}/lifp-{o['interface_profile']}/ospfIfP"))
+    for b in new("bfdif_set"):
+        out.append((f'aci_l3out_bfd_interface_profile.this["{out_key(b)}/{b["node_profile"]}/{b["interface_profile"]}"]',
+                    f"{out_dn(b)}/lnodep-{b['node_profile']}/lifp-{b['interface_profile']}/bfdIfP"))
     return out
 
 
