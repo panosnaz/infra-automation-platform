@@ -80,9 +80,19 @@ apic:
     - name: SharedServices_BD
       unicast_routing: true
       vrf: SharedServices_VRF
+    - name: MP_FW_FOL_Pod1_BD
+      unicast_routing: false
+      vrf: Presales_VRF
+      arp_flooding: true
+      l2_unknown_unicast: flood
     - name: MP_PERIM_CCL_BD
       unicast_routing: false
       vrf: MP_Internet_VRF
+      arp_flooding: true
+      l2_unknown_unicast: flood
+    - name: MP_FW_FOL_Pod2_BD
+      unicast_routing: false
+      vrf: Presales_VRF
       arp_flooding: true
       l2_unknown_unicast: flood
     application_profiles:
@@ -171,6 +181,44 @@ apic:
           domain_type: vmm
           deployment_immediacy: immediate
           resolution_immediacy: immediate
+      - name: MP_FW_FOL_Pod1_EPG
+        bridge_domain: MP_FW_FOL_Pod1_BD
+        description: Multi-pod firewall pod-1 pair failover link
+        domains:
+        - name: MP_FW_PhyDom
+          domain_type: physical
+        static_paths:
+        - mode: untagged
+          port: 23
+          encap: vlan-228
+          module: 1
+          pod_id: 1
+          node_id: 101
+        - mode: untagged
+          port: 23
+          encap: vlan-228
+          module: 1
+          pod_id: 1
+          node_id: 102
+      - name: MP_FW_FOL_Pod2_EPG
+        bridge_domain: MP_FW_FOL_Pod2_BD
+        description: Multi-pod firewall pod-2 pair failover link
+        domains:
+        - name: MP_FW_PhyDom
+          domain_type: physical
+        static_paths:
+        - mode: untagged
+          port: 23
+          encap: vlan-228
+          module: 1
+          pod_id: 2
+          node_id: 201
+        - mode: untagged
+          port: 23
+          encap: vlan-228
+          module: 1
+          pod_id: 2
+          node_id: 202
       - name: MP_PERIM_CCL_EPG
         bridge_domain: MP_PERIM_CCL_BD
         description: Multi-pod perimeter cluster control link
@@ -683,6 +731,41 @@ apic:
           concrete_interfaces:
           - PERIM-DC1/PERIM-DC1-Data
           - PERIM-DC2/PERIM-DC2-Data
+      - name: MP_FW
+        managed: false
+        trunking: false
+        description: Two ASA failover pairs, one per pod, one-arm
+        device_type: PHYSICAL
+        service_type: FW
+        context_aware: single-Context
+        function_type: GoTo
+        physical_domain: MP_FW_PhyDom
+        concrete_devices:
+        - name: FW-P1-A
+          interfaces:
+          - name: FW-P1-A-Data
+            pod_id: 1
+            node_id: 101
+            node_id2: 102
+            path_type: vpc
+            policy_group: MP_FW_P1A_vPC
+          description: Pod-1 pair, primary unit, Po10 on vPC MP_FW_P1A_vPC
+        - name: FW-P1-S
+          interfaces:
+          - name: FW-P1-S-Data
+            pod_id: 1
+            node_id: 101
+            node_id2: 102
+            path_type: vpc
+            policy_group: MP_FW_P1S_vPC
+          description: Pod-1 pair, secondary unit, Po10 on vPC MP_FW_P1S_vPC
+        promiscuous_mode: false
+        logical_interfaces:
+        - name: FW_OneArm
+          encap: vlan-220
+          concrete_interfaces:
+          - FW-P1-A/FW-P1-A-Data
+          - FW-P1-S/FW-P1-S-Data
       service_graphs:
       - name: FW_SGT
         device: FW
@@ -752,6 +835,37 @@ apic:
         destination_type: L3
         threshold_enable: false
         resilient_hashing: false
+      - name: MP_FW_PBR
+        anycast: false
+        pod_aware: false
+        description: Redirect IT to web through the multi-pod firewall pairs (one
+          per pod)
+        destinations:
+        - ip: 10.0.20.11
+          mac: 00:00:0C:9F:F0:11
+          description: Pod-1 pair one-arm
+          health_group: MP_HG_Pod1
+        - ip: 10.0.20.12
+          mac: 00:00:0C:9F:F0:12
+          description: Pod-2 pair one-arm
+          health_group: MP_HG_Pod2
+        ip_sla_policy: MP_FW_SLA
+        destination_type: L3
+        threshold_enable: true
+        resilient_hashing: true
+        max_threshold_percent: 49
+        min_threshold_percent: 1
+        threshold_down_action: deny
+      health_groups:
+      - name: MP_HG_Pod1
+        description: Multi-pod firewall pod-1 pair
+      - name: MP_HG_Pod2
+        description: Multi-pod firewall pod-2 pair
+      ip_sla_policies:
+      - name: MP_FW_SLA
+        sla_type: icmp
+        frequency: 2
+        description: Tracks the multi-pod firewall pairs
   fabric_policies:
     vlan_pools:
     - name: Sales_PhyPool
@@ -858,6 +972,8 @@ apic:
       lldp_policy: Enable_LLDP
     - aep: MP_INET_AAEP
       name: MP_INET_IPG
+    - aep: MP_FW_AAEP
+      name: MP_FW_FOL_IPG
     lacp_policies:
     - mode: active
       name: LACP_Active
@@ -908,6 +1024,26 @@ apic:
       name: MP_PERIM_CCL_DC2_vPC
       bundle_type: vpc
       description: PERIM-DC2 cluster control link, leaf-c and leaf-d eth1/25
+      lacp_policy: LACP_Active
+    - aep: MP_FW_AAEP
+      name: MP_FW_P1A_vPC
+      bundle_type: vpc
+      description: FW-P1-A data (pod-1 pair, active), leaf-a and leaf-b eth1/20
+      lacp_policy: LACP_Active
+    - aep: MP_FW_AAEP
+      name: MP_FW_P1S_vPC
+      bundle_type: vpc
+      description: FW-P1-S data (pod-1 pair, standby), leaf-a and leaf-b eth1/22
+      lacp_policy: LACP_Active
+    - aep: MP_FW_AAEP
+      name: MP_FW_P2A_vPC
+      bundle_type: vpc
+      description: FW-P2-A data (pod-2 pair, active), leaf-c and leaf-d eth1/20
+      lacp_policy: LACP_Active
+    - aep: MP_FW_AAEP
+      name: MP_FW_P2S_vPC
+      bundle_type: vpc
+      description: FW-P2-S data (pod-2 pair, standby), leaf-c and leaf-d eth1/22
       lacp_policy: LACP_Active
     cdp_interface_policies:
     - name: Enable_CDP
@@ -1046,6 +1182,66 @@ apic:
         policy_group: MP_INET_IPG
         selector_type: range
       description: Multi-pod Internet perimeter P1, pod 2
+    - name: MP_B_Pod1_IntProf
+      selectors:
+      - name: MP_FW_Active
+        blocks:
+        - name: blk1
+          to_card: 1
+          to_port: 20
+          from_card: 1
+          from_port: 20
+        policy_group: MP_FW_P1A_vPC
+        selector_type: range
+      - name: MP_FW_Standby
+        blocks:
+        - name: blk1
+          to_card: 1
+          to_port: 22
+          from_card: 1
+          from_port: 22
+        policy_group: MP_FW_P1S_vPC
+        selector_type: range
+      - name: MP_FW_FOL
+        blocks:
+        - name: blk1
+          to_card: 1
+          to_port: 23
+          from_card: 1
+          from_port: 23
+        policy_group: MP_FW_FOL_IPG
+        selector_type: range
+      description: Multi-pod firewall Model B, pod 1
+    - name: MP_B_Pod2_IntProf
+      selectors:
+      - name: MP_FW_Active
+        blocks:
+        - name: blk1
+          to_card: 1
+          to_port: 20
+          from_card: 1
+          from_port: 20
+        policy_group: MP_FW_P2A_vPC
+        selector_type: range
+      - name: MP_FW_Standby
+        blocks:
+        - name: blk1
+          to_card: 1
+          to_port: 22
+          from_card: 1
+          from_port: 22
+        policy_group: MP_FW_P2S_vPC
+        selector_type: range
+      - name: MP_FW_FOL
+        blocks:
+        - name: blk1
+          to_card: 1
+          to_port: 23
+          from_card: 1
+          from_port: 23
+        policy_group: MP_FW_FOL_IPG
+        selector_type: range
+      description: Multi-pod firewall Model B, pod 2
     leaf_profiles:
     - name: Leaf101_SwProf
       selectors:
@@ -1099,6 +1295,28 @@ apic:
       description: Multi-pod Internet perimeter P1, pod 2
       access_port_profiles:
       - MP_P1_Pod2_IntProf
+    - name: MP_B_Pod1_SwProf
+      selectors:
+      - name: MP_B_Pod1_Sel
+        node_blocks:
+        - name: blk1
+          to_node: 102
+          from_node: 101
+        selector_type: range
+      description: Multi-pod firewall Model B, pod 1
+      access_port_profiles:
+      - MP_B_Pod1_IntProf
+    - name: MP_B_Pod2_SwProf
+      selectors:
+      - name: MP_B_Pod2_Sel
+        node_blocks:
+        - name: blk1
+          to_node: 202
+          from_node: 201
+        selector_type: range
+      description: Multi-pod firewall Model B, pod 2
+      access_port_profiles:
+      - MP_B_Pod2_IntProf
   fabric_inventory:
     nodes:
     - name: leaf-a
