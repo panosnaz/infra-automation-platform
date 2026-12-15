@@ -1,0 +1,229 @@
+# Multi-pod firewall, Model B of ACI_MultiPod_Anycast_PBR_FW_Cluster v14 (2026-12-15), the shape of
+# docs/Configure-MultiPod-FW-NIP-B: an ASA Active/Standby failover pair in each pod, one-arm, no
+# anycast. Four concrete devices (each unit's own data vPC) on one cluster interface; a redirect
+# policy with two destinations, one per pair, each in its own health group, tracked by one ICMP IP SLA
+# policy; resilient hashing; threshold 1 / 49 % with down action deny; no pod-aware redirection and
+# no pod ID (east-west traffic may cross pods). Each pair's failover link runs through the fabric:
+# one Layer 2 BD/EPG per pod, one untagged access port per unit.
+#
+# Pod 2 (leaves 201/202) does not exist on the lab APIC: its paths are stored unformed. No vPC
+# protection group is declared: the lab already pairs 101/102 (Leaf101-102_vPC) and 201/202
+# (Leaf201-202_vPC, the multi-pod base), and a leaf can be in one group only. Throwaway objects only
+# (zz-*), ports eth1/30 (active data), eth1/32 (standby data), eth1/33 (failover link).
+#
+# EVIDENCE: live-verified apply + destroy 2026-12-15 in an isolated local state (APIC 6.2(1g)): plan 88
+# to add -> apply 88 -> re-plan "No changes" -> read back: AnycastEnabled=no, programLocalPodOnly=no,
+# hashingAlgorithm=sip-dip-prototype (the default), resilientHashEnabled=yes, threshold yes 1/49 deny,
+# rsIPSLAMonitoringPol and both rsRedirectHealthGroup formed, slaDetectMultiplier=3 (the default), device
+# configIssues empty with four concrete devices, graph instance configSt=applied; leaves 101/102 hold
+# destmon entries for both destinations and both health groups with the destinations service-down (no
+# probe answer in the lab), no fault for it -> destroy 88 -> faults 1173 before and after. While applied,
+# 12 new faults, all on the absent pod 2 (F1298 x4, F0699 x6, F1299 x2), plus F0467 "no domain" on the
+# failover EPGs' pod-1 ports: the EPG domain binding is Ansible's (ADR-023) and absent from a
+# Terraform-only run; posting fvRsDomAtt by hand cleared it, as on 2026-12-11.
+apic:
+  fabric_policies:
+    vlan_pools:
+      - name: zz-mpb-pool
+        alloc_mode: static
+        ranges:
+          - from: 3930        # vlan-3930: the pairs' data leg (fw-onearm)
+            to: 3931          # vlan-3931: the failover links
+            alloc_mode: inherit
+            role: external
+  access_policies:
+    physical_domains:
+      - name: zz-mpb-physdom
+        vlan_pool: zz-mpb-pool
+    aeps:
+      - name: zz-mpb-aep
+        domains: [zz-mpb-physdom]
+    lacp_policies:
+      - {name: zz-mpb-lacp, mode: active}
+    pc_vpc_policy_groups:
+      - {name: zz-fw-p1a-vpc, bundle_type: vpc, aep: zz-mpb-aep, lacp_policy: zz-mpb-lacp}
+      - {name: zz-fw-p1s-vpc, bundle_type: vpc, aep: zz-mpb-aep, lacp_policy: zz-mpb-lacp}
+      - {name: zz-fw-p2a-vpc, bundle_type: vpc, aep: zz-mpb-aep, lacp_policy: zz-mpb-lacp}
+      - {name: zz-fw-p2s-vpc, bundle_type: vpc, aep: zz-mpb-aep, lacp_policy: zz-mpb-lacp}
+    leaf_interface_policy_groups:
+      - {name: zz-fw-fol-ipg, aep: zz-mpb-aep}
+    access_port_profiles:
+      - name: zz-mpb-p1-intprof
+        selectors:
+          - name: zz-fw-active
+            selector_type: range
+            policy_group: zz-fw-p1a-vpc
+            blocks: [{name: blk1, from_card: 1, from_port: 30, to_card: 1, to_port: 30}]
+          - name: zz-fw-standby
+            selector_type: range
+            policy_group: zz-fw-p1s-vpc
+            blocks: [{name: blk1, from_card: 1, from_port: 32, to_card: 1, to_port: 32}]
+          - name: zz-fw-fol
+            selector_type: range
+            policy_group: zz-fw-fol-ipg
+            blocks: [{name: blk1, from_card: 1, from_port: 33, to_card: 1, to_port: 33}]
+      - name: zz-mpb-p2-intprof
+        selectors:
+          - name: zz-fw-active
+            selector_type: range
+            policy_group: zz-fw-p2a-vpc
+            blocks: [{name: blk1, from_card: 1, from_port: 30, to_card: 1, to_port: 30}]
+          - name: zz-fw-standby
+            selector_type: range
+            policy_group: zz-fw-p2s-vpc
+            blocks: [{name: blk1, from_card: 1, from_port: 32, to_card: 1, to_port: 32}]
+          - name: zz-fw-fol
+            selector_type: range
+            policy_group: zz-fw-fol-ipg
+            blocks: [{name: blk1, from_card: 1, from_port: 33, to_card: 1, to_port: 33}]
+    leaf_profiles:
+      - name: zz-mpb-p1-swprof
+        access_port_profiles: [zz-mpb-p1-intprof]
+        selectors:
+          - name: zz-mpb-p1-sel
+            selector_type: range
+            node_blocks:
+              - {name: blk1, from_node: 101, to_node: 102}
+      - name: zz-mpb-p2-swprof
+        access_port_profiles: [zz-mpb-p2-intprof]
+        selectors:
+          - name: zz-mpb-p2-sel
+            selector_type: range
+            node_blocks:
+              - {name: blk1, from_node: 201, to_node: 202}
+  tenants:
+    - name: zz-mp-modelb
+      vrfs:
+        - name: sales-vrf
+      bridge_domains:
+        - name: it-bd
+          vrf: sales-vrf
+          subnets:
+            - {ip: 10.253.30.254/24, private: true}
+        - name: web-bd
+          vrf: sales-vrf
+          subnets:
+            - {ip: 10.253.31.254/24, private: true}
+        # The dedicated PBR node BD: routing on (the pairs' gateway is .1), IP data-plane learning off.
+        - name: fw-svc-bd
+          vrf: sales-vrf
+          arp_flooding: true
+          ip_data_plane_learning: disabled
+          subnets:
+            - {ip: 10.253.20.1/24, private: true}
+        # Each pair's failover link: Layer 2 only, one flood domain per pod.
+        - name: fw-fol-p1-bd
+          vrf: sales-vrf
+          unicast_routing: false
+          arp_flooding: true
+          l2_unknown_unicast: flood
+        - name: fw-fol-p2-bd
+          vrf: sales-vrf
+          unicast_routing: false
+          arp_flooding: true
+          l2_unknown_unicast: flood
+      application_profiles:
+        - name: mp-ap
+          endpoint_groups:
+            - name: it-epg
+              bridge_domain: it-bd
+              consumed_contracts: [it-web]
+            - name: web-epg
+              bridge_domain: web-bd
+              provided_contracts: [it-web]
+            - name: fw-fol-p1-epg
+              bridge_domain: fw-fol-p1-bd
+              physical_domains: [zz-mpb-physdom]
+              static_paths:
+                - {pod_id: 1, node_id: 101, module: 1, port: 33, encap: vlan-3931, mode: untagged}
+                - {pod_id: 1, node_id: 102, module: 1, port: 33, encap: vlan-3931, mode: untagged}
+            - name: fw-fol-p2-epg
+              bridge_domain: fw-fol-p2-bd
+              physical_domains: [zz-mpb-physdom]
+              static_paths:
+                - {pod_id: 2, node_id: 201, module: 1, port: 33, encap: vlan-3931, mode: untagged}
+                - {pod_id: 2, node_id: 202, module: 1, port: 33, encap: vlan-3931, mode: untagged}
+      filters:
+        - name: fw-redirect-flt
+          entries:
+            - {name: ssh, ether_type: ip, ip_protocol: tcp, dest_from_port: "22", dest_to_port: "22"}
+            - {name: http, ether_type: ip, ip_protocol: tcp, dest_from_port: "80", dest_to_port: "80"}
+            - {name: https, ether_type: ip, ip_protocol: tcp, dest_from_port: "443", dest_to_port: "443"}
+        - name: ip-any
+          entries:
+            - {name: ip, ether_type: ip}
+      contracts:
+        - name: it-web
+          scope: context
+          subjects:
+            - name: redirect-fw
+              filters: [fw-redirect-flt]
+              service_graph: fw-pbr-sgt
+            - name: permit-direct
+              filters: [ip-any]
+      services:
+        ip_sla_policies:
+          - name: fw-sla
+            sla_type: icmp
+            frequency: 2                   # detect multiplier left at the APIC default 3
+        health_groups:
+          - name: fw-hg-p1
+          - name: fw-hg-p2
+        redirect_policies:
+          - name: fw-pbr
+            destination_type: L3
+            anycast: false
+            pod_aware: false               # east-west across pods: every leaf hashes over both pairs
+            resilient_hashing: true        # a dead pair's flows move, the other pair's stay
+            ip_sla_policy: fw-sla
+            threshold_enable: true
+            min_threshold_percent: 1       # deny only when both pairs are down
+            max_threshold_percent: 49      # back in service as soon as one pair is up
+            threshold_down_action: deny
+            destinations:
+              - {ip: 10.253.20.11, mac: "00:00:0C:9F:F0:11", health_group: fw-hg-p1}
+              - {ip: 10.253.20.12, mac: "00:00:0C:9F:F0:12", health_group: fw-hg-p2}
+        devices:
+          - name: fw
+            service_type: FW
+            device_type: Physical
+            physical_domain: zz-mpb-physdom
+            function_type: GoTo
+            managed: false
+            context_aware: single-Context
+            promiscuous_mode: true
+            concrete_devices:
+              - name: fw-p1-a
+                interfaces:
+                  - {name: data, path_type: vpc, pod_id: 1, node_id: 101, node_id2: 102, policy_group: zz-fw-p1a-vpc}
+              - name: fw-p1-s
+                interfaces:
+                  - {name: data, path_type: vpc, pod_id: 1, node_id: 101, node_id2: 102, policy_group: zz-fw-p1s-vpc}
+              - name: fw-p2-a
+                interfaces:
+                  - {name: data, path_type: vpc, pod_id: 2, node_id: 201, node_id2: 202, policy_group: zz-fw-p2a-vpc}
+              - name: fw-p2-s
+                interfaces:
+                  - {name: data, path_type: vpc, pod_id: 2, node_id: 201, node_id2: 202, policy_group: zz-fw-p2s-vpc}
+            logical_interfaces:
+              - name: fw-onearm
+                encap: vlan-3930
+                concrete_interfaces: ["fw-p1-a/data", "fw-p1-s/data", "fw-p2-a/data", "fw-p2-s/data"]
+        service_graphs:
+          - name: fw-pbr-sgt
+            contract: it-web
+            device: fw
+            node_name: N1
+            function_type: GoTo
+            managed: false
+            template_type: FW_ROUTED
+            consumer:
+              logical_interface: fw-onearm
+              bridge_domain: fw-svc-bd
+              redirect_policy: fw-pbr
+              l3_destination: true
+            provider:
+              logical_interface: fw-onearm
+              bridge_domain: fw-svc-bd
+              redirect_policy: fw-pbr
+              l3_destination: true

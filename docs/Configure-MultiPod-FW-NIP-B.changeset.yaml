@@ -1,0 +1,428 @@
+# Change set of the NIP "Configure the multi-pod firewall -- Model B" (an Active/Standby ASA pair in
+# each pod, one-arm, two tracked redirect destinations, symmetric hashing, no anycast and no pod-aware
+# redirection). Built on the multi-pod base (Prepare-MultiPod-FW-Base-NIP) after Model A1 has been
+# reset: the base's objects are this NIP's starting point, checked in Section 1.3, not written here.
+# Models A1, B and C are alternatives on the same base; only one is deployed at a time.
+#
+# The NIP (Markdown) is the document people approve. This file is the same change as data, for
+# the platform: every object of the NIP's Section 6 as the exact platform tool call that writes it,
+# and the exact values to check in the source of truth. The Network Platform Operator agent
+# implements THIS file; it does not interpret the NIP's prose.
+#
+# How to read it (format version 1):
+#   check.source  fabric = get_fabric_intent()      tenant = get_tenant_intent(tenant)
+#   check.path    where the object sits in that reply; [key=value] picks one list item
+#   check.expect  every value listed must be equal; a list must contain the items listed.
+#                 Keys not listed are not compared.
+#   Present   = found, every expected value equal       -> nothing written
+#   Missing   = not found                               -> write: the calls, in order
+#   Different = found, a value differs                  -> reported. Written only when the
+#               difference is one of change_existing and the change owner said yes.
+#   shared: true = another lab or NIP uses the object too: created only if missing, never changed.
+#
+#   verify_on_apic  after an approved apply: `contains` finds the row's objects in the APIC read-back;
+#               `expect`, where given, lists an object (end of its DN) and the values the APIC must
+#               hold. Checked by `nip_demo.py verify`.
+#
+# Kept in step with the NIP: when the NIP changes, its version and this file change together.
+
+format: 1
+nip: Configure-MultiPod-FW-NIP-B
+nip_version: "1.0"
+nip_document: docs/Configure-MultiPod-FW-NIP-B.md
+title: Multi-pod firewall Model B -- an Active/Standby pair per pod, two tracked destinations, one-arm, tenant sales
+tenant: sales
+
+steps:
+
+  # ---- 6.1 Shared with the PBR lab and P1 -----------------------------------------------------------
+  - step: 1
+    what: LACP policy LACP_Active (mode active)
+    shared: true
+    check: {source: fabric, path: "fabric_policies.lacp_policies[name=LACP_Active]",
+            expect: {mode: active}}
+    write:
+      - create_lacp_policy: {name: LACP_Active, mode: active}
+
+  - step: 2
+    what: vPC protection group Leaf101-102_vPC, ID 100, leaf-a and leaf-b (pod 1)
+    shared: true
+    check: {source: fabric, path: "fabric_policies.vpc_domains[name=Leaf101-102_vPC]",
+            expect: {domain_id: 100, node1: 101, node2: 102}}
+    write:
+      - create_vpc_domain: {name: Leaf101-102_vPC, domain_id: 100, node1: 101, node2: 102}
+
+  # ---- 6.2 The firewalls' ports: a data vPC per unit, one access group for the failover links -------
+  - step: 3
+    what: vPC policy group MP_FW_P1A_vPC (MP_FW_AAEP, LACP_Active) -- FW-P1-A's data, leaf-a and leaf-b eth1/20
+    check: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=MP_FW_P1A_vPC]",
+            expect: {bundle_type: vpc, aep: MP_FW_AAEP, lacp_policy: LACP_Active}}
+    write:
+      - create_pc_vpc_policy_group: {name: MP_FW_P1A_vPC, bundle_type: vpc, aep: MP_FW_AAEP, lacp_policy: LACP_Active,
+                                     description: "FW-P1-A data (pod-1 pair, active), leaf-a and leaf-b eth1/20"}
+
+  - step: 4
+    what: vPC policy group MP_FW_P1S_vPC (MP_FW_AAEP, LACP_Active) -- FW-P1-S's data, leaf-a and leaf-b eth1/22
+    check: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=MP_FW_P1S_vPC]",
+            expect: {bundle_type: vpc, aep: MP_FW_AAEP, lacp_policy: LACP_Active}}
+    write:
+      - create_pc_vpc_policy_group: {name: MP_FW_P1S_vPC, bundle_type: vpc, aep: MP_FW_AAEP, lacp_policy: LACP_Active,
+                                     description: "FW-P1-S data (pod-1 pair, standby), leaf-a and leaf-b eth1/22"}
+
+  - step: 5
+    what: vPC policy group MP_FW_P2A_vPC (MP_FW_AAEP, LACP_Active) -- FW-P2-A's data, leaf-c and leaf-d eth1/20
+    check: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=MP_FW_P2A_vPC]",
+            expect: {bundle_type: vpc, aep: MP_FW_AAEP, lacp_policy: LACP_Active}}
+    write:
+      - create_pc_vpc_policy_group: {name: MP_FW_P2A_vPC, bundle_type: vpc, aep: MP_FW_AAEP, lacp_policy: LACP_Active,
+                                     description: "FW-P2-A data (pod-2 pair, active), leaf-c and leaf-d eth1/20"}
+
+  - step: 6
+    what: vPC policy group MP_FW_P2S_vPC (MP_FW_AAEP, LACP_Active) -- FW-P2-S's data, leaf-c and leaf-d eth1/22
+    check: {source: fabric, path: "fabric_policies.pc_vpc_policy_groups[name=MP_FW_P2S_vPC]",
+            expect: {bundle_type: vpc, aep: MP_FW_AAEP, lacp_policy: LACP_Active}}
+    write:
+      - create_pc_vpc_policy_group: {name: MP_FW_P2S_vPC, bundle_type: vpc, aep: MP_FW_AAEP, lacp_policy: LACP_Active,
+                                     description: "FW-P2-S data (pod-2 pair, standby), leaf-c and leaf-d eth1/22"}
+
+  - step: 7
+    what: Leaf access-port policy group MP_FW_FOL_IPG (MP_FW_AAEP) -- the four units' failover links, eth1/23
+    check: {source: fabric, path: "fabric_policies.leaf_interface_policy_groups[name=MP_FW_FOL_IPG]",
+            expect: {aep: MP_FW_AAEP}}
+    note: One port per unit, no port channel (NIP decision D3). No CDP, LLDP or other interface policy is set (rule R6).
+    write:
+      - create_leaf_interface_policy_group: {name: MP_FW_FOL_IPG, aep: MP_FW_AAEP}
+
+  - step: 8
+    what: Interface profile MP_B_Pod1_IntProf, selectors MP_FW_Active (eth1/20), MP_FW_Standby (eth1/22) and MP_FW_FOL (eth1/23)
+    check: {source: fabric, path: "fabric_policies.access_port_profiles[name=MP_B_Pod1_IntProf]",
+            expect: {selectors: [{name: MP_FW_Active, policy_group: MP_FW_P1A_vPC, selector_type: range,
+                                  blocks: [{name: blk1, from_card: 1, from_port: 20, to_card: 1, to_port: 20}]},
+                                 {name: MP_FW_Standby, policy_group: MP_FW_P1S_vPC, selector_type: range,
+                                  blocks: [{name: blk1, from_card: 1, from_port: 22, to_card: 1, to_port: 22}]},
+                                 {name: MP_FW_FOL, policy_group: MP_FW_FOL_IPG, selector_type: range,
+                                  blocks: [{name: blk1, from_card: 1, from_port: 23, to_card: 1, to_port: 23}]}]}}
+    note: >-
+      Model B's own profile (NIP decision D6): its reset deletes it whole. The platform cannot
+      remove one selector from a profile, so a model never adds its ports to a profile of another NIP.
+    write:
+      - create_access_port_profile: {name: MP_B_Pod1_IntProf, description: "Multi-pod firewall Model B, pod 1"}
+      - create_access_port_selector: {name: MP_FW_Active, access_port_profile: MP_B_Pod1_IntProf, policy_group: MP_FW_P1A_vPC, selector_type: range}
+      - create_access_port_block: {access_port_profile: MP_B_Pod1_IntProf, selector: MP_FW_Active, name: blk1, from_card: 1, from_port: 20, to_card: 1, to_port: 20}
+      - create_access_port_selector: {name: MP_FW_Standby, access_port_profile: MP_B_Pod1_IntProf, policy_group: MP_FW_P1S_vPC, selector_type: range}
+      - create_access_port_block: {access_port_profile: MP_B_Pod1_IntProf, selector: MP_FW_Standby, name: blk1, from_card: 1, from_port: 22, to_card: 1, to_port: 22}
+      - create_access_port_selector: {name: MP_FW_FOL, access_port_profile: MP_B_Pod1_IntProf, policy_group: MP_FW_FOL_IPG, selector_type: range}
+      - create_access_port_block: {access_port_profile: MP_B_Pod1_IntProf, selector: MP_FW_FOL, name: blk1, from_card: 1, from_port: 23, to_card: 1, to_port: 23}
+
+  - step: 9
+    what: Switch profile MP_B_Pod1_SwProf (nodes 101-102) with MP_B_Pod1_IntProf
+    check: {source: fabric, path: "fabric_policies.leaf_profiles[name=MP_B_Pod1_SwProf]",
+            expect: {access_port_profiles: [MP_B_Pod1_IntProf],
+                     selectors: [{name: MP_B_Pod1_Sel, selector_type: range, node_blocks: [{name: blk1, from_node: 101, to_node: 102}]}]}}
+    write:
+      - create_leaf_profile: {name: MP_B_Pod1_SwProf, access_port_profiles: [MP_B_Pod1_IntProf], description: "Multi-pod firewall Model B, pod 1"}
+      - create_leaf_selector: {leaf_profile: MP_B_Pod1_SwProf, name: MP_B_Pod1_Sel, selector_type: range}
+      - create_leaf_node_block: {leaf_profile: MP_B_Pod1_SwProf, selector: MP_B_Pod1_Sel, name: blk1, from_node: 101, to_node: 102}
+
+  - step: 10
+    what: Interface profile MP_B_Pod2_IntProf, selectors MP_FW_Active (eth1/20), MP_FW_Standby (eth1/22) and MP_FW_FOL (eth1/23)
+    check: {source: fabric, path: "fabric_policies.access_port_profiles[name=MP_B_Pod2_IntProf]",
+            expect: {selectors: [{name: MP_FW_Active, policy_group: MP_FW_P2A_vPC, selector_type: range,
+                                  blocks: [{name: blk1, from_card: 1, from_port: 20, to_card: 1, to_port: 20}]},
+                                 {name: MP_FW_Standby, policy_group: MP_FW_P2S_vPC, selector_type: range,
+                                  blocks: [{name: blk1, from_card: 1, from_port: 22, to_card: 1, to_port: 22}]},
+                                 {name: MP_FW_FOL, policy_group: MP_FW_FOL_IPG, selector_type: range,
+                                  blocks: [{name: blk1, from_card: 1, from_port: 23, to_card: 1, to_port: 23}]}]}}
+    write:
+      - create_access_port_profile: {name: MP_B_Pod2_IntProf, description: "Multi-pod firewall Model B, pod 2"}
+      - create_access_port_selector: {name: MP_FW_Active, access_port_profile: MP_B_Pod2_IntProf, policy_group: MP_FW_P2A_vPC, selector_type: range}
+      - create_access_port_block: {access_port_profile: MP_B_Pod2_IntProf, selector: MP_FW_Active, name: blk1, from_card: 1, from_port: 20, to_card: 1, to_port: 20}
+      - create_access_port_selector: {name: MP_FW_Standby, access_port_profile: MP_B_Pod2_IntProf, policy_group: MP_FW_P2S_vPC, selector_type: range}
+      - create_access_port_block: {access_port_profile: MP_B_Pod2_IntProf, selector: MP_FW_Standby, name: blk1, from_card: 1, from_port: 22, to_card: 1, to_port: 22}
+      - create_access_port_selector: {name: MP_FW_FOL, access_port_profile: MP_B_Pod2_IntProf, policy_group: MP_FW_FOL_IPG, selector_type: range}
+      - create_access_port_block: {access_port_profile: MP_B_Pod2_IntProf, selector: MP_FW_FOL, name: blk1, from_card: 1, from_port: 23, to_card: 1, to_port: 23}
+
+  - step: 11
+    what: Switch profile MP_B_Pod2_SwProf (nodes 201-202) with MP_B_Pod2_IntProf
+    check: {source: fabric, path: "fabric_policies.leaf_profiles[name=MP_B_Pod2_SwProf]",
+            expect: {access_port_profiles: [MP_B_Pod2_IntProf],
+                     selectors: [{name: MP_B_Pod2_Sel, selector_type: range, node_blocks: [{name: blk1, from_node: 201, to_node: 202}]}]}}
+    write:
+      - create_leaf_profile: {name: MP_B_Pod2_SwProf, access_port_profiles: [MP_B_Pod2_IntProf], description: "Multi-pod firewall Model B, pod 2"}
+      - create_leaf_selector: {leaf_profile: MP_B_Pod2_SwProf, name: MP_B_Pod2_Sel, selector_type: range}
+      - create_leaf_node_block: {leaf_profile: MP_B_Pod2_SwProf, selector: MP_B_Pod2_Sel, name: blk1, from_node: 201, to_node: 202}
+
+  # ---- 6.3 The failover links: one Layer 2 BD and EPG per pod, untagged ports on vlan-228 ----------
+  - step: 12
+    what: Bridge domain MP_FW_FOL_Pod1_BD, Layer 2 only (no subnet, unicast routing off, L2 unknown unicast flood, ARP flooding)
+    check: {source: tenant, path: "bridge_domains[name=MP_FW_FOL_Pod1_BD]",
+            expect: {vrfs: [Presales_VRF], attributes: {unicast_routing: false, l2_unknown_unicast: flood, arp_flooding: true}}}
+    note: >-
+      No ACI gateway: the failover link is the pod-1 pair's own network. A bridge domain always
+      belongs to a VRF in ACI; with unicast routing off it routes nothing in it.
+    write:
+      - create_bridge_domain: {tenant: sales, vrf: Presales_VRF, name: MP_FW_FOL_Pod1_BD, description: Multi-pod firewall pod-1 pair failover link (Layer 2)}
+      - update_bridge_domain: {tenant: sales, name: MP_FW_FOL_Pod1_BD, unicast_routing: false, l2_unknown_unicast: flood, arp_flooding: true}
+
+  - step: 13
+    what: EPG MP_FW_FOL_Pod1_EPG (MultiPod_AP, MP_FW_FOL_Pod1_BD, VLAN ID 228)
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_FW_FOL_Pod1_EPG]",
+            expect: {bridge_domain: MP_FW_FOL_Pod1_BD, vid: 228, description: Multi-pod firewall pod-1 pair failover link}}
+    write:
+      - create_epg: {tenant: sales, application_profile: MultiPod_AP, bridge_domain: MP_FW_FOL_Pod1_BD, name: MP_FW_FOL_Pod1_EPG, vid: 228,
+                     description: Multi-pod firewall pod-1 pair failover link}
+
+  - step: 14
+    what: MP_FW_FOL_Pod1_EPG bound to the physical domain MP_FW_PhyDom
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_FW_FOL_Pod1_EPG].domains.domains[name=MP_FW_PhyDom]",
+            expect: {domain_type: physical}}
+    note: Resolution and deployment immediacy are not set (rule R6).
+    write:
+      - bind_epg_domain: {tenant: sales, application_profile: MultiPod_AP, epg: MP_FW_FOL_Pod1_EPG, domain: MP_FW_PhyDom, domain_type: physical}
+
+  - step: 15
+    what: MP_FW_FOL_Pod1_EPG on leaf-a eth1/23 (FW-P1-A's failover port), vlan-228 untagged
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_FW_FOL_Pod1_EPG].static_paths[node_id=101]",
+            expect: {module: 1, port: 23, encap: vlan-228, mode: untagged, pod_id: 1}}
+    note: Untagged because the ASA's failover interface is a plain interface without a subinterface (NIP decision D5).
+    write:
+      - create_static_path_binding: {tenant: sales, application_profile: MultiPod_AP, epg: MP_FW_FOL_Pod1_EPG, node_id: 101, pod_id: 1,
+                                     path_type: port, module: 1, port: 23, encap: vlan-228, mode: untagged}
+
+  - step: 16
+    what: MP_FW_FOL_Pod1_EPG on leaf-b eth1/23 (FW-P1-S's failover port), vlan-228 untagged
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_FW_FOL_Pod1_EPG].static_paths[node_id=102]",
+            expect: {module: 1, port: 23, encap: vlan-228, mode: untagged, pod_id: 1}}
+    write:
+      - create_static_path_binding: {tenant: sales, application_profile: MultiPod_AP, epg: MP_FW_FOL_Pod1_EPG, node_id: 102, pod_id: 1,
+                                     path_type: port, module: 1, port: 23, encap: vlan-228, mode: untagged}
+
+  - step: 17
+    what: Bridge domain MP_FW_FOL_Pod2_BD, Layer 2 only (no subnet, unicast routing off, L2 unknown unicast flood, ARP flooding)
+    check: {source: tenant, path: "bridge_domains[name=MP_FW_FOL_Pod2_BD]",
+            expect: {vrfs: [Presales_VRF], attributes: {unicast_routing: false, l2_unknown_unicast: flood, arp_flooding: true}}}
+    note: The pod-2 pair's own flood domain, separate from pod 1's (NIP decision D4).
+    write:
+      - create_bridge_domain: {tenant: sales, vrf: Presales_VRF, name: MP_FW_FOL_Pod2_BD, description: Multi-pod firewall pod-2 pair failover link (Layer 2)}
+      - update_bridge_domain: {tenant: sales, name: MP_FW_FOL_Pod2_BD, unicast_routing: false, l2_unknown_unicast: flood, arp_flooding: true}
+
+  - step: 18
+    what: EPG MP_FW_FOL_Pod2_EPG (MultiPod_AP, MP_FW_FOL_Pod2_BD, VLAN ID 228)
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_FW_FOL_Pod2_EPG]",
+            expect: {bridge_domain: MP_FW_FOL_Pod2_BD, vid: 228, description: Multi-pod firewall pod-2 pair failover link}}
+    write:
+      - create_epg: {tenant: sales, application_profile: MultiPod_AP, bridge_domain: MP_FW_FOL_Pod2_BD, name: MP_FW_FOL_Pod2_EPG, vid: 228,
+                     description: Multi-pod firewall pod-2 pair failover link}
+
+  - step: 19
+    what: MP_FW_FOL_Pod2_EPG bound to the physical domain MP_FW_PhyDom
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_FW_FOL_Pod2_EPG].domains.domains[name=MP_FW_PhyDom]",
+            expect: {domain_type: physical}}
+    note: Resolution and deployment immediacy are not set (rule R6).
+    write:
+      - bind_epg_domain: {tenant: sales, application_profile: MultiPod_AP, epg: MP_FW_FOL_Pod2_EPG, domain: MP_FW_PhyDom, domain_type: physical}
+
+  - step: 20
+    what: MP_FW_FOL_Pod2_EPG on leaf-c eth1/23 (FW-P2-A's failover port), vlan-228 untagged
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_FW_FOL_Pod2_EPG].static_paths[node_id=201]",
+            expect: {module: 1, port: 23, encap: vlan-228, mode: untagged, pod_id: 2}}
+    write:
+      - create_static_path_binding: {tenant: sales, application_profile: MultiPod_AP, epg: MP_FW_FOL_Pod2_EPG, node_id: 201, pod_id: 2,
+                                     path_type: port, module: 1, port: 23, encap: vlan-228, mode: untagged}
+
+  - step: 21
+    what: MP_FW_FOL_Pod2_EPG on leaf-d eth1/23 (FW-P2-S's failover port), vlan-228 untagged
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_FW_FOL_Pod2_EPG].static_paths[node_id=202]",
+            expect: {module: 1, port: 23, encap: vlan-228, mode: untagged, pod_id: 2}}
+    write:
+      - create_static_path_binding: {tenant: sales, application_profile: MultiPod_AP, epg: MP_FW_FOL_Pod2_EPG, node_id: 202, pod_id: 2,
+                                     path_type: port, module: 1, port: 23, encap: vlan-228, mode: untagged}
+
+  # ---- 6.4 The L4-L7 service: tracking, the two-destination redirect, the device, the graph -------
+  - step: 22
+    what: IP SLA monitoring policy MP_FW_SLA (ICMP, every 2 s)
+    check: {source: tenant, path: "json_intent.aci_l4l7_services.ip_sla_policies[name=MP_FW_SLA]",
+            expect: {sla_type: icmp, frequency: 2, description: Tracks the multi-pod firewall pairs}}
+    note: The detect multiplier is the APIC default 3 and is not written (rule R6).
+    write:
+      - create_ip_sla_policy: {tenant: sales, name: MP_FW_SLA, sla_type: icmp, frequency: 2, description: Tracks the multi-pod firewall pairs}
+
+  - step: 23
+    what: Redirect health group MP_HG_Pod1 (the pod-1 pair, 10.0.20.11)
+    check: {source: tenant, path: "json_intent.aci_l4l7_services.health_groups[name=MP_HG_Pod1]",
+            expect: {description: Multi-pod firewall pod-1 pair}}
+    write:
+      - create_pbr_health_group: {tenant: sales, name: MP_HG_Pod1, description: Multi-pod firewall pod-1 pair}
+
+  - step: 24
+    what: Redirect health group MP_HG_Pod2 (the pod-2 pair, 10.0.20.12)
+    check: {source: tenant, path: "json_intent.aci_l4l7_services.health_groups[name=MP_HG_Pod2]",
+            expect: {description: Multi-pod firewall pod-2 pair}}
+    write:
+      - create_pbr_health_group: {tenant: sales, name: MP_HG_Pod2, description: Multi-pod firewall pod-2 pair}
+
+  - step: 25
+    what: PBR policy MP_FW_PBR, two tracked destinations 10.0.20.11 and 10.0.20.12, resilient hashing, threshold 1 / 49 % Deny
+    check: {source: tenant, path: "json_intent.aci_l4l7_services.redirect_policies[name=MP_FW_PBR]",
+            expect: {destination_type: L3, anycast: false, pod_aware: false, resilient_hashing: true,
+                     ip_sla_policy: MP_FW_SLA, threshold_enable: true, min_threshold_percent: 1, max_threshold_percent: 49,
+                     threshold_down_action: deny,
+                     description: Redirect IT to web through the multi-pod firewall pairs (one per pod),
+                     destinations: [{ip: 10.0.20.11, mac: "00:00:0C:9F:F0:11", health_group: MP_HG_Pod1, description: Pod-1 pair one-arm},
+                                    {ip: 10.0.20.12, mac: "00:00:0C:9F:F0:12", health_group: MP_HG_Pod2, description: Pod-2 pair one-arm}]}}
+    note: >-
+      No anycast, no pod-aware redirection and no pod ID: the traffic is east-west and may cross pods,
+      so every leaf hashes over both pairs the same way (NIP Section 2.2). The hashing algorithm is
+      the APIC default (source IP, destination IP, protocol) and is not written (rule R6). Minimum 1 %
+      and maximum 49 % deny only when both pairs are down (NIP decision D8). The MACs are the
+      reference's, in the HSRPv2 range (D9).
+    write:
+      - create_pbr_policy: {tenant: sales, name: MP_FW_PBR, resilient_hashing: true, ip_sla_policy: MP_FW_SLA,
+                            threshold_enable: true, min_threshold_percent: 1, max_threshold_percent: 49, threshold_down_action: deny,
+                            description: Redirect IT to web through the multi-pod firewall pairs (one per pod),
+                            destinations: [{ip: 10.0.20.11, mac: "00:00:0C:9F:F0:11", health_group: MP_HG_Pod1, description: Pod-1 pair one-arm},
+                                           {ip: 10.0.20.12, mac: "00:00:0C:9F:F0:12", health_group: MP_HG_Pod2, description: Pod-2 pair one-arm}]}
+
+  - step: 26
+    what: L4-L7 device MP_FW (firewall, physical on MP_FW_PhyDom, GoTo, single context, one-arm cluster interface FW_OneArm on vlan-220)
+    check: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=MP_FW]",
+            expect: {device_type: PHYSICAL, physical_domain: MP_FW_PhyDom, service_type: FW, function_type: GoTo,
+                     context_aware: single-Context, managed: false,
+                     logical_interfaces: [{name: FW_OneArm, encap: vlan-220}],
+                     description: "Two ASA failover pairs, one per pod, one-arm"}}
+    write:
+      - create_l4l7_device: {tenant: sales, name: MP_FW, consumer_interface: FW_OneArm,
+                             service_type: FW, device_type: PHYSICAL, function_type: GoTo, context_aware: single-Context,
+                             physical_domain: MP_FW_PhyDom, description: "Two ASA failover pairs, one per pod, one-arm"}
+      - update_l4l7_logical_interface: {tenant: sales, device: MP_FW, name: FW_OneArm, encap: vlan-220}
+
+  - step: 27
+    what: Concrete device FW-P1-A (FW-P1-A-Data on the vPC MP_FW_P1A_vPC, pod 1) -> FW_OneArm
+    check: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=MP_FW].concrete_devices[name=FW-P1-A]",
+            expect: {interfaces: [{name: FW-P1-A-Data, path_type: vpc, pod_id: 1, node_id: 101, node_id2: 102, policy_group: MP_FW_P1A_vPC}]}}
+    write:
+      - create_concrete_device: {tenant: sales, device: MP_FW, name: FW-P1-A, device_type: PHYSICAL,
+                                 description: "Pod-1 pair, primary unit, Po10 on vPC MP_FW_P1A_vPC",
+                                 interfaces: [{name: FW-P1-A-Data, logical_interface: FW_OneArm, path_type: vpc, node_id: 101, node_id2: 102,
+                                               pod_id: 1, policy_group: MP_FW_P1A_vPC}]}
+
+  - step: 28
+    what: Concrete device FW-P1-S (FW-P1-S-Data on the vPC MP_FW_P1S_vPC, pod 1) -> FW_OneArm
+    check: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=MP_FW].concrete_devices[name=FW-P1-S]",
+            expect: {interfaces: [{name: FW-P1-S-Data, path_type: vpc, pod_id: 1, node_id: 101, node_id2: 102, policy_group: MP_FW_P1S_vPC}]}}
+    write:
+      - create_concrete_device: {tenant: sales, device: MP_FW, name: FW-P1-S, device_type: PHYSICAL,
+                                 description: "Pod-1 pair, secondary unit, Po10 on vPC MP_FW_P1S_vPC",
+                                 interfaces: [{name: FW-P1-S-Data, logical_interface: FW_OneArm, path_type: vpc, node_id: 101, node_id2: 102,
+                                               pod_id: 1, policy_group: MP_FW_P1S_vPC}]}
+
+  - step: 29
+    what: Concrete device FW-P2-A (FW-P2-A-Data on the vPC MP_FW_P2A_vPC, pod 2) -> FW_OneArm
+    check: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=MP_FW].concrete_devices[name=FW-P2-A]",
+            expect: {interfaces: [{name: FW-P2-A-Data, path_type: vpc, pod_id: 2, node_id: 201, node_id2: 202, policy_group: MP_FW_P2A_vPC}]}}
+    write:
+      - create_concrete_device: {tenant: sales, device: MP_FW, name: FW-P2-A, device_type: PHYSICAL,
+                                 description: "Pod-2 pair, primary unit, Po10 on vPC MP_FW_P2A_vPC",
+                                 interfaces: [{name: FW-P2-A-Data, logical_interface: FW_OneArm, path_type: vpc, node_id: 201, node_id2: 202,
+                                               pod_id: 2, policy_group: MP_FW_P2A_vPC}]}
+
+  - step: 30
+    what: Concrete device FW-P2-S (FW-P2-S-Data on the vPC MP_FW_P2S_vPC, pod 2) -> FW_OneArm
+    check: {source: tenant, path: "json_intent.aci_l4l7_services.devices[name=MP_FW].concrete_devices[name=FW-P2-S]",
+            expect: {interfaces: [{name: FW-P2-S-Data, path_type: vpc, pod_id: 2, node_id: 201, node_id2: 202, policy_group: MP_FW_P2S_vPC}]}}
+    write:
+      - create_concrete_device: {tenant: sales, device: MP_FW, name: FW-P2-S, device_type: PHYSICAL,
+                                 description: "Pod-2 pair, secondary unit, Po10 on vPC MP_FW_P2S_vPC",
+                                 interfaces: [{name: FW-P2-S-Data, logical_interface: FW_OneArm, path_type: vpc, node_id: 201, node_id2: 202,
+                                               pod_id: 2, policy_group: MP_FW_P2S_vPC}]}
+
+  - step: 31
+    what: Service graph MP_FW_PBR_SGT (node N1 on MP_FW, routed; both connectors FW_OneArm in MP_FW_SVC_BD with MP_FW_PBR)
+    check: {source: tenant, path: "json_intent.aci_l4l7_services.service_graphs[name=MP_FW_PBR_SGT]",
+            expect: {device: MP_FW, contract: MP_IT-Web_Ct, node_name: N1, template_type: FW_ROUTED,
+                     consumer: {logical_interface: FW_OneArm, redirect_policy: MP_FW_PBR, bridge_domain: MP_FW_SVC_BD, l3_destination: false},
+                     provider: {logical_interface: FW_OneArm, redirect_policy: MP_FW_PBR, bridge_domain: MP_FW_SVC_BD, l3_destination: false}}}
+    note: >-
+      One-arm: each pair receives and returns the traffic on the same interface, in the service
+      BD MP_FW_SVC_BD (the base's step 15). The connectors name that BD.
+    write:
+      - create_service_graph: {tenant: sales, name: MP_FW_PBR_SGT, contract: MP_IT-Web_Ct, device: MP_FW, node_name: N1, template_type: FW_ROUTED,
+                               consumer_logical_interface: FW_OneArm, consumer_redirect_policy: MP_FW_PBR, consumer_bridge_domain: MP_FW_SVC_BD,
+                               provider_logical_interface: FW_OneArm, provider_redirect_policy: MP_FW_PBR, provider_bridge_domain: MP_FW_SVC_BD,
+                               description: Multi-pod firewall Model B -- one-arm redirect to a pair per pod}
+
+  - step: 32
+    what: Subject Redirect_FW of MP_IT-Web_Ct with the service graph MP_FW_PBR_SGT (C1)
+    check: {source: tenant, path: "json_intent.aci_contracts.contracts[name=MP_IT-Web_Ct].subjects[name=Redirect_FW]",
+            expect: {filters: [MP_Web_Redirect_Flt], service_graph: MP_FW_PBR_SGT}}
+    note: The subject is the base's (its step 23); attaching the graph is the change C1.
+    write:
+      - create_contract_subject: {tenant: sales, contract: MP_IT-Web_Ct, name: Redirect_FW, filters: [MP_Web_Redirect_Flt],
+                                  service_graph: MP_FW_PBR_SGT}
+
+# The only change this NIP makes to an EXISTING object (NIP Section 4.4, rule R4).
+change_existing:
+  - id: C1
+    step: 32
+    question: >-
+      The NIP attaches the firewall's service graph MP_FW_PBR_SGT to the subject Redirect_FW of
+      MP_IT-Web_Ct, so that SSH, HTTP and HTTPS from the IT clients to the web servers pass one of
+      the two firewall pairs. Until then that traffic is permitted directly. Attach it?
+    check: {source: tenant, path: "json_intent.aci_contracts.contracts[name=MP_IT-Web_Ct].subjects[name=Redirect_FW]",
+            from: {filters: [MP_Web_Redirect_Flt]}, expect: {service_graph: MP_FW_PBR_SGT}}
+    note: create_contract_subject re-sends the subject with its filters and the graph; the subject's other settings stay the defaults.
+    write:
+      - create_contract_subject: {tenant: sales, contract: MP_IT-Web_Ct, name: Redirect_FW, filters: [MP_Web_Redirect_Flt],
+                                  service_graph: MP_FW_PBR_SGT}
+
+# The NIP's Section 8.1 ("Configuration on the APIC"), as read-back checks after the apply.
+verify_on_apic:
+  - {row: "vPC policy groups MP_FW_P1A_vPC, MP_FW_P1S_vPC, MP_FW_P2A_vPC, MP_FW_P2S_vPC with MP_FW_AAEP and LACP_Active", contains: "accbundle-MP_FW_P"}
+  - {row: "Access policy group MP_FW_FOL_IPG with MP_FW_AAEP",                 contains: "accportgrp-MP_FW_FOL_IPG"}
+  - {row: "MP_B_Pod1_IntProf: MP_FW_Active 1/20, MP_FW_Standby 1/22, MP_FW_FOL 1/23", contains: "accportprof-MP_B_Pod1_IntProf"}
+  - {row: "MP_B_Pod2_IntProf: MP_FW_Active 1/20, MP_FW_Standby 1/22, MP_FW_FOL 1/23", contains: "accportprof-MP_B_Pod2_IntProf"}
+  - {row: "MP_B_Pod1_SwProf: nodes 101-102",                                    contains: "nprof-MP_B_Pod1_SwProf"}
+  - {row: "MP_B_Pod2_SwProf: nodes 201-202",                                    contains: "nprof-MP_B_Pod2_SwProf"}
+  - row: "MP_FW_FOL_Pod1_BD: Layer 2 only (no unicast routing), L2 unknown unicast flood, ARP flooding"
+    contains: "BD-MP_FW_FOL_Pod1_BD"
+    expect:
+      - {object: BD-MP_FW_FOL_Pod1_BD, values: {unicastRoute: "no", unkMacUcastAct: flood, arpFlood: "yes"}}
+  - row: "MP_FW_FOL_Pod2_BD: Layer 2 only (no unicast routing), L2 unknown unicast flood, ARP flooding"
+    contains: "BD-MP_FW_FOL_Pod2_BD"
+    expect:
+      - {object: BD-MP_FW_FOL_Pod2_BD, values: {unicastRoute: "no", unkMacUcastAct: flood, arpFlood: "yes"}}
+  - row: "MP_FW_FOL_Pod1_EPG: MP_FW_PhyDom, leaf-a and leaf-b eth1/23 on vlan-228 untagged"
+    contains: "epg-MP_FW_FOL_Pod1_EPG"
+    expect:
+      - {object: "rspathAtt-[topology/pod-1/paths-101/pathep-[eth1/23]]", values: {encap: vlan-228, mode: untagged}}
+      - {object: "rspathAtt-[topology/pod-1/paths-102/pathep-[eth1/23]]", values: {encap: vlan-228, mode: untagged}}
+  - row: "MP_FW_FOL_Pod2_EPG: MP_FW_PhyDom, leaf-c and leaf-d eth1/23 on vlan-228 untagged"
+    contains: "epg-MP_FW_FOL_Pod2_EPG"
+    expect:
+      - {object: "rspathAtt-[topology/pod-2/paths-201/pathep-[eth1/23]]", values: {encap: vlan-228, mode: untagged}}
+      - {object: "rspathAtt-[topology/pod-2/paths-202/pathep-[eth1/23]]", values: {encap: vlan-228, mode: untagged}}
+  - row: "IP SLA MP_FW_SLA: ICMP, frequency 2 s, detect multiplier 3"
+    contains: "ipslaMonitoringPol-MP_FW_SLA"
+    expect:
+      - {object: ipslaMonitoringPol-MP_FW_SLA, values: {slaType: icmp, slaFrequency: "2", slaDetectMultiplier: "3"}}
+  - {row: "Health groups MP_HG_Pod1 and MP_HG_Pod2",                          contains: "redirectHealthGroup-MP_HG_Pod"}
+  - row: "PBR policy MP_FW_PBR: anycast off, pod-aware off, sip-dip-prototype, resilient hashing, IP SLA MP_FW_SLA, threshold 1 / 49 % Deny; destinations 10.0.20.11 (MP_HG_Pod1) and 10.0.20.12 (MP_HG_Pod2)"
+    contains: "svcRedirectPol-MP_FW_PBR"
+    expect:
+      - {object: svcRedirectPol-MP_FW_PBR, values: {destType: L3, AnycastEnabled: "no", programLocalPodOnly: "no",
+                                                    hashingAlgorithm: sip-dip-prototype, resilientHashEnabled: "yes",
+                                                    thresholdEnable: "yes", minThresholdPercent: "1", maxThresholdPercent: "49",
+                                                    thresholdDownAction: deny}}
+      - {object: "RedirectDest_ip-[10.0.20.11]", values: {ip: 10.0.20.11, mac: "00:00:0C:9F:F0:11"}}
+      - {object: "RedirectDest_ip-[10.0.20.12]", values: {ip: 10.0.20.12, mac: "00:00:0C:9F:F0:12"}}
+  - row: "L4-L7 device MP_FW: physical, MP_FW_PhyDom, GoTo, single context; FW_OneArm on vlan-220; FW-P1-A, FW-P1-S (pod 1), FW-P2-A, FW-P2-S (pod 2)"
+    contains: "lDevVip-MP_FW"
+    expect:
+      - {object: lDevVip-MP_FW, values: {devtype: PHYSICAL, svcType: FW, funcType: GoTo, contextAware: single-Context, managed: "no"}}
+      - {object: lIf-FW_OneArm, values: {encap: vlan-220}}
+  - row: "Service graph MP_FW_PBR_SGT: node N1 on MP_FW, routed, redirect"
+    contains: "AbsGraph-MP_FW_PBR_SGT"
+    expect:
+      - {object: AbsGraph-MP_FW_PBR_SGT, values: {uiTemplateType: ONE_NODE_FW_ROUTED}}
+      - {object: AbsNode-N1, values: {funcTemplateType: FW_ROUTED, funcType: GoTo, routingMode: Redirect}}
+  - {row: "MP_IT-Web_Ct: Redirect_FW with the service graph MP_FW_PBR_SGT", contains: "brc-MP_IT-Web_Ct"}
