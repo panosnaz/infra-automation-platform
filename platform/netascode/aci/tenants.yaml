@@ -409,6 +409,7 @@ apic:
       - name: Redirect_FW
         filters:
         - MP_Web_Redirect_Flt
+        service_graph: MP_FW_PBR_SGT
         reverse_filter_ports: true
         apply_both_directions: true
       description: IT clients to web servers -- selected traffic through the multi-pod
@@ -759,6 +760,24 @@ apic:
             path_type: vpc
             policy_group: MP_FW_P1S_vPC
           description: Pod-1 pair, secondary unit, Po10 on vPC MP_FW_P1S_vPC
+        - name: FW-P2-A
+          interfaces:
+          - name: FW-P2-A-Data
+            pod_id: 2
+            node_id: 201
+            node_id2: 202
+            path_type: vpc
+            policy_group: MP_FW_P2A_vPC
+          description: Pod-2 pair, primary unit, Po10 on vPC MP_FW_P2A_vPC
+        - name: FW-P2-S
+          interfaces:
+          - name: FW-P2-S-Data
+            pod_id: 2
+            node_id: 201
+            node_id2: 202
+            path_type: vpc
+            policy_group: MP_FW_P2S_vPC
+          description: Pod-2 pair, secondary unit, Po10 on vPC MP_FW_P2S_vPC
         promiscuous_mode: false
         logical_interfaces:
         - name: FW_OneArm
@@ -766,6 +785,8 @@ apic:
           concrete_interfaces:
           - FW-P1-A/FW-P1-A-Data
           - FW-P1-S/FW-P1-S-Data
+          - FW-P2-A/FW-P2-A-Data
+          - FW-P2-S/FW-P2-S-Data
       service_graphs:
       - name: FW_SGT
         device: FW
@@ -799,6 +820,23 @@ apic:
         node_name: N1
         description: Multi-pod Internet perimeter P1 -- anycast one-arm inter-VRF
           redirect
+        template_type: FW_ROUTED
+      - name: MP_FW_PBR_SGT
+        device: MP_FW
+        consumer:
+          bridge_domain: MP_FW_SVC_BD
+          l3_destination: false
+          redirect_policy: MP_FW_PBR
+          logical_interface: FW_OneArm
+        contract: MP_IT-Web_Ct
+        provider:
+          bridge_domain: MP_FW_SVC_BD
+          l3_destination: false
+          redirect_policy: MP_FW_PBR
+          logical_interface: FW_OneArm
+        node_name: N1
+        description: Multi-pod firewall Model B -- one-arm redirect to a pair per
+          pod
         template_type: FW_ROUTED
       redirect_policies:
       - name: DB_PBR
