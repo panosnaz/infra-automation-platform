@@ -889,26 +889,6 @@ apic:
       bundle_type: vpc
       description: Firewall Backup leg, leaf-a and leaf-b eth1/7
       lacp_policy: LACP_Active
-    - aep: MP_FW_AAEP
-      name: MP_FW_DATA_Pod1_vPC
-      bundle_type: vpc
-      description: FW-DC1 data (spanned EtherChannel), leaf-a and leaf-b eth1/20
-      lacp_policy: LACP_Active
-    - aep: MP_FW_AAEP
-      name: MP_FW_DATA_Pod2_vPC
-      bundle_type: vpc
-      description: FW-DC2 data (spanned EtherChannel), leaf-c and leaf-d eth1/20
-      lacp_policy: LACP_Active
-    - aep: MP_FW_AAEP
-      name: MP_FW_CCL_DC1_vPC
-      bundle_type: vpc
-      description: FW-DC1 cluster control link, leaf-a and leaf-b eth1/21
-      lacp_policy: LACP_Active
-    - aep: MP_FW_AAEP
-      name: MP_FW_CCL_DC2_vPC
-      bundle_type: vpc
-      description: FW-DC2 cluster control link, leaf-c and leaf-d eth1/21
-      lacp_policy: LACP_Active
     - aep: MP_PERIM_AAEP
       name: MP_PERIM_DATA_Pod1_vPC
       bundle_type: vpc
@@ -1006,48 +986,6 @@ apic:
           from_port: 7
         policy_group: FW_Backup_vPC
         selector_type: range
-    - name: MP_A1_Pod1_IntProf
-      selectors:
-      - name: MP_FW_Data
-        blocks:
-        - name: blk1
-          to_card: 1
-          to_port: 20
-          from_card: 1
-          from_port: 20
-        policy_group: MP_FW_DATA_Pod1_vPC
-        selector_type: range
-      - name: MP_FW_CCL
-        blocks:
-        - name: blk1
-          to_card: 1
-          to_port: 21
-          from_card: 1
-          from_port: 21
-        policy_group: MP_FW_CCL_DC1_vPC
-        selector_type: range
-      description: Multi-pod firewall Model A1, pod 1
-    - name: MP_A1_Pod2_IntProf
-      selectors:
-      - name: MP_FW_Data
-        blocks:
-        - name: blk1
-          to_card: 1
-          to_port: 20
-          from_card: 1
-          from_port: 20
-        policy_group: MP_FW_DATA_Pod2_vPC
-        selector_type: range
-      - name: MP_FW_CCL
-        blocks:
-        - name: blk1
-          to_card: 1
-          to_port: 21
-          from_card: 1
-          from_port: 21
-        policy_group: MP_FW_CCL_DC2_vPC
-        selector_type: range
-      description: Multi-pod firewall Model A1, pod 2
     - name: MP_P1_Pod1_IntProf
       selectors:
       - name: MP_PERIM_Data
