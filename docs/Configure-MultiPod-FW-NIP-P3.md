@@ -7,7 +7,8 @@
 | Document | Network Implementation Plan (NIP) |
 | Change | Internet access for the multi-pod IT clients and web servers, all of it inspected by the perimeter ASA Active/Standby pair of the server's own pod, with the Internet edge in its own VRF |
 | Variant | **Perimeter P3**: two independent ASA failover pairs, one per pod, one-arm, two tracked destinations with **pod-aware (location-based) redirection**, between the servers' VRF and the Internet VRF. Deployed on the base Prepare-MultiPod-FW-Base-NIP **after P1 has been reset** (decision D9). Perimeters P1–P6 replace each other on the same base, one at a time; an east-west model (A1, B or C) may sit beside it. |
-| Version / date | 1.1 · 16 December 2026 (revision history: Section 4.5) |
+| Version / date | 1.2 · 16 December 2026 (revision history: Section 4.5) |
+| Status | **Deployed 16 December 2026** (pipelines 751 and 754): every row of Section 8.1 verified on the APIC; the lab's faults are those of Section 8.2 |
 | Prepared by | Network Platform Engineering |
 | Reference | ACI Multi-Pod — Anycast PBR to an ASA Cluster (design document v14), Sections 13.3.2 and 13.3.7, option P3. Where this document differs from it, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -15,7 +16,7 @@
 
 > **Static routing instead of host routes, by decision (D1).** The reference's P3 advertises the servers' /32 host routes so that inbound traffic enters the pod where each server lives. This design keeps P1's static default routes with BFD and advertises nothing: every published service has its own address in its own pod, so the Internet routers reach the right pod by static routes of their own. That holds only under the three conditions of Section 4.2. If one fails, the reference's design (eBGP and host routes) is the one to use, and BFD on the BGP peers cannot be set by the platform yet (NS-29).
 
-> **Pod-aware redirection with the L3Out in a separate VRF is accepted (measured).** Cisco documents location-based PBR with the L3Out in the servers' VRF; the reference asked to validate the separate MP_Internet_VRF first. On 16 December 2026 the APIC (6.2) was asked directly, on a throwaway tenant with this design's shape: it accepted the pod-aware policy with pod IDs 1 and 2, IP SLA and health groups, applied the service graph and left no fault on the policy, the device or the graph (Section 8.2).
+> **Pod-aware redirection with the L3Out in a separate VRF is accepted (measured).** Cisco documents location-based PBR with the L3Out in the servers' VRF; the reference asked to validate the separate MP_Internet_VRF first. On 16 December 2026 the APIC (6.2) was asked directly, on a throwaway tenant with this design's shape: it accepted the pod-aware policy with pod IDs 1 and 2, IP SLA and health groups, applied the service graph and left no fault on the policy, the device or the graph. The same day it was deployed in tenant sales and read back with `programLocalPodOnly` yes and pod IDs 1 and 2 (Section 8.2).
 
 ## 1  Introduction
 
@@ -171,6 +172,7 @@ As in the base's Section 4.3. **Shared with the PBR lab and the east-west models
 |---|---|---|---|
 | 1.0 | 16 December 2026 | First edition. D1 decided 15 December 2026, D2–D6 on 16 December 2026. | Pipeline 751 (child of 742): stopped at the APIC (MP_PERIM_PBR's description held an apostrophe, which the APIC refuses, as in P1 1.0); 46 of Terraform's 51 objects created, the redirect policy and the 4 objects that depend on it not, Ansible's part not run |
 | 1.1 | 16 December 2026 | Change set: MP_PERIM_PBR's description without the apostrophe (Steps 35 and 36). No change to the design. | Deployed 16 December 2026 by pipeline 754 (child of 753, with 751's objects): Terraform add 5, Ansible 57 writes (C1–C4 included), drift none; verified, every row as the NIP says; 14 new faults, all on pod 2's nodes 201/202 (F1298 x6, F0699 x8) |
+| 1.2 | 16 December 2026 | Documentation only: deployment status (header), the deployment's results and the faults seen in the lab (Section 8.2), what to do when an apply stops at the APIC and the description characters it refuses (Step 48). No change to the design or the change set. | Nothing to deploy |
 
 ## 5  Implementation rules
 
@@ -512,6 +514,10 @@ Carried out by the engineer (rule R7). Tenant writes start pipelines by themselv
 
 **First** cancel the terraform_apply job of every older pipeline, **then** approve the newest one's. In the other order GitLab treats the older jobs as outdated deployments and refuses to cancel them (knowledge/runbooks/Nautobot-Pipeline-Webhook.md).
 
+**If the apply stops at the APIC** (as pipeline 751 did), what it created stays and Ansible's part does not run. Correct the intent through the platform; the correction starts a new pipeline whose plan shows only what is still missing (751 → 754: Terraform 5 creations, Ansible's part unchanged). Approve that one, after the same check.
+
+**Descriptions:** the APIC refuses `"` `'` `<` `=` `>` `[` `]` `^` `` ` `` and tab in a description, and more than 128 characters. Since 16 December 2026 the platform refuses them when the intent is written; before that, an apostrophe in Step 35 stopped pipeline 751 (and P1's pipeline 532).
+
 ## 8  Verification
 
 ### 8.1  Configuration on the APIC
@@ -541,6 +547,15 @@ Carried out by the engineer (rule R7). Tenant writes start pipelines by themselv
 ### 8.2  Platform checks
 
 Expected fault families, all from the pod that does not exist in this lab: **"Node Cannot Deploy EPG, Node belongs to different POD"** (F1298) and **"Node Not Leaf For Infra Policies"** (F0699 / F1299) on nodes 201 and 202, as for P1 and Model B.
+
+**Deployed (16 December 2026, pipelines 751 and 754).** `nip_demo.py verify --pipeline 754`: all 26 rows as Section 8.1 says, including `programLocalPodOnly` yes. The pipeline's fault check (`verify_apic_faults`) was red on 14 new faults, all on nodes 201 and 202: F1298 ×6 (the pod-2 failover EPG, the external EPG MP_INET_ExtEPG and the firewall's service EPG) and F0699 ×8 (the four pod-2 policy groups on each leaf); F1299 ×2 (MP_P3_Pod2_SwProf) had been raised during 751 and so counted as existing. On the leaves 101 and 102, outside what the fault check reads:
+
+| Fault | Where | Meaning in this lab | On a real fabric |
+|---|---|---|---|
+| F2995 (major) ×4 | leaf-a and leaf-b, health groups MP_PERIM_HG_Pod1 (10.0.32.11) and MP_PERIM_HG_Pod2 (10.0.32.12) | Destination tracked as down: nothing answers the IP SLA probes. Model B's destinations show the same. | A real alarm: the pair does not answer ICMP from the fabric. |
+| F110344 (warning) | leaf-a and leaf-b | A traffic-statistics threshold (TCA) the simulator raises on many objects. | Not configuration. |
+
+Each pod-1 leaf tracks both destinations, its own pod's and the other's; which one it would use after a whole pair fails is still T5's question (Section 2.3).
 
 **Measured with the same design on a throwaway tenant (16 December 2026, fixture `l4l7-pbr-p3-multipod.yaml`):** the APIC accepted the pod-aware redirect policy in this inter-VRF shape (`programLocalPodOnly` yes, pod IDs 1 and 2 on the destinations), with the IP SLA and both health-group relations formed; the device with its four concrete devices had no configuration issue and the graph instance was applied. Device and graph faults raised during creation cleared within a minute. The leaves 101 and 102 programmed both destinations with their pod IDs and report them operationally down (nothing answers in the lab) without a fault. The only lasting new faults were the pod-2 families above; in a Terraform-only run the server EPGs also raised F0467 ("no domain"), which the pipeline's Ansible domain binding prevents. After removal the APIC was back to its fault count before (1179).
 
