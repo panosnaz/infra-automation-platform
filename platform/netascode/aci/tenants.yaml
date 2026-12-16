@@ -927,7 +927,7 @@ apic:
         anycast: false
         pod_aware: true
         description: Redirect the multi-pod server traffic to the Internet through
-          the perimeter pair of the server's pod
+          the perimeter pair in the pod of the server
         destinations:
         - ip: 10.0.32.11
           mac: 00:00:0C:9F:F0:31
