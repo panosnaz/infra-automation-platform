@@ -1,0 +1,241 @@
+# Internet perimeter P3 of ACI_MultiPod_Anycast_PBR_FW_Cluster (v14 section 13.3.7), reduced to the question
+# v14 leaves open (2026-12-16): Cisco documents location-based (pod-aware) PBR with the L3Out in the servers'
+# VRF; does the APIC take it in an INTER-VRF contract whose provider is an L3Out external EPG in a separate
+# VRF, with the PBR node BD in that provider VRF ("validate support first")?
+#
+# Shape: the inter-VRF L3Out fixture (l4l7-pbr-anycast-l3out-intervrf.yaml) with Model B's tracked pairs:
+#   zz-inside VRF:   it-epg and web-epg (consumers), BD subnets shared
+#   zz-internet VRF: inet-l3out on leaf 101 eth1/34 (routed, static 0/0 with BFD), external EPG inet-ext
+#                    (0/1 + 128/1 import-security + shared-security, 0/0 shared-rtctrl) providing perim-ct,
+#                    and the firewall's service BD perim-svc-bd
+#   perim-pbr:       anycast off, POD-AWARE ON, two destinations with pod IDs 1 and 2, IP SLA, one health
+#                    group per pod, resilient hashing, threshold 1 / 49 % deny
+#   perim-fw:        one physical device, four concrete devices (an Active/Standby pair per pod)
+# Throwaway objects only (zz-*): ports eth1/30 (active vPCs), eth1/32 (standby vPCs), eth1/31 (servers),
+# eth1/34 (L3Out). The lab's Leaf101-102_vPC / Leaf201-202_vPC protection groups are used, not declared.
+#
+# EVIDENCE: live-verified apply + destroy 2026-12-16 in an isolated local state (APIC 6.2(1g)): plan 90 ->
+# apply 90 -> re-plan "No changes" -> destroy 90; faults 1179 before and after, no zz-p3 object left.
+# ANSWER: the APIC accepts it. Read back: programLocalPodOnly=yes, AnycastEnabled=no, sip-dip-prototype,
+# resilient hashing, threshold 1/49 deny; destinations podId 1 and 2 with their health groups and the IP SLA
+# relation `formed`; device and its four concrete devices without configIssues; graph instance `applied`.
+# The device/graph faults raised during creation (F0757-F0759, F0764, F0765, F0772) went to soaking-clearing
+# within a minute. The leaves 101/102 program both destinations with their pod IDs, operSt disabled /
+# no-oper-dest (nothing answers in the lab; no fault for it). New faults while applied: pod 2's (F1298,
+# F0699, F1299 -- no such switches) and F0467 "no domain" on the server ports, because the EPG domain
+# binding is Ansible's (ADR-023) and absent from a Terraform-only run. NOT proven: forwarding -- the
+# simulator forwards nothing, and it does not render inter-VRF L3Out zoning rules completely (see the
+# inter-VRF fixture), so which pair a leaf would actually pick is not observable here.
+apic:
+  fabric_policies:
+    vlan_pools:
+      - name: zz-p3-pool
+        alloc_mode: static
+        ranges:
+          - from: 3930        # vlan-3930: the pairs' one-arm leg; 3932/3933: the two server EPGs
+            to: 3933
+            alloc_mode: inherit
+            role: external
+  access_policies:
+    physical_domains:
+      - name: zz-p3-physdom
+        vlan_pool: zz-p3-pool
+    l3_domains:
+      - {name: zz-p3-l3dom}
+    aeps:
+      - name: zz-p3-aep
+        domains:
+          - zz-p3-physdom
+          - {name: zz-p3-l3dom, type: l3}
+    lacp_policies:
+      - {name: zz-p3-lacp, mode: active}
+    pc_vpc_policy_groups:
+      - {name: zz-p3-p1a-vpc, bundle_type: vpc, aep: zz-p3-aep, lacp_policy: zz-p3-lacp}
+      - {name: zz-p3-p1s-vpc, bundle_type: vpc, aep: zz-p3-aep, lacp_policy: zz-p3-lacp}
+      - {name: zz-p3-p2a-vpc, bundle_type: vpc, aep: zz-p3-aep, lacp_policy: zz-p3-lacp}
+      - {name: zz-p3-p2s-vpc, bundle_type: vpc, aep: zz-p3-aep, lacp_policy: zz-p3-lacp}
+    leaf_interface_policy_groups:
+      - {name: zz-p3-ipg, aep: zz-p3-aep}
+    access_port_profiles:
+      - name: zz-p3-p1-intprof
+        selectors:
+          - name: zz-p3-active
+            selector_type: range
+            policy_group: zz-p3-p1a-vpc
+            blocks: [{name: blk1, from_card: 1, from_port: 30, to_card: 1, to_port: 30}]
+          - name: zz-p3-standby
+            selector_type: range
+            policy_group: zz-p3-p1s-vpc
+            blocks: [{name: blk1, from_card: 1, from_port: 32, to_card: 1, to_port: 32}]
+          - name: zz-p3-hosts
+            selector_type: range
+            policy_group: zz-p3-ipg
+            blocks: [{name: blk1, from_card: 1, from_port: 31, to_card: 1, to_port: 31}]
+          - name: zz-p3-inet
+            selector_type: range
+            policy_group: zz-p3-ipg
+            blocks: [{name: blk1, from_card: 1, from_port: 34, to_card: 1, to_port: 34}]
+      - name: zz-p3-p2-intprof
+        selectors:
+          - name: zz-p3-active
+            selector_type: range
+            policy_group: zz-p3-p2a-vpc
+            blocks: [{name: blk1, from_card: 1, from_port: 30, to_card: 1, to_port: 30}]
+          - name: zz-p3-standby
+            selector_type: range
+            policy_group: zz-p3-p2s-vpc
+            blocks: [{name: blk1, from_card: 1, from_port: 32, to_card: 1, to_port: 32}]
+    leaf_profiles:
+      - name: zz-p3-p1-swprof
+        access_port_profiles: [zz-p3-p1-intprof]
+        selectors:
+          - name: zz-p3-p1-sel
+            selector_type: range
+            node_blocks:
+              - {name: blk1, from_node: 101, to_node: 102}
+      - name: zz-p3-p2-swprof
+        access_port_profiles: [zz-p3-p2-intprof]
+        selectors:
+          - name: zz-p3-p2-sel
+            selector_type: range
+            node_blocks:
+              - {name: blk1, from_node: 201, to_node: 202}
+  tenants:
+    - name: zz-p3
+      vrfs:
+        - name: zz-inside
+        - name: zz-internet
+      bridge_domains:
+        - name: it-bd
+          vrf: zz-inside
+          subnets:
+            - {ip: 10.253.30.254/24, private: true, shared: true}
+        - name: web-bd
+          vrf: zz-inside
+          subnets:
+            - {ip: 10.253.31.254/24, private: true, shared: true}
+        - name: perim-svc-bd
+          vrf: zz-internet
+          arp_flooding: true
+          ip_data_plane_learning: disabled
+          subnets:
+            - {ip: 10.253.32.254/24, private: true}
+      application_profiles:
+        - name: perim-ap
+          endpoint_groups:
+            - name: it-epg
+              bridge_domain: it-bd
+              physical_domains: [zz-p3-physdom]
+              consumed_contracts: [perim-ct]
+              static_paths:
+                - {pod_id: 1, node_id: 101, module: 1, port: 31, encap: vlan-3932}
+            - name: web-epg
+              bridge_domain: web-bd
+              physical_domains: [zz-p3-physdom]
+              consumed_contracts: [perim-ct]
+              static_paths:
+                - {pod_id: 1, node_id: 102, module: 1, port: 31, encap: vlan-3933}
+      l3outs:
+        - name: inet-l3out
+          vrf: zz-internet
+          domain: zz-p3-l3dom
+          node_profiles:
+            - name: np
+              nodes:
+                - node_id: 101
+                  pod_id: 1
+                  router_id: 10.253.255.101
+                  router_id_as_loopback: false
+                  static_routes:
+                    - prefix: 0.0.0.0/0
+                      bfd: true
+                      next_hops:
+                        - {ip: 10.253.40.2}
+              interface_profiles:
+                - name: ifp
+                  interfaces:
+                    - {node_id: 101, pod_id: 1, module: 1, port: 34, ip: 10.253.40.1/30}
+          external_epgs:
+            - name: inet-ext
+              provided_contracts: [perim-ct]
+              subnets:
+                - {ip: 0.0.0.0/1, scope: [import-security, shared-security]}
+                - {ip: 128.0.0.0/1, scope: [import-security, shared-security]}
+                - {ip: 0.0.0.0/0, scope: [shared-rtctrl]}
+      filters:
+        - name: ip-any
+          entries:
+            - {name: ip, ether_type: ip}
+      contracts:
+        - name: perim-ct
+          scope: tenant
+          subjects:
+            - name: redirect-perim
+              filters: [ip-any]
+              service_graph: perim-pbr-sgt
+      services:
+        ip_sla_policies:
+          - name: perim-sla
+            sla_type: icmp
+            frequency: 2
+        health_groups:
+          - name: perim-hg-p1
+          - name: perim-hg-p2
+        redirect_policies:
+          - name: perim-pbr
+            destination_type: L3
+            anycast: false
+            pod_aware: true                # north-south: each leaf redirects to its own pod's pair
+            resilient_hashing: true
+            ip_sla_policy: perim-sla
+            threshold_enable: true
+            min_threshold_percent: 1
+            max_threshold_percent: 49
+            threshold_down_action: deny
+            destinations:
+              - {ip: 10.253.32.11, mac: "00:00:0C:9F:F0:31", pod_id: 1, health_group: perim-hg-p1}
+              - {ip: 10.253.32.12, mac: "00:00:0C:9F:F0:32", pod_id: 2, health_group: perim-hg-p2}
+        devices:
+          - name: perim-fw
+            service_type: FW
+            device_type: Physical
+            physical_domain: zz-p3-physdom
+            function_type: GoTo
+            managed: false
+            context_aware: single-Context
+            promiscuous_mode: true
+            concrete_devices:
+              - name: p1-a
+                interfaces:
+                  - {name: data, path_type: vpc, pod_id: 1, node_id: 101, node_id2: 102, policy_group: zz-p3-p1a-vpc}
+              - name: p1-s
+                interfaces:
+                  - {name: data, path_type: vpc, pod_id: 1, node_id: 101, node_id2: 102, policy_group: zz-p3-p1s-vpc}
+              - name: p2-a
+                interfaces:
+                  - {name: data, path_type: vpc, pod_id: 2, node_id: 201, node_id2: 202, policy_group: zz-p3-p2a-vpc}
+              - name: p2-s
+                interfaces:
+                  - {name: data, path_type: vpc, pod_id: 2, node_id: 201, node_id2: 202, policy_group: zz-p3-p2s-vpc}
+            logical_interfaces:
+              - name: perim-onearm
+                encap: vlan-3930
+                concrete_interfaces: ["p1-a/data", "p1-s/data", "p2-a/data", "p2-s/data"]
+        service_graphs:
+          - name: perim-pbr-sgt
+            contract: perim-ct
+            device: perim-fw
+            node_name: N1
+            function_type: GoTo
+            managed: false
+            template_type: FW_ROUTED
+            consumer:
+              logical_interface: perim-onearm
+              bridge_domain: perim-svc-bd
+              redirect_policy: perim-pbr
+              l3_destination: true
+            provider:
+              logical_interface: perim-onearm
+              bridge_domain: perim-svc-bd
+              redirect_policy: perim-pbr
+              l3_destination: true
