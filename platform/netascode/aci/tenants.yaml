@@ -56,16 +56,16 @@ apic:
       subnets:
       - ip: 10.0.30.254/24
         public: false
-        private: true
-        shared: false
+        private: false
+        shared: true
       vrf: Presales_VRF
     - name: MP_WEB_BD
       unicast_routing: true
       subnets:
       - ip: 10.0.31.254/24
         public: false
-        private: true
-        shared: false
+        private: false
+        shared: true
       vrf: Presales_VRF
     - name: MP_PERIM_SVC_BD
       unicast_routing: true
@@ -168,6 +168,7 @@ apic:
         description: Multi-pod IT clients -- redirect consumer
         consumed_contracts:
         - MP_IT-Web_Ct
+        - MP_PERIM_Ct
         domains:
         - name: vCenter_VMM
           domain_type: vmm
@@ -178,6 +179,8 @@ apic:
         description: Multi-pod web servers -- redirect provider
         provided_contracts:
         - MP_IT-Web_Ct
+        consumed_contracts:
+        - MP_PERIM_Ct
         domains:
         - name: vCenter_VMM
           domain_type: vmm
@@ -439,6 +442,9 @@ apic:
       - name: Redirect_PERIM
         filters:
         - MP_Any_Flt
+        service_graph: MP_PERIM_PBR_SGT
+        reverse_filter_ports: true
+        apply_both_directions: true
       description: Multi-pod servers to the Internet -- all traffic through the perimeter
         firewall
     l3outs:
@@ -767,6 +773,61 @@ apic:
           - FW-P1-S/FW-P1-S-Data
           - FW-P2-A/FW-P2-A-Data
           - FW-P2-S/FW-P2-S-Data
+      - name: MP_PERIM_FW
+        managed: false
+        trunking: false
+        description: Two perimeter ASA failover pairs, one per pod, one-arm
+        device_type: PHYSICAL
+        service_type: FW
+        context_aware: single-Context
+        function_type: GoTo
+        physical_domain: MP_PERIM_PhyDom
+        concrete_devices:
+        - name: PERIM-P1-A
+          interfaces:
+          - name: PERIM-P1-A-Data
+            pod_id: 1
+            node_id: 101
+            node_id2: 102
+            path_type: vpc
+            policy_group: MP_PERIM_P1A_vPC
+          description: Pod-1 perimeter pair, primary unit, Po10 on vPC MP_PERIM_P1A_vPC
+        - name: PERIM-P1-S
+          interfaces:
+          - name: PERIM-P1-S-Data
+            pod_id: 1
+            node_id: 101
+            node_id2: 102
+            path_type: vpc
+            policy_group: MP_PERIM_P1S_vPC
+          description: Pod-1 perimeter pair, secondary unit, Po10 on vPC MP_PERIM_P1S_vPC
+        - name: PERIM-P2-A
+          interfaces:
+          - name: PERIM-P2-A-Data
+            pod_id: 2
+            node_id: 201
+            node_id2: 202
+            path_type: vpc
+            policy_group: MP_PERIM_P2A_vPC
+          description: Pod-2 perimeter pair, primary unit, Po10 on vPC MP_PERIM_P2A_vPC
+        - name: PERIM-P2-S
+          interfaces:
+          - name: PERIM-P2-S-Data
+            pod_id: 2
+            node_id: 201
+            node_id2: 202
+            path_type: vpc
+            policy_group: MP_PERIM_P2S_vPC
+          description: Pod-2 perimeter pair, secondary unit, Po10 on vPC MP_PERIM_P2S_vPC
+        promiscuous_mode: false
+        logical_interfaces:
+        - name: PERIM_OneArm
+          encap: vlan-230
+          concrete_interfaces:
+          - PERIM-P1-A/PERIM-P1-A-Data
+          - PERIM-P1-S/PERIM-P1-S-Data
+          - PERIM-P2-A/PERIM-P2-A-Data
+          - PERIM-P2-S/PERIM-P2-S-Data
       service_graphs:
       - name: FW_SGT
         device: FW
@@ -800,6 +861,23 @@ apic:
         node_name: N1
         description: Multi-pod firewall Model B -- one-arm redirect to a pair per
           pod
+        template_type: FW_ROUTED
+      - name: MP_PERIM_PBR_SGT
+        device: MP_PERIM_FW
+        consumer:
+          bridge_domain: MP_PERIM_SVC_BD
+          l3_destination: false
+          redirect_policy: MP_PERIM_PBR
+          logical_interface: PERIM_OneArm
+        contract: MP_PERIM_Ct
+        provider:
+          bridge_domain: MP_PERIM_SVC_BD
+          l3_destination: false
+          redirect_policy: MP_PERIM_PBR
+          logical_interface: PERIM_OneArm
+        node_name: N1
+        description: Multi-pod Internet perimeter P3 -- pod-aware one-arm inter-VRF
+          redirect to a pair per pod
         template_type: FW_ROUTED
       redirect_policies:
       - name: DB_PBR
