@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from mcp_server.schemas.apic_text import ApicDescription
+
 # Same naming convention the live OPA policy_check job already enforces
 # (Execution-Framework.md Milestone 3, docker/platform-api/policy/cisco_aci/tenant_naming.rego)
 # -- validating it here too gives a fast, clear MCP-side error instead of a
@@ -38,7 +40,7 @@ def _validate_aci_name(v: str) -> str:
 
 class CreateTenantRequest(BaseModel):
     name: str = Field(description="Tenant name, e.g. 'finance'. Must match ^[a-z0-9-]+$ (lowercase, digits, hyphens only) -- the same rule the pipeline's OPA policy_check job enforces.")
-    description: str = Field(default="", description="Optional free-text description")
+    description: ApicDescription = Field(default="", description="Optional free-text description")
 
     @field_validator("name")
     @classmethod
@@ -58,7 +60,7 @@ class CreateVrfRequest(BaseModel):
 
     tenant: str = Field(description="Name of the existing Tenant this VRF belongs to.")
     name: str = Field(description="VRF name.")
-    description: str = Field(default="", description="Optional free-text description")
+    description: ApicDescription = Field(default="", description="Optional free-text description")
 
     @field_validator("name")
     @classmethod
@@ -81,7 +83,7 @@ class CreateBridgeDomainRequest(BaseModel):
         description="Gateway IP/prefix for the BD subnet, or omit for a BD whose subnet is defined under an EPG.",
     )
     subnet_scope: str = Field(default="private", description="BD subnet scope, typically 'private' or 'shared'.")
-    description: str = Field(default="", description="Optional free-text description")
+    description: ApicDescription = Field(default="", description="Optional free-text description")
     l3outs: list[str] = Field(
         default_factory=list,
         description=(
@@ -111,7 +113,7 @@ class CreateEpgRequest(BaseModel):
     subnet_scope: str = Field(default="private", description="EPG subnet scope, typically 'private' or 'shared'.")
     provided_contracts: list[str] = Field(default_factory=list)
     consumed_contracts: list[str] = Field(default_factory=list)
-    description: str = Field(default="", description="Optional free-text description")
+    description: ApicDescription = Field(default="", description="Optional free-text description")
 
     @field_validator("name")
     @classmethod
@@ -157,7 +159,7 @@ class CreateSecurityDomainRequest(BaseModel):
             "Nautobot Location holding this fabric's intent. Omit it and the single Location is used automatically -- a Location name is an environment fact and does not belong in a default (this lab's is 'Isolated Lab Site', the upstream lab's is 'ACI-Lab', and a hardcoded default can only ever be right for one of them). Supply it explicitly only when more than one Location exists."
         ),
     )
-    description: str = Field(default="", description="Optional free-text description")
+    description: ApicDescription = Field(default="", description="Optional free-text description")
 
     @field_validator("name")
     @classmethod
@@ -211,7 +213,7 @@ class CreateContractRequest(BaseModel):
     scope: str = Field(default="context", description="Contract scope. Allowed: 'context', 'tenant', 'application-profile', 'global'.")
     ether_type: str = Field(default="ip", description="Filter entry ether type, only used when the filter is newly created.")
     ip_protocol: str = Field(default="unspecified", description="Filter entry IP protocol, only used when the filter is newly created.")
-    description: str = Field(default="", description="Optional free-text description")
+    description: ApicDescription = Field(default="", description="Optional free-text description")
     subject_name: str | None = Field(
         default=None,
         description="Name of the contract's first subject. Unset: '<contract>-subj'. Add further subjects "
@@ -246,7 +248,7 @@ class FilterEntrySpec(BaseModel):
     icmpv4_type: str | None = Field(default=None, description="ICMPv4 type, e.g. 'echo', 'echo-rep', 'unspecified'.")
     icmpv6_type: str | None = Field(default=None, description="ICMPv6 type.")
     match_dscp: str | None = Field(default=None, description="DSCP value to match.")
-    description: str = Field(default="", description="Optional free-text description")
+    description: ApicDescription = Field(default="", description="Optional free-text description")
 
     @field_validator("name")
     @classmethod
@@ -261,7 +263,7 @@ class CreateFilterRequest(BaseModel):
     tenant: str = Field(description="Name of the existing Tenant this Filter belongs to.")
     name: str = Field(description="Filter name.")
     entries: list[FilterEntrySpec] = Field(min_length=1, description="One or more filter entries (vzEntry).")
-    description: str = Field(default="", description="Optional free-text description")
+    description: ApicDescription = Field(default="", description="Optional free-text description")
 
     @field_validator("name")
     @classmethod
@@ -294,7 +296,7 @@ class CreateContractSubjectRequest(BaseModel):
     reverse_filter_ports: bool = Field(default=True, description="Reverse source/destination ports on the return direction. Only meaningful when apply_both_directions is true.")
     priority: str | None = Field(default=None, description="QoS priority: 'unspecified', 'level1', 'level2', 'level3'.")
     target_dscp: str | None = Field(default=None, description="Target DSCP marking.")
-    description: str = Field(default="", description="Optional free-text description")
+    description: ApicDescription = Field(default="", description="Optional free-text description")
     service_graph: str | None = Field(
         default=None,
         description=(
@@ -375,7 +377,7 @@ class CreateL3OutRequest(BaseModel):
     name: str = Field(description="L3Out name.")
     external_epg_name: str = Field(description="External EPG name for this L3Out.")
     subnet: str = Field(default="0.0.0.0/0", description="External subnet (CIDR) for the External EPG, e.g. '0.0.0.0/0'.")
-    description: str = Field(default="", description="Optional free-text description")
+    description: ApicDescription = Field(default="", description="Optional free-text description")
 
     @field_validator("name", "external_epg_name")
     @classmethod
@@ -407,7 +409,7 @@ class CreateVlanPoolRequest(BaseModel):
     alloc_mode: str = Field(default="static", description="Pool allocation mode. Allowed: 'static', 'dynamic'.")
     range_alloc_mode: str | None = Field(default=None, description="Range-level allocation mode override. Allowed: 'static', 'dynamic', 'inherit' (default).")
     role: str = Field(default="external", description="Range role. Allowed: 'external' (used by Physical/L3 Domains), 'internal' (used by VMM Domains).")
-    description: str = Field(default="", description="Optional free-text description, only applied when the pool is newly created.")
+    description: ApicDescription = Field(default="", description="Optional free-text description, only applied when the pool is newly created.")
 
     @field_validator("name")
     @classmethod
@@ -434,7 +436,7 @@ class CreateVrfRouteLeakRequest(BaseModel):
     destination_vrf: str = Field(description="Existing destination VRF name.")
     subnet: str = Field(description="Subnet to leak, for example 10.10.10.0/24.")
     allow_l3out_advertisement: bool = Field(default=False, description="Allow the leaked route to be advertised through an L3Out.")
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @field_validator("name", "source_vrf", "destination_vrf")
     @classmethod
@@ -487,7 +489,7 @@ class CreatePhysicalDomainRequest(BaseModel):
 class CreateLeafInterfaceProfileRequest(FabricPolicyRequest):
     node_id: int = Field(ge=1)
     pod_id: int = Field(default=1, ge=1)
-    description: str = Field(default="", description="Optional description.")
+    description: ApicDescription = Field(default="", description="Optional description.")
 
 
 class CreateFabricDeviceRequest(BaseModel):
@@ -517,7 +519,7 @@ class CreateFabricDeviceRequest(BaseModel):
         ),
     )
     model: str = "Nexus 9000v"
-    description: str = ""
+    description: ApicDescription = ""
 
     @field_validator("role")
     @classmethod
@@ -530,7 +532,7 @@ class CreateFabricDeviceRequest(BaseModel):
 class CreateFabricInterfaceRequest(BaseModel):
     device: str
     name: str
-    description: str = ""
+    description: ApicDescription = ""
     enabled: bool = True
 
 
@@ -542,7 +544,7 @@ class CreateInterfaceSelectorRequest(FabricPolicyRequest):
 
 
 class CreateAccessPortProfileRequest(FabricPolicyRequest):
-    description: str = ""
+    description: ApicDescription = ""
 
 
 class CreateAccessPortSelectorRequest(FabricPolicyRequest):
@@ -564,7 +566,7 @@ class CreateAccessPortBlockRequest(BaseModel):
 
 class CreateLeafProfileRequest(FabricPolicyRequest):
     access_port_profiles: list[str] = Field(default_factory=list)
-    description: str = ""
+    description: ApicDescription = ""
 
 
 class CreateLeafSelectorRequest(BaseModel):
@@ -644,7 +646,7 @@ class CreateProtocolL3OutRequest(BaseModel):
     name: str
     vrf: str
     domain: str
-    description: str = ""
+    description: ApicDescription = ""
     external_epgs: list[dict] = Field(default_factory=list)
 
     @field_validator("name")
@@ -692,7 +694,7 @@ class CreateNdInterfacePolicyRequest(BaseModel):
     router_advertisement_interval: int | None = Field(default=None, ge=0, description="Interval between router advertisements, seconds.")
     router_advertisement_lifetime: int | None = Field(default=None, ge=0, description="Router lifetime advertised in router advertisements, seconds.")
     controller_state: str | None = Field(default=None, description="ND controller state flags, for example 'managed-cfg' or 'other-cfg'.")
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @field_validator("name")
     @classmethod
@@ -736,7 +738,7 @@ class CreateDppPolicyRequest(BaseModel):
     violate_action: str | None = Field(default=None, description="Action for traffic violating the peak rate.")
     violate_mark_cos: str | None = Field(default=None, description="CoS value to mark violating traffic with.")
     violate_mark_dscp: str | None = Field(default=None, description="DSCP value to mark violating traffic with.")
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @field_validator("name")
     @classmethod
@@ -785,7 +787,7 @@ class CreatePimInterfacePolicyRequest(BaseModel):
     join_prune_interval: int | None = Field(default=None, ge=0, description="Join/prune interval, seconds.")
     control_state: str | None = Field(default=None, description="PIM control flags, for example 'border' or 'passive'.")
     auth_type: str | None = Field(default=None, description="Neighbour authentication type, for example 'none' or 'ah-md5'. The key itself is supplied as a sensitive Terraform variable, never here.")
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @field_validator("name")
     @classmethod
@@ -809,7 +811,7 @@ class CreateIgmpInterfacePolicyRequest(BaseModel):
     startup_query_count: int | None = Field(default=None, ge=0, description="Number of queries sent at startup.")
     startup_query_interval: int | None = Field(default=None, ge=0, description="Interval between startup queries, seconds.")
     control: str | None = Field(default=None, description="IGMP control flags, for example 'allow-v3-asm' or 'fast-leave'.")
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @field_validator("name")
     @classmethod
@@ -835,7 +837,7 @@ class CreateCustomQosPolicyRequest(BaseModel):
         default_factory=list,
         description="Dot1p-to-priority mappings, same shape as dscp_to_priority_maps but over CoS values.",
     )
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @field_validator("name")
     @classmethod
@@ -947,7 +949,7 @@ class MatchPrefixSpec(BaseModel):
         default=0, ge=0, le=128,
         description="Prefix-list 'le' bound. 0 means unset.",
     )
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @model_validator(mode="after")
     def _mask_bounds_are_ordered(self):
@@ -1080,7 +1082,7 @@ class AddMatchRulePrefixRequest(BaseModel):
     aggregate: bool = Field(default=False, description="APIC's Aggregate checkbox.")
     greater_than_mask: int = Field(default=0, ge=0, le=128, description="Prefix-list 'ge' bound; 0 = unset.")
     less_than_mask: int = Field(default=0, ge=0, le=128, description="Prefix-list 'le' bound; 0 = unset.")
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
 
 class CreateL3DomainRequest(BaseModel):
@@ -1116,7 +1118,7 @@ class CreateMatchRuleRequest(BaseModel):
     tenant: str = Field(description="Name of the existing Tenant that owns this match rule.")
     name: str = Field(description="Match rule name, e.g. 'match-permit-prefix-out'.")
     prefixes: list[MatchPrefixSpec] = Field(description="Prefixes this rule matches.")
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @field_validator("name")
     @classmethod
@@ -1149,7 +1151,7 @@ class RouteControlContextSpec(BaseModel):
         ),
     )
     set_rule: str | None = Field(default=None, description="Optional action/set rule profile name to apply to matched routes.")
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @field_validator("name")
     @classmethod
@@ -1191,7 +1193,7 @@ class CreateRouteControlProfileRequest(BaseModel):
             "with the external EPG's subnet flags)."
         ),
     )
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @field_validator("name", "l3out")
     @classmethod
@@ -1308,7 +1310,7 @@ class CreateOspfInterfacePolicyRequest(BaseModel):
     authentication_key_id: int | None = Field(default=None, ge=0)
     cost: int | None = Field(default=None, ge=1)
     priority: int | None = Field(default=None, ge=0)
-    description: str = ""
+    description: ApicDescription = ""
 
 
 class AepDomainSpec(BaseModel):
@@ -1462,7 +1464,7 @@ class CreateL4L7DeviceRequest(BaseModel):
     physical_domain: str | None = Field(default=None, description="Existing Physical Domain name. Required when device_type is PHYSICAL -- the provider makes the physDomP relation mandatory for a physical service device.")
     trunking: bool = Field(default=False, description="Trunking port mode on the service device interfaces (vnsLDevVip.trunking).")
     promiscuous_mode: bool = Field(default=False, description="Promiscuous mode -- normally required for a virtual firewall/ADC on a VMM domain to see traffic not addressed to its own MAC (vnsLDevVip.promMode).")
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @field_validator("name", "consumer_interface", "provider_interface")
     @classmethod
@@ -1526,7 +1528,7 @@ class UpdateL4L7DeviceRequest(BaseModel):
     device_type: str | None = Field(default=None, description="New type: 'VIRTUAL' or 'PHYSICAL'.")
     physical_domain: str | None = Field(default=None, description="Existing Physical Domain. Required when the new type is PHYSICAL.")
     vmm_domain: str | None = Field(default=None, description="Existing VMM Domain. Required when the new type is VIRTUAL.")
-    description: str | None = Field(default=None, description="New description.")
+    description: ApicDescription | None = Field(default=None, description="New description.")
 
     @field_validator("device_type")
     @classmethod
@@ -1696,7 +1698,7 @@ class CreateConcreteDeviceRequest(BaseModel):
         ),
     )
     vendor: str = Field(default="VMware", description="VMM vendor, used to build the controller DN.")
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @field_validator("name", "device")
     @classmethod
@@ -1786,7 +1788,7 @@ class CreateServiceGraphRequest(BaseModel):
         "names the same service BD on both connectors."))
     node_name: str = Field(default="node-1", description="Logical graph node name.")
     template_type: str = Field(default="FW_ROUTED", description="ACI service graph template type.")
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @field_validator("consumer_bridge_domain", "provider_bridge_domain")
     @classmethod
@@ -1820,7 +1822,7 @@ class PbrDestinationSpec(BaseModel):
         default=None,
         description="Name of an existing redirect health group that tracks this destination. Without one the destination is never health-checked and keeps receiving traffic after it dies.",
     )
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
 
 class CreatePbrHealthGroupRequest(BaseModel):
@@ -1829,7 +1831,7 @@ class CreatePbrHealthGroupRequest(BaseModel):
 
     tenant: str = Field(description="Name of the existing Tenant that owns the health group.")
     name: str = Field(description="Redirect health group name.")
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @field_validator("name")
     @classmethod
@@ -1849,7 +1851,7 @@ class CreateIpSlaPolicyRequest(BaseModel):
     detect_multiplier: int | None = Field(default=None, ge=1, description="Consecutive missed probes before the destination is declared down.")
     timeout: int | None = Field(default=None, ge=1, description="Per-probe timeout in milliseconds.")
     threshold: int | None = Field(default=None, ge=0, description="Rising threshold in milliseconds.")
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @field_validator("name")
     @classmethod
@@ -1895,7 +1897,7 @@ class CreatePbrPolicyRequest(BaseModel):
     min_threshold_percent: int | None = Field(default=None, ge=0, le=100, description="Percentage of live destinations below which threshold_down_action fires.")
     max_threshold_percent: int | None = Field(default=None, ge=0, le=100, description="Percentage at which the group is considered healthy again.")
     threshold_down_action: str | None = Field(default=None, description="Action when below threshold: 'permit', 'deny' or 'bypass'.")
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @field_validator("name")
     @classmethod
@@ -1980,7 +1982,7 @@ class PbrDestinationUpdate(BaseModel):
     """A change to one existing destination of a PBR policy, found by its IP."""
 
     ip: str = Field(description="IP address of the existing destination. It identifies the destination and cannot be changed.")
-    description: str | None = Field(default=None, min_length=1, max_length=128, description="New description.")
+    description: ApicDescription | None = Field(default=None, min_length=1, max_length=128, description="New description.")
     mac: str | None = Field(
         default=None, pattern=r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$",
         description="New MAC address, e.g. '00:1B:2C:3D:4E:5F': the firewall's own interface MAC.")
@@ -1998,7 +2000,7 @@ class UpdatePbrPolicyRequest(BaseModel):
 
     tenant: str = Field(description="Name of the Tenant that owns the redirect policy.")
     name: str = Field(description="Name of the existing PBR redirect policy.")
-    description: str | None = Field(default=None, min_length=1, max_length=128, description="New description of the policy.")
+    description: ApicDescription | None = Field(default=None, min_length=1, max_length=128, description="New description of the policy.")
     destinations: list[PbrDestinationUpdate] = Field(
         default_factory=list, description="Changes to existing destinations, each found by its ip. Destinations not listed stay as they are.")
 
@@ -2024,7 +2026,7 @@ class CreateOneArmServiceGraphRequest(BaseModel):
     redirect_policy: str = Field(description="Existing PBR redirect policy used by the one arm.")
     node_name: str = Field(default="node-1", description="Logical graph node name.")
     template_type: str = Field(default="ONE_NODE_ADC_ONE_ARM", description="One-arm ACI service graph UI template type.")
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @field_validator("name", "contract", "device", "logical_interface", "redirect_policy", "node_name")
     @classmethod
@@ -2044,7 +2046,7 @@ class CreatePbrContractRequest(BaseModel):
     provider_epg: str = Field(description="Existing VLAN-backed provider EPG name.")
     ether_type: str = Field(default="ip", description="Filter entry ether type when the filter is newly created.")
     ip_protocol: str = Field(default="unspecified", description="Filter entry IP protocol when the filter is newly created.")
-    description: str = Field(default="", description="Optional free-text description.")
+    description: ApicDescription = Field(default="", description="Optional free-text description.")
 
     @field_validator("name", "filter_name", "service_graph", "consumer_epg", "provider_epg")
     @classmethod

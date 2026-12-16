@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from typing import Annotated
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -165,11 +166,23 @@ def _register_with_mcp(server: MCPServer, spec, available_clients: dict) -> None
     # default argument" -- and stops the server starting -- whenever a schema
     # declares a required field after an optional one, which an inherited
     # optional base field (e.g. `location`) makes unavoidable (2026-10-12).
+    #
+    # The annotation keeps the field's metadata. Pydantic strips an Annotated
+    # type down to its bare type in `.annotation` and keeps the rest in
+    # `.metadata`; passing only `.annotation` advertised `description: str`
+    # with no hint of what the APIC refuses (apic_text.py), while the same type
+    # inside `| None` kept it -- so the agent saw the rule on some tools and
+    # not others (2026-12-16). Every call is still validated by the full model
+    # in _tool_impl either way; this only changes what the agent is shown.
     params = [
         inspect.Parameter(
             field_name,
             inspect.Parameter.KEYWORD_ONLY,
-            annotation=field_info.annotation,
+            annotation=(
+                Annotated[(field_info.annotation, *field_info.metadata)]
+                if field_info.metadata
+                else field_info.annotation
+            ),
             default=(
                 inspect.Parameter.empty
                 if field_info.is_required()

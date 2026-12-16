@@ -13,6 +13,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from mcp_server.schemas.apic_text import ApicDescription
+
 from mcp_server.schemas.aci import _validate_aci_name
 from mcp_server.schemas.aci_fabric import _require_a_change
 
@@ -37,7 +39,7 @@ class CreateEsgRequest(_Named):
     name: str = Field(description="ESG name. Must be unique within the tenant.")
     vrf: str = Field(description="VRF the ESG belongs to. Every endpoint it selects must be in this VRF. "
                                  "update_esg does not change it -- delete and recreate the ESG instead.")
-    description: str | None = Field(default=None, description="Free-text description.")
+    description: ApicDescription | None = Field(default=None, description="Free-text description.")
     preferred_group_member: bool | None = Field(
         default=None, description="Member of the VRF's preferred group. Has effect only when the VRF's preferred "
                                   "group is enabled (update_vrf preferred_group=true). APIC default: false.")
@@ -50,7 +52,7 @@ class CreateEsgRequest(_Named):
 class UpdateEsgRequest(_Named):
     tenant: str = _TENANT
     name: str = Field(description="Name of the existing ESG.")
-    description: str | None = Field(default=None, description="New description.")
+    description: ApicDescription | None = Field(default=None, description="New description.")
     preferred_group_member: bool | None = Field(default=None, description="Preferred group membership. APIC default: false.")
     intra_esg_isolation: bool | None = Field(default=None, description="Block traffic inside the ESG. APIC default: false.")
     shutdown: bool | None = Field(default=None, description="Withdraw the ESG from every switch. APIC default: false.")
@@ -67,7 +69,7 @@ class CreateEsgEpgSelectorRequest(_Named):
     application_profile: str = Field(description="Application profile of the EPG to select.")
     epg: str = Field(description="EPG to select: all its endpoints become members of the ESG. Its bridge domain "
                                  "must be in the ESG's VRF, and an EPG can be selected by only one ESG.")
-    description: str | None = Field(default=None, description="Free-text description.")
+    description: ApicDescription | None = Field(default=None, description="Free-text description.")
 
 
 class CreateEsgIpSubnetSelectorRequest(_Named):
@@ -75,7 +77,7 @@ class CreateEsgIpSubnetSelectorRequest(_Named):
     esg: str = _ESG
     subnet: str = Field(description="IPv4/IPv6 host or subnet, e.g. '10.1.1.0/24' or '10.1.1.10'. Endpoints with an "
                                     "IP in it join the ESG. A subnet can be in only one ESG per VRF.")
-    description: str | None = Field(default=None, description="Free-text description.")
+    description: ApicDescription | None = Field(default=None, description="Free-text description.")
 
     @field_validator("subnet")
     @classmethod
@@ -94,7 +96,7 @@ class CreateEsgTagSelectorRequest(_Named):
                                                                "pair can be in only one ESG per VRF.")
     value: str = Field(min_length=1, max_length=128, description="Tag value to match, e.g. 'web'.")
     operator: TagOperator = Field(default="equals", description="How the value is matched. APIC default: equals.")
-    description: str | None = Field(default=None, description="Free-text description.")
+    description: ApicDescription | None = Field(default=None, description="Free-text description.")
 
 
 class DeleteEsgSelectorRequest(_Named):

@@ -12,6 +12,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from mcp_server.schemas.apic_text import ApicDescription
+
 from mcp_server.schemas.aci import _BGP_PASSWORD_REF_HELP, _validate_aci_name
 
 _EXT_SCOPE = Literal["import-security", "export-rtctrl", "import-rtctrl", "shared-rtctrl", "shared-security"]
@@ -52,7 +54,7 @@ class ExternalRouteProfile(_Strict):
 
 class ExternalEpg(_Strict):
     name: str
-    description: str | None = None
+    description: ApicDescription | None = None
     subnets: list[ExternalSubnet] = Field(default_factory=list)
     provided_contracts: list[str] = Field(default_factory=list)
     consumed_contracts: list[str] = Field(default_factory=list)
@@ -80,7 +82,7 @@ class StaticRoute(_Strict):
     prefix: str
     preference: int | None = Field(default=None, ge=1, le=255)
     bfd: bool | None = None
-    description: str | None = None
+    description: ApicDescription | None = None
     next_hops: list[NextHop] = Field(default_factory=list)
 
     @field_validator("prefix")
@@ -144,7 +146,7 @@ class L3OutInterface(_Strict):
 
 class InterfaceProfile(_Strict):
     name: str
-    description: str | None = None
+    description: ApicDescription | None = None
     interfaces: list[L3OutInterface] = Field(default_factory=list)
 
     _n = field_validator("name")(classmethod(lambda cls, v: _name(v)))
@@ -152,7 +154,7 @@ class InterfaceProfile(_Strict):
 
 class NodeProfile(_Strict):
     name: str
-    description: str | None = None
+    description: ApicDescription | None = None
     nodes: list[BorderLeaf] = Field(default_factory=list)
     interface_profiles: list[InterfaceProfile] = Field(default_factory=list)
 
@@ -174,7 +176,7 @@ class RouteControlContext(_Strict):
     order: int = Field(ge=0, le=9)
     action: Literal["permit", "deny"]
     match_rule: str | None = None
-    description: str | None = None
+    description: ApicDescription | None = None
 
     _n = field_validator("name", "match_rule")(classmethod(lambda cls, v: _name(v)))
 
@@ -182,7 +184,7 @@ class RouteControlContext(_Strict):
 class RouteControlProfile(_Strict):
     name: str
     type: Literal["global", "combinable"] = "global"
-    description: str | None = None
+    description: ApicDescription | None = None
     contexts: list[RouteControlContext] = Field(default_factory=list)
 
     _n = field_validator("name")(classmethod(lambda cls, v: _name(v)))
@@ -193,7 +195,7 @@ class WholeL3Out(_Strict):
     vrf: str
     domain: str | None = None
     protocol: Literal["bgp", "ospf"] | None = None
-    description: str | None = None
+    description: ApicDescription | None = None
     external_epgs: list[ExternalEpg] = Field(default_factory=list)
     node_profiles: list[NodeProfile] = Field(default_factory=list)
     ospf_interfaces: list[OspfInterface] = Field(default_factory=list)

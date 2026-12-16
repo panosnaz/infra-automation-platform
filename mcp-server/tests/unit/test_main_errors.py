@@ -71,3 +71,55 @@ def test_a_crash_shows_only_its_type_not_its_contents():
         _registered(handler)(name="ok")
     assert "KeyError" in str(info.value)
     assert "internal-detail" not in str(info.value)
+
+
+# --- what the agent is shown: a field's rules survive into the tool's schema -------------
+
+def _real_server_with_every_tool():
+    import mcp_server.main  # noqa: F401  (imports every tool module, filling the registry)
+    from mcp.server.mcpserver import MCPServer
+
+    from mcp_server.tools.registry import registry
+
+    server = MCPServer(name="schema-probe")
+    for spec in registry.catalogue():
+        _register_with_mcp(server, spec, {})
+    return server, registry
+
+
+def _listed(server):
+    import asyncio
+
+    tools = asyncio.run(server.list_tools())
+    return {t.name: (t.input_schema if hasattr(t, "input_schema") else t.inputSchema) for t in tools}
+
+
+def test_every_aci_tool_with_a_description_shows_the_apic_rule():
+    """Until 2026-12-16 a plain `description: str` field lost its rules on the way to the
+    SDK (only `.annotation` was passed), so the agent saw the APIC's character rule on the
+    optional descriptions and not on the others."""
+    from mcp_server.schemas.apic_text import APIC_DESCRIPTION_MAX, APIC_DESCRIPTION_PATTERN
+
+    server, registry = _real_server_with_every_tool()
+    listed = _listed(server)
+    assert len(listed) == len(registry.catalogue())
+    checked = 0
+    for spec in registry.catalogue():
+        if spec.domain != "cisco_aci" or "description" not in spec.schema.model_fields:
+            continue
+        prop = listed[spec.name]["properties"]["description"]
+        strings = [s for s in prop.get("anyOf", [prop]) if s.get("type") == "string"]
+        assert strings and all(s.get("pattern") == APIC_DESCRIPTION_PATTERN for s in strings), spec.name
+        assert all(s.get("maxLength") == APIC_DESCRIPTION_MAX for s in strings), spec.name
+        checked += 1
+    assert checked > 40
+
+
+def test_a_refused_description_reaches_the_agent_with_its_reason():
+    import asyncio
+
+    server, _ = _real_server_with_every_tool()
+    with pytest.raises(ToolError, match="apostrophe"):
+        asyncio.run(server.call_tool("create_tenant", {"name": "t1", "description": "server's pod"}))
+    with pytest.raises(ToolError, match="apostrophe"):
+        asyncio.run(server.call_tool("update_pbr_policy", {"tenant": "sales", "name": "p", "description": "server's pod"}))

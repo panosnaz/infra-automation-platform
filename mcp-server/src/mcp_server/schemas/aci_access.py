@@ -13,6 +13,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from mcp_server.schemas.apic_text import ApicDescription
+
 from mcp_server import apic_builtins
 from mcp_server.schemas.aci import _validate_aci_name
 
@@ -94,7 +96,7 @@ def _vpc_policy_name(v: str | None) -> str | None:
 class CreateVpcDomainPolicyRequest(_Named):
     name: str = Field(description="vPC domain policy name, e.g. 'vPC_Dead_300'. Not 'default': that is APIC's own policy.")
     peer_dead_interval: int = Field(default=200, ge=200, le=600, description="Seconds a leaf waits for its vPC peer before taking over: 200-600 (the APIC refuses less than its default, 200; measured 2026-11-30).")
-    description: str = ""
+    description: ApicDescription = ""
     location: str | None = _LOCATION
 
     @field_validator("name")
@@ -109,7 +111,7 @@ class CreateVpcDomainPolicyRequest(_Named):
 class UpdateVpcDomainPolicyRequest(BaseModel):
     name: str = Field(description="Existing vPC domain policy (one created with create_vpc_domain_policy).")
     peer_dead_interval: int | None = Field(default=None, ge=200, le=600)
-    description: str | None = None
+    description: ApicDescription | None = None
     location: str | None = _LOCATION
 
     @model_validator(mode="after")
@@ -186,7 +188,7 @@ class CreatePcVpcPolicyGroupRequest(_Named):
     lacp_policy: str | None = Field(default=None, description=_BUNDLE_LACP)
     cdp_policy: str | None = Field(default=None, description=_GROUP_CDP)
     lldp_policy: str | None = Field(default=None, description=_GROUP_LLDP)
-    description: str = ""
+    description: ApicDescription = ""
     location: str | None = _LOCATION
 
 
@@ -196,7 +198,7 @@ class UpdatePcVpcPolicyGroupRequest(BaseModel):
     lacp_policy: str | None = Field(default=None, description=_BUNDLE_LACP + _BACK_TO_DEFAULT)
     cdp_policy: str | None = Field(default=None, description=_GROUP_CDP + _BACK_TO_DEFAULT)
     lldp_policy: str | None = Field(default=None, description=_GROUP_LLDP + _BACK_TO_DEFAULT)
-    description: str | None = None
+    description: ApicDescription | None = None
     location: str | None = _LOCATION
 
     @model_validator(mode="after")
@@ -215,7 +217,7 @@ AdminState = Literal["enabled", "disabled"]
 class CreateCdpInterfacePolicyRequest(_Named):
     name: str = Field(description="CDP interface policy name, e.g. 'Enable_CDP'. No spaces: ACI names allow letters, digits, _ . : -")
     admin_state: AdminState = Field(default="enabled", description="CDP on the port. APIC's own 'default' policy is disabled.")
-    description: str = ""
+    description: ApicDescription = ""
     location: str | None = _LOCATION
 
     @field_validator("name")
@@ -228,7 +230,7 @@ class CreateLldpInterfacePolicyRequest(_Named):
     name: str = Field(description="LLDP interface policy name, e.g. 'Enable_LLDP'. No spaces: ACI names allow letters, digits, _ . : -")
     receive_state: AdminState = Field(default="enabled", description="LLDP receive (rx).")
     transmit_state: AdminState = Field(default="enabled", description="LLDP transmit (tx).")
-    description: str = ""
+    description: ApicDescription = ""
     location: str | None = _LOCATION
 
     @field_validator("name")

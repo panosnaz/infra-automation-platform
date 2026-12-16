@@ -12,6 +12,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from mcp_server.schemas.apic_text import ApicDescription
+
 from mcp_server.schemas.aci import _validate_aci_name
 from mcp_server.schemas.aci_fabric import _require_a_change
 
@@ -39,7 +41,7 @@ class CreateBfdInterfacePolicyRequest(_Named):
     min_tx_interval: int | None = Field(default=None, ge=50, le=999, description="Minimum transmit interval, ms. APIC default: 50.")
     echo_admin_state: EnabledDisabled | None = Field(default=None, description="BFD echo mode. APIC default: enabled.")
     echo_rx_interval: int | None = Field(default=None, ge=0, le=999, description="Echo receive interval, ms. APIC default: 50.")
-    description: str | None = _DESC
+    description: ApicDescription | None = _DESC
 
 
 class CreateBgpTimersPolicyRequest(_Named):
@@ -50,7 +52,7 @@ class CreateBgpTimersPolicyRequest(_Named):
     stale_interval: int | None = Field(default=None, ge=1, le=3600, description="Graceful-restart stale-path time, seconds. APIC default: 300.")
     graceful_restart_helper: bool | None = Field(default=None, description="Act as graceful-restart helper. APIC default: true.")
     max_as_limit: int | None = Field(default=None, ge=0, le=2000, description="Maximum AS-path length accepted; 0 = no limit. APIC default: 0.")
-    description: str | None = _DESC
+    description: ApicDescription | None = _DESC
 
 
 class CreateBgpBestPathPolicyRequest(_Named):
@@ -58,14 +60,14 @@ class CreateBgpBestPathPolicyRequest(_Named):
     name: str = Field(description="Policy name.")
     as_path_multipath_relax: bool | None = Field(
         default=None, description="Load-share across eBGP paths from different neighbour ASes with equal AS-path length.")
-    description: str | None = _DESC
+    description: ApicDescription | None = _DESC
 
 
 class CreateBgpRouteSummarizationPolicyRequest(_Named):
     tenant: str = _TENANT
     name: str = Field(description="Policy name.")
     as_set: bool | None = Field(default=None, description="Keep the AS-set of the summarised routes (loop prevention).")
-    description: str | None = _DESC
+    description: ApicDescription | None = _DESC
 
 
 class CreateOspfTimersPolicyRequest(_Named):
@@ -77,14 +79,14 @@ class CreateOspfTimersPolicyRequest(_Named):
     spf_initial_delay: int | None = Field(default=None, ge=1, le=600000, description="ms. APIC default: 200.")
     spf_hold_interval: int | None = Field(default=None, ge=1, le=600000, description="ms. APIC default: 1000.")
     spf_max_interval: int | None = Field(default=None, ge=1, le=600000, description="ms. APIC default: 5000.")
-    description: str | None = _DESC
+    description: ApicDescription | None = _DESC
 
 
 class CreateRouteTagPolicyRequest(_Named):
     tenant: str = _TENANT
     name: str = Field(description="Policy name.")
     tag: int = Field(ge=0, le=4294967295, description="Tag stamped on routes the VRF redistributes (loop prevention in transit designs).")
-    description: str | None = _DESC
+    description: ApicDescription | None = _DESC
 
 
 # --- static routes / loopbacks -----------------------------------------------------------
@@ -111,7 +113,7 @@ class CreateL3OutStaticRouteRequest(_L3OutNode):
     next_hops: list[NextHop] = Field(default_factory=list, description="Next hops. None at all makes a null route (discard).")
     preference: int | None = Field(default=None, ge=1, le=255, description="Route preference (distance). APIC default: 1.")
     bfd: bool | None = Field(default=None, description="Track the next hops with BFD.")
-    description: str | None = _DESC
+    description: ApicDescription | None = _DESC
 
     @field_validator("prefix")
     @classmethod
@@ -129,7 +131,7 @@ class UpdateL3OutStaticRouteRequest(_L3OutNode):
     prefix: str = Field(description="Prefix of the existing static route, as stored, e.g. '0.0.0.0/0'.")
     preference: int | None = Field(default=None, ge=1, le=255, description="New route preference (distance). Unset: unchanged.")
     bfd: bool | None = Field(default=None, description="true: track the next hops with BFD; false: stop. Unset: unchanged.")
-    description: str | None = Field(default=None, description="New description; an empty string removes it. Unset: unchanged.")
+    description: ApicDescription | None = Field(default=None, description="New description; an empty string removes it. Unset: unchanged.")
 
     @field_validator("prefix")
     @classmethod

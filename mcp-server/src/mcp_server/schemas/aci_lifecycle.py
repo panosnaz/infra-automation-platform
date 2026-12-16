@@ -12,6 +12,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from mcp_server.schemas.apic_text import ApicDescription
+
 from mcp_server.intent_refs import FABRIC_KINDS, SYSTEM_TENANTS, TENANT_KINDS, bare_tenant_name
 
 TenantKind = Literal[TENANT_KINDS]  # type: ignore[valid-type]
@@ -101,7 +103,7 @@ def _require_a_change(model: BaseModel, identifiers: set[str]) -> None:
 class UpdateVrfRequest(BaseModel):
     tenant: str = Field(description="Name of the Tenant that owns the VRF.")
     name: str = Field(description="Name of the existing VRF.")
-    description: str | None = Field(default=None, description="New description.")
+    description: ApicDescription | None = Field(default=None, description="New description.")
     ip_data_plane_learning: bool | None = Field(default=None, description="VRF data-plane IP learning. ACI default: true.")
     policy_control_enforcement_direction: Literal["ingress", "egress"] | None = Field(
         default=None, description="Where contracts are enforced. ACI default: ingress."
@@ -132,7 +134,7 @@ class UpdateVrfRequest(BaseModel):
 class UpdateBridgeDomainRequest(BaseModel):
     tenant: str = Field(description="Name of the Tenant that owns the bridge domain.")
     name: str = Field(description="Name of the existing bridge domain. Applied to every subnet (Prefix) it has.")
-    description: str | None = Field(default=None, description="New free-text description.")
+    description: ApicDescription | None = Field(default=None, description="New free-text description.")
     subnet_scope: Literal["private", "public", "shared", "public,shared"] | None = Field(
         default=None,
         description="Subnet scope. 'public' is required for the subnet to be advertised out of an L3Out "
@@ -184,7 +186,7 @@ class UpdateEpgRequest(BaseModel):
     application_profile: str = Field(description="Application profile the EPG belongs to.")
     name: str = Field(description="Name of the existing EPG.")
     bridge_domain: str | None = Field(default=None, description="Move the EPG to this existing bridge domain.")
-    description: str | None = Field(default=None, description="New description.")
+    description: ApicDescription | None = Field(default=None, description="New description.")
     preferred_group_member: bool | None = Field(
         default=None, description="Member of the VRF's preferred group (contract-free inside the group)."
     )
@@ -237,7 +239,7 @@ class AddBridgeDomainSubnetRequest(BaseModel):
         description="Scope of this subnet. 'public' advertises it out of the L3Outs the BD is associated with. "
                     "ACI default: private.",
     )
-    description: str = Field(default="", description="Optional free-text description of this subnet.")
+    description: ApicDescription = Field(default="", description="Optional free-text description of this subnet.")
 
     @field_validator("gateway_ip")
     @classmethod
@@ -357,7 +359,7 @@ class UpdateContractRequest(_Named):
     name: str = Field(description="Name of the existing Contract.")
     scope: Literal["context", "tenant", "application-profile", "global"] | None = Field(
         default=None, description="New scope: 'context' (the VRF), 'tenant', 'application-profile' or 'global'.")
-    description: str | None = Field(default=None, description="New description.")
+    description: ApicDescription | None = Field(default=None, description="New description.")
 
     @model_validator(mode="after")
     def _something_to_change(self):
