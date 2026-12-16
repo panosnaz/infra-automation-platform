@@ -130,7 +130,7 @@ As in the base's Section 4.3. **Shared with the PBR lab and P1**, created only i
 
 | Version | Date | Change | Deployed by |
 |---|---|---|---|
-| 1.0 | 15 December 2026 | First edition. | Not deployed |
+| 1.0 | 15 December 2026 | First edition. | Pipeline 650 (child of 648), 15 December 2026, after A1's reset by pipeline 599. Verified: every row as the NIP says; new faults only pod 2's (nodes 201/202, absent in the lab) |
 
 ## 5  Implementation rules
 

@@ -1089,6 +1089,13 @@ def update_pbr_policy(request: UpdatePbrPolicyRequest, *, nautobot: NautobotClie
     domain="cisco_aci",
     description="Create a Cisco ACI redirect health group (vnsRedirectHealthGroup). PBR destinations bound to a health group are health-tracked; unbound destinations keep receiving redirected traffic after they fail.",
     schema=CreatePbrHealthGroupRequest,
+    evidence="live-verified",
+    evidence_note=(
+        "Live 2026-12-15 over the real MCP protocol on the lab VM, for multi-pod Model B (NIP B steps 23-24): MP_HG_Pod1 and MP_HG_Pod2 "
+        "written to tenant sales and read back from Nautobot. Applied by pipeline 650; the NIP verify against the "
+        "APIC's read-back finds both, their destinations' relations formed, with no fault. The pipeline's 12 new faults are all pod 2's nodes 201/202 "
+        "(no such switches in the lab), none on this object."
+    ),
 )
 def create_pbr_health_group(request: CreatePbrHealthGroupRequest, *, nautobot: NautobotClient) -> dict:
     result = nautobot.create_pbr_health_group(**request.model_dump())
@@ -1100,6 +1107,13 @@ def create_pbr_health_group(request: CreatePbrHealthGroupRequest, *, nautobot: N
     domain="cisco_aci",
     description="Create a Cisco ACI IP SLA monitoring policy (fvIPSLAMonitoringPol) -- the probe that determines whether a health-tracked PBR destination is alive. Attach it to a redirect policy via its ip_sla_policy field.",
     schema=CreateIpSlaPolicyRequest,
+    evidence="live-verified",
+    evidence_note=(
+        "Live 2026-12-15 over the real MCP protocol on the lab VM, for multi-pod Model B (NIP B step 22): MP_FW_SLA (ICMP, frequency 2 s) "
+        "written to tenant sales and read back from Nautobot. Applied by pipeline 650; the NIP verify against the "
+        "APIC's read-back finds it with ICMP, 2 s and detect multiplier 3 as written, with no fault. The pipeline's 12 new faults are all pod 2's nodes 201/202 "
+        "(no such switches in the lab), none on this object."
+    ),
 )
 def create_ip_sla_policy(request: CreateIpSlaPolicyRequest, *, nautobot: NautobotClient) -> dict:
     result = nautobot.create_ip_sla_policy(**request.model_dump())
