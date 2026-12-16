@@ -257,3 +257,13 @@ def test_each_domain_passes_its_own_name_to_validation_and_result_writing():
     assert aci["write_results"]["variables"]["POLICY_DOMAIN"] == "cisco_aci"
     assert evpn["evpn_validate_nac"]["variables"]["POLICY_DOMAIN"] == "vxlan_evpn"
     assert evpn["evpn_write_results"]["variables"]["POLICY_DOMAIN"] == "vxlan_evpn"
+
+
+def test_generation_runs_one_at_a_time_per_domain():
+    """The lab runner runs three jobs at once since 2026-12-16. commit_generated_yaml.sh
+    fetches, rebases and pushes without a retry, so two generate jobs overlapping would
+    reject one push. Its own group, so it never waits behind a held terraform approval."""
+    common = _load(ROOT / "pipelines/includes/common.gitlab-ci.yml")
+    group = common[".generate_nac"].get("resource_group")
+    assert group == "generate-${POLICY_DOMAIN}"
+    assert group != common[".terraform_apply"]["resource_group"]
