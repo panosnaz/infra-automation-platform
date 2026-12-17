@@ -102,7 +102,7 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="c2" value="&lt;b&gt;P3 — the problem: a reply to the firewall&#39;s NAT address cannot get back (open decision D10)&lt;/b&gt;" style="text;html=1;whiteSpace=wrap;fontSize=21;fontColor=#000000;align=left;verticalAlign=top;labelBackgroundColor=none;" parent="1" vertex="1">
+        <mxCell id="c2" value="&lt;b&gt;P3 — the problem: a reply to the firewall&#39;s NAT address cannot get back (decision D10)&lt;/b&gt;" style="text;html=1;whiteSpace=wrap;fontSize=21;fontColor=#000000;align=left;verticalAlign=top;labelBackgroundColor=none;" parent="1" vertex="1">
           <mxGeometry x="40" y="18" width="1220" height="34" as="geometry" />
         </mxCell>
         <mxCell id="c3" value="The pod-1 ASA pair translates the server to a public address. The Internet answers to that public address — and nothing in the fabric leads it back to the ASA.&lt;br&gt;&lt;i&gt;Example public pool of the pod-1 pair: 203.0.113.0/28 (a documentation range — the real one is the customer&#39;s). Pod 2 is the same picture with its own pair, pool and router.&lt;/i&gt;" style="text;html=1;whiteSpace=wrap;fontSize=13;fontColor=#37474F;align=left;verticalAlign=top;labelBackgroundColor=none;" parent="1" vertex="1">
