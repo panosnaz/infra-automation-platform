@@ -7,14 +7,16 @@
 | Document | Network Implementation Plan (NIP) |
 | Change | Internet access for the multi-pod IT clients and web servers, all of it inspected by the perimeter ASA Active/Standby pair of the server's own pod, with the Internet edge in its own VRF |
 | Variant | **Perimeter P3**: two independent ASA failover pairs, one per pod, one-arm, two tracked destinations with **pod-aware (location-based) redirection**, between the servers' VRF and the Internet VRF. Deployed on the base Prepare-MultiPod-FW-Base-NIP **after P1 has been reset** (decision D9). Perimeters P1–P6 replace each other on the same base, one at a time; an east-west model (A1, B or C) may sit beside it. |
-| Version / date | 1.2 · 16 December 2026 (revision history: Section 4.5) |
-| Status | **Deployed 16 December 2026** (pipelines 751 and 754): every row of Section 8.1 verified on the APIC; the lab's faults are those of Section 8.2 |
+| Version / date | 1.3 · 17 December 2026 (revision history: Section 4.5) |
+| Status | **Deployed 16 December 2026** (pipelines 751 and 754): every row of Section 8.1 verified on the APIC; the lab's faults are those of Section 8.2. **Open: D10**, the return path for traffic the pairs translate (NAT) |
 | Prepared by | Network Platform Engineering |
 | Reference | ACI Multi-Pod — Anycast PBR to an ASA Cluster (design document v14), Sections 13.3.2 and 13.3.7, option P3. Where this document differs from it, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
 | Not in this document | The base's objects (its own NIP); the east-west firewall MP_FW and its models; the ASA failover configuration and the public NAT; the Internet routers' configuration (Section 3.1 lists what they need); the Inter-Pod Network; credentials of any kind |
 
 > **Static routing instead of host routes, by decision (D1).** The reference's P3 advertises the servers' /32 host routes so that inbound traffic enters the pod where each server lives. This design keeps P1's static default routes with BFD and advertises nothing: every published service has its own address in its own pod, so the Internet routers reach the right pod by static routes of their own. That holds only under the three conditions of Section 4.2. If one fails, the reference's design (eBGP and host routes) is the one to use, and BFD on the BGP peers cannot be set by the platform yet (NS-29).
+
+> **Open decision D10: how replies to the pairs' public NAT addresses get back to the pair.** If the pairs translate the servers to public addresses (Section 3.1), the Internet answers to those public addresses. Nothing in this design gives MP_Internet_VRF a route for them, so the border leaf sends such a reply back to the Internet router; and no contract rule lets the Internet reach the firewall itself. Traffic to the servers' own addresses works as built. Until the change owner decides D10 (Section 4.2 sets out the three options), Internet access that relies on NAT on the pairs does not work.
 
 > **Pod-aware redirection with the L3Out in a separate VRF is accepted (measured).** Cisco documents location-based PBR with the L3Out in the servers' VRF; the reference asked to validate the separate MP_Internet_VRF first. On 16 December 2026 the APIC (6.2) was asked directly, on a throwaway tenant with this design's shape: it accepted the pod-aware policy with pod IDs 1 and 2, IP SLA and health groups, applied the service graph and left no fault on the policy, the device or the graph. The same day it was deployed in tenant sales and read back with `programLocalPodOnly` yes and pod IDs 1 and 2 (Section 8.2).
 
@@ -74,7 +76,7 @@ Each destination belongs to its own health group (MP_PERIM_HG_Pod1, MP_PERIM_HG_
 | Virtual MAC | 0000.0c9f.f031 | 0000.0c9f.f032 |
 | Gateway | 10.0.32.254 | 10.0.32.254 |
 | Failover and state link | untagged, its own network [to confirm], in pod 1's BD | untagged, its own network [to confirm], in pod 2's BD |
-| Public NAT | the pod-1 services' public addresses | the pod-2 services' public addresses |
+| Public NAT | the pod-1 services' public addresses [depends on D10] | the pod-2 services' public addresses [depends on D10] |
 
 | Router | Needs (outside ACI) |
 |---|---|
@@ -129,6 +131,7 @@ All values below are decided by the change owner (15 and 16 December 2026).
 | D7 | No profiles given | P3's own **MP_P3_Pod1_IntProf / MP_P3_Pod1_SwProf** and **MP_P3_Pod2_IntProf / MP_P3_Pod2_SwProf** | The platform removes a whole interface profile, never one selector: a perimeter's own profiles let its reset remove exactly its ports (as P1 and Model B). |
 | D8 | Concrete devices not named | **PERIM-P1-A, PERIM-P1-S, PERIM-P2-A, PERIM-P2-S** with interfaces **PERIM-P1-A-Data** etc. | The platform needs a name for each concrete device and interface; Model B's pattern. |
 | D9 | Perimeters are alternatives | **P1 is reset before P3 is deployed**; the same object names as P1 (MP_PERIM_FW, MP_PERIM_PBR, MP_PERIM_PBR_SGT, MP_PERIM_Ct, MP_INET_L3Out, MP_Internet_VRF, MP_PERIM_SVC_BD) | Change-owner decision, 15 December 2026. One perimeter at a time on the base; the common building blocks keep the reference's names. |
+| D10 | The servers' own /32 host routes are advertised by MP_INET_L3Out, so the Internet reaches the servers' real addresses; per-pod NAT pools are named only as an alternative, without saying how replies to them return | **Open — for the change owner to decide** between options 1, 2 and 3 of Section 4.2 | Found 17 December 2026, after deployment. D1 removed the host routes while Section 3.1 kept public NAT on the pairs; nothing then routes a reply to a NAT address back to the pair that translated it. |
 
 ### 4.2  Design rules
 
@@ -138,6 +141,10 @@ All values below are decided by the change owner (15 and 16 December 2026).
   3. **No workload moves between pods.** A moved server keeps its address but sits behind the other pair: its sessions break and its published address points to the wrong pod.
 
   If any of them cannot be kept, use the reference's design (eBGP and host routes).
+- **Replies to the pairs' NAT addresses have no way back yet (D10, open).** As built, MP_Internet_VRF holds three kinds of route: the static 0.0.0.0/0 toward the routers, the service BD 10.0.32.0/24, and the servers' subnets copied in by "Shared between VRFs" (C1, C2). A reply addressed to a server's own address (10.0.30.x, 10.0.31.x) follows the copied subnet to the server's leaf, which redirects it to its own pod's pair: that works. A reply addressed to a public NAT address matches only 0.0.0.0/0 and is sent back to the router. The contract does not help either: leaf-a's rules in MP_Internet_VRF permit the Internet toward the servers' copied subnets and the firewall toward the Internet, never the Internet toward the firewall (read on the lab APIC 17 December 2026; this simulator has shown inter-VRF rules incompletely before, so the missing rule is a strong sign, the missing route a certainty). The problem and the three options, hop by hop: Configure-MultiPod-FW-NIP-P3-diagrams/P3-D10-NAT-return-path.drawio. The change owner chooses:
+  1. **No NAT on the pairs.** The servers' addresses are translated upstream (by INET-RTR-1/2 or the provider), or the published services use routable addresses. The fabric is already right for this; the routers need a static route per published service toward its own pod's border leaves (condition 1 above). No ACI object changes; Section 3.1 changes.
+  2. **NAT on the pairs, the public pools inside the fabric.** Each pair's public pool becomes a subnet of MP_PERIM_SVC_BD, which the ASA answers ARP for, and the Internet must be allowed to reach the firewall's addresses. The firewall's EPG in the service BD is generated by the service graph and cannot carry a contract, so how to allow that is not known: to be measured on a throwaway tenant before it is designed.
+  3. **A different perimeter.** The pools are routed to the firewall over an L3Out that peers with it (P2, P5 or P6), where routing toward the firewall is part of the design. This replaces P3.
 - **Inbound traffic through the "wrong" pod is not dropped for that reason:** the redirect is applied on the server's leaf, so it still reaches the server's pod's pair, across the IPN (reasoned from how ACI applies an inter-VRF contract; the lab forwards no traffic).
 - **No protocol or policy defaults are configured explicitly** (rule R6): the IP SLA policy's detect multiplier (3) and the redirect policy's hashing algorithm are the APIC's defaults and are not written; the policy groups set only their AAEP (and LACP policy for the vPCs); no static-route preference; the failover EPGs' domain immediacy is not set.
 - **Pod-aware redirection, a pod ID on every destination, no anycast.** Every destination is tracked: an IP SLA policy on the redirect policy and a health group per destination.
@@ -173,6 +180,7 @@ As in the base's Section 4.3. **Shared with the PBR lab and the east-west models
 | 1.0 | 16 December 2026 | First edition. D1 decided 15 December 2026, D2–D6 on 16 December 2026. | Pipeline 751 (child of 742): stopped at the APIC (MP_PERIM_PBR's description held an apostrophe, which the APIC refuses, as in P1 1.0); 46 of Terraform's 51 objects created, the redirect policy and the 4 objects that depend on it not, Ansible's part not run |
 | 1.1 | 16 December 2026 | Change set: MP_PERIM_PBR's description without the apostrophe (Steps 35 and 36). No change to the design. | Deployed 16 December 2026 by pipeline 754 (child of 753, with 751's objects): Terraform add 5, Ansible 57 writes (C1–C4 included), drift none; verified, every row as the NIP says; 14 new faults, all on pod 2's nodes 201/202 (F1298 x6, F0699 x8) |
 | 1.2 | 16 December 2026 | Documentation only: deployment status (header), the deployment's results and the faults seen in the lab (Section 8.2), what to do when an apply stops at the APIC and the description characters it refuses (Step 48). No change to the design or the change set. | Nothing to deploy |
+| 1.3 | 17 December 2026 | Documentation only: open decision D10 (the return path for traffic the pairs translate), with its three options in Section 4.2; Section 3.1's NAT row and T1 depend on it. No change to the change set's objects. | Nothing to deploy |
 
 ## 5  Implementation rules
 
@@ -563,7 +571,7 @@ Each pod-1 leaf tracks both destinations, its own pod's and the other's; which o
 
 | # | Command | Expected |
 |---|---|---|
-| T1 | From an IT client and a web server in pod 1: curl an Internet address | Success, through the pod-1 pair (its connection table shows the session, NAT applied); nothing on the pod-2 pair |
+| T1 | From an IT client and a web server in pod 1: curl an Internet address | Success, through the pod-1 pair (its connection table shows the session; NAT as decided in D10); nothing on the pod-2 pair |
 | T2 | The same from servers in pod 2 | Through the pod-2 pair only |
 | T3 | From the Internet: open a pod-1 published service through INET-RTR-2 (the "wrong" pod) | Still inspected by the pod-1 pair (redirect on the server's leaf), via the IPN |
 | T4 | Fail PERIM-P1-A | PERIM-P1-S takes over 10.0.32.11 and its MAC; open sessions continue |

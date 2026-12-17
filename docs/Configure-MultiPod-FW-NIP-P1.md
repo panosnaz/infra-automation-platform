@@ -7,7 +7,7 @@
 | Document | Network Implementation Plan (NIP) |
 | Change | Internet access for the multi-pod IT clients and web servers, all of it inspected by a dedicated perimeter ASA cluster stretched across two pods, with the Internet edge in its own VRF |
 | Variant | **Perimeter P1**: one cluster unit per pod (1 + 1), spanned EtherChannel, one-arm, anycast redirect between the servers' VRF and the Internet VRF. Deployed on the base Prepare-MultiPod-FW-Base-NIP, beside the east-west model (Configure-MultiPod-FW-NIP-A1): the two firewalls together are the integrated solution. Other perimeters (P2–P6) replace P1 on the same base, one at a time. |
-| Version / date | 1.3 · 14 December 2026 (revision history: Section 4.5) |
+| Version / date | 1.4 · 17 December 2026 (revision history: Section 4.5) |
 | Prepared by | Network Platform Engineering |
 | Reference | ACI Multi-Pod — Anycast PBR to an ASA Cluster (design document v13), Section 13.3, option P1. Where this document differs from it, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -66,7 +66,7 @@ The two firewalls never see each other's traffic: the contracts have different p
 |---|---|
 | Cluster data address / MAC | 10.0.32.253 / 00:50:56:00:00:CC (both units), gateway 10.0.32.254 |
 | Cluster control link | the units' own network, VLAN 239 |
-| Public NAT | per pod, on the cluster (replies must return to the pod that has the session) |
+| Public NAT | per pod, on the cluster (replies must return to the pod that has the session) [open: see Section 4.2] |
 | INET-RTR-1 (pod 1) | 10.0.40.2 (to leaf-a), 10.0.40.6 (to leaf-b) |
 | INET-RTR-2 (pod 2) | 10.0.40.10 (to leaf-c), 10.0.40.14 (to leaf-d) |
 | BFD for the static routes (since 1.2) | On INET-RTR-1 toward 10.0.40.1 and 10.0.40.5, on INET-RTR-2 toward 10.0.40.9 and 10.0.40.13, single-hop, timers compatible with the fabric's default (50 ms × 3). **Required before C5 on a real fabric**: without a BFD neighbour the leaves withdraw their default routes. |
@@ -112,6 +112,7 @@ All values below are decided. D3–D7 were proposed in draft 0.9 and confirmed b
 
 ### 4.2  Design rules
 
+- **Replies to the cluster's public NAT addresses have no way back in this design (found 17 December 2026).** MP_Internet_VRF has no route for the NAT pools (only 0.0.0.0/0 toward the routers, the service BD and the servers' copied subnets), and no contract rule lets the Internet reach the firewall itself. Traffic to the servers' own addresses works. The same gap is open in the P3 NIP as its decision D10, with three options: no NAT on the firewall, the pools as subnets of MP_PERIM_SVC_BD, or a perimeter with an L3Out to the firewall. Whatever is decided there applies here.
 - **No protocol or policy defaults are configured explicitly** (rule R6): the policy groups set only their AAEP (and LACP policy for the vPCs); no static-route preference; the CCL EPG's domain immediacy is not set.
 - **One anycast destination** for the whole cluster; no pod-aware redirection (not allowed with anycast).
 - **The firewall's interface lives only in MP_PERIM_SVC_BD**, in the provider VRF, never in a server BD.
@@ -151,6 +152,7 @@ As in the base's Section 4.3. **Shared with the PBR lab and Model A1**, created 
 | 1.1 | 12 December 2026 | Change set: MP_PERIM_PBR's description without the apostrophe. | Pipeline 535 (with 532's objects); verified 22/22 rows; 12 faults, all pod 2 |
 | 1.2 | 14 December 2026 | D11: BFD on the four static default routes (Step 20; C5 where 1.1 is deployed). Section 7: cancel the older gates before approving the newest. | Deployed 14 December 2026 by pipeline 560 / child 561 (a full rebuild after an APIC restart): C5 verified, `rtCtrl=bfd` on all four routes |
 | 1.3 | 14 December 2026 | Documentation only: what the platform can and cannot set for BFD (Section 4.2), D11's reason corrected (BFD interface policies are settable since 14 December 2026; BGP-peer BFD is not, NS-29). No change to the design or the change set. | Nothing to deploy |
+| 1.4 | 17 December 2026 | Documentation only: the return path for the cluster's public NAT addresses is open (Section 4.2), as in the P3 NIP. No change to the change set's objects. | Nothing to deploy |
 
 ## 5  Implementation rules
 
