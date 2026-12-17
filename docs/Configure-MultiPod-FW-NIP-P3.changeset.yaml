@@ -28,7 +28,7 @@
 
 format: 1
 nip: Configure-MultiPod-FW-NIP-P3
-nip_version: "1.4"
+nip_version: "1.5"
 nip_document: docs/Configure-MultiPod-FW-NIP-P3.md
 title: Multi-pod Internet perimeter P3 -- an Active/Standby pair per pod, pod-aware inter-VRF PBR to MP_INET_L3Out, tenant sales
 tenant: sales
