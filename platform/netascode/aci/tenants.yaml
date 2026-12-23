@@ -173,7 +173,7 @@ apic:
         - name: vCenter_VMM
           domain_type: vmm
           deployment_immediacy: immediate
-          resolution_immediacy: immediate
+          resolution_immediacy: pre-provision
       - name: MP_WEB_EPG
         bridge_domain: MP_WEB_BD
         description: Multi-pod web servers -- redirect provider
@@ -185,7 +185,7 @@ apic:
         - name: vCenter_VMM
           domain_type: vmm
           deployment_immediacy: immediate
-          resolution_immediacy: immediate
+          resolution_immediacy: pre-provision
       - name: MP_FW_FOL_Pod1_EPG
         bridge_domain: MP_FW_FOL_Pod1_BD
         description: Multi-pod firewall pod-1 pair failover link
