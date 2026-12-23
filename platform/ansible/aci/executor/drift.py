@@ -41,6 +41,8 @@ EVIDENCE: live-verified 2026-11-13 for an added BD subnet and a changed EPG desc
 102, 103, 105; Evidence-Matrix.md) and 2026-11-14 for a whole hand-made contract (pipelines 139,
 145, 147) and 2026-11-17 for a whole hand-made BGP L3Out (pipelines 174, 175, 178). The other
 classes, `deleted`, the L3Out refusals and the last-apply rule are unit-tested only.
+A domain binding's immediacy (pre-provision kept, a changed binding re-bound whole; 2026-12-23)
+is unit-tested only: a live test needs a hand change on the APIC.
 """
 from __future__ import annotations
 
@@ -210,7 +212,12 @@ _CONTRACT = re.compile(r"^uni/tn-([^/]+)/brc-([^/]+)$")
 _SUBJECT = re.compile(r"^uni/tn-([^/]+)/brc-([^/]+)/subj-([^/]+)$")
 _BD_SCOPES = {"private", "public", "shared", "public,shared"}
 _EXT_SCOPES = {"import-security", "export-rtctrl", "import-rtctrl", "shared-rtctrl", "shared-security"}
-_IMMEDIACY = {"immediate": "immediate", "lazy": "lazy"}
+# fvRsDomAtt values the platform can store (bind_epg_domain). Resolution immediacy also has
+# pre-provision (deploy on the AAEP's ports without waiting for a host); deployment does not.
+_RES_IMMEDIACY = {"immediate", "lazy", "pre-provision"}
+_INSTR_IMMEDIACY = {"immediate", "lazy"}
+_DOMATT_IMMEDIACY = (("resImedcy", "resolution_immediacy", _RES_IMMEDIACY),
+                     ("instrImedcy", "deployment_immediacy", _INSTR_IMMEDIACY))
 
 
 def _flags(value: str) -> list[str]:
@@ -256,12 +263,16 @@ def propose(change: dict) -> tuple[dict | None, str]:
                 "domain_type": "physical" if dtype == "phys" else "vmm"}
         if kind == "deleted":
             return {"tool": "unbind_epg_domain", "arguments": args}, ""
-        if kind == "added":
-            for attr, arg in (("resImedcy", "resolution_immediacy"), ("instrImedcy", "deployment_immediacy")):
-                if apic.get(attr) in _IMMEDIACY:
-                    args[arg] = _IMMEDIACY[apic[attr]]
-            return {"tool": "bind_epg_domain", "arguments": args}, ""
-        return None, "a changed domain binding setting has no tool"
+        if kind == "changed":
+            # bind_epg_domain replaces the whole entry, so both values are sent as the APIC holds them.
+            if set(change.get("attributes") or {}) - {"resImedcy", "instrImedcy"} or change.get("children"):
+                return None, "only a domain binding's immediacy can be adopted"
+            if not apic:
+                return None, "the binding's current state on the APIC could not be read"
+        for attr, arg, allowed in _DOMATT_IMMEDIACY:
+            if apic.get(attr) in allowed:
+                args[arg] = apic[attr]
+        return {"tool": "bind_epg_domain", "arguments": args}, ""
 
     m = _EPG.match(dn)
     if m and cls == "fvAEPg":
@@ -844,7 +855,8 @@ def build_report(declared: list[str], on_apic: set[str], foreign: list[dict], ch
     edited = changed_from_check(check_lines)
     for c in edited:
         # An edited entry or subject is adopted by replacing it, which needs all of it as the APIC holds it.
-        if c["class"] in ("vzEntry", "vzSubj"):
+        # A domain binding is re-bound whole (bind_epg_domain replaces the entry): same need.
+        if c["class"] in ("vzEntry", "vzSubj", "fvRsDomAtt"):
             c["apic"] = (apic_attrs(c["dn"]) if apic_attrs else {}) or {}
             c["apic_children"] = [list(x) for x in (apic_children(c["dn"]) if apic_children else [])]
     changes += edited

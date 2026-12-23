@@ -170,6 +170,47 @@ def test_added_contract_and_domain_bindings():
     assert _added("fvRsDomAtt", EPG + "/rsdomAtt-[uni/phys-P1]")["proposal"]["arguments"]["domain_type"] == "physical"
 
 
+DOMATT = EPG + "/rsdomAtt-[uni/vmmp-VMware/dom-VC1]"
+
+
+def test_added_domain_binding_keeps_pre_provision():
+    # Until 2026-12-23 only immediate/lazy were mapped: adopting a pre-provision binding dropped it.
+    e = _added("fvRsDomAtt", DOMATT, resImedcy="pre-provision", instrImedcy="immediate")
+    assert e["proposal"]["arguments"]["resolution_immediacy"] == "pre-provision"
+    assert e["proposal"]["arguments"]["deployment_immediacy"] == "immediate"
+    # deployment immediacy has no pre-provision value: never proposed for it
+    e = _added("fvRsDomAtt", DOMATT, resImedcy="lazy", instrImedcy="pre-provision")
+    assert "deployment_immediacy" not in e["proposal"]["arguments"]
+
+
+def _domatt_changed():
+    return _line("changed", {
+        "changed": True, "item": {"tenant": "acme", "ap": "AP1", "epg": "EPG1", "domain": "VC1"},
+        "previous": [{"fvRsDomAtt": {"attributes": {"dn": DOMATT, "resImedcy": "pre-provision", "instrImedcy": "immediate"}}}],
+        "sent": {"fvRsDomAtt": {"attributes": {"resImedcy": "immediate"}}}})
+
+
+def test_a_domain_binding_immediacy_changed_by_hand_is_adopted_with_both_values():
+    hand = {"ind": "modification", "user": "jdoe", "created": "2026-11-12T14:02:00", "descr": "RsDomAtt modified",
+            "changeSet": "resImedcy (Old: immediate, New: pre-provision)"}
+    r = _report(declared=[DOMATT], on_apic={DOMATT}, check_lines=[_domatt_changed()], history=_history({DOMATT: [hand]}),
+                apic_attrs=lambda dn: {"resImedcy": "pre-provision", "instrImedcy": "immediate"})
+    (e,) = r["changes"]
+    # bind_epg_domain replaces the whole entry, so both immediacies are sent, as the APIC holds them.
+    assert e["changed_side"] == "apic" and e["proposal"] == {"tool": "bind_epg_domain", "arguments": {
+        "tenant": "acme", "application_profile": "AP1", "epg": "EPG1", "domain": "VC1", "domain_type": "vmm",
+        "resolution_immediacy": "pre-provision", "deployment_immediacy": "immediate"}}
+
+
+def test_a_changed_domain_binding_whose_apic_state_cannot_be_read_is_not_offered():
+    hand = {"ind": "modification", "user": "jdoe", "created": "2026-11-12T14:02:00", "descr": "RsDomAtt modified",
+            "changeSet": "resImedcy (Old: immediate, New: pre-provision)"}
+    r = _report(declared=[DOMATT], on_apic={DOMATT}, check_lines=[_domatt_changed()], history=_history({DOMATT: [hand]}),
+                apic_attrs=lambda dn: {})
+    (e,) = r["changes"]
+    assert e["proposal"] is None
+
+
 def test_added_and_rescoped_external_subnet():
     dn = "uni/tn-acme/out-Out1/instP-Ext1/extsubnet-[172.16.9.0/24]"
     e = _added("l3extSubnet", dn, scope="import-security,export-rtctrl", aggregate="")
