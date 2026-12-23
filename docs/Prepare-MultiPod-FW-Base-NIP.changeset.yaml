@@ -27,7 +27,7 @@
 
 format: 1
 nip: Prepare-MultiPod-FW-Base-NIP
-nip_version: "1.0"
+nip_version: "1.1"
 nip_document: docs/Prepare-MultiPod-FW-Base-NIP.md
 title: Multi-pod firewall base (shared by Models A, B and C), tenant sales
 tenant: sales
@@ -178,12 +178,12 @@ steps:
                      description: Multi-pod IT clients -- redirect consumer}
 
   - step: 17
-    what: MP_IT_EPG bound to the VMM domain vCenter_VMM (Immediate / Immediate)
+    what: MP_IT_EPG bound to the VMM domain vCenter_VMM (Pre-provision / Immediate, D6)
     check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_IT_EPG].domains.domains[name=vCenter_VMM]",
-            expect: {domain_type: vmm, resolution_immediacy: immediate, deployment_immediacy: immediate}}
+            expect: {domain_type: vmm, resolution_immediacy: pre-provision, deployment_immediacy: immediate}}
     write:
       - bind_epg_domain: {tenant: sales, application_profile: MultiPod_AP, epg: MP_IT_EPG, domain: vCenter_VMM, domain_type: vmm,
-                          resolution_immediacy: immediate, deployment_immediacy: immediate}
+                          resolution_immediacy: pre-provision, deployment_immediacy: immediate}
 
   - step: 18
     what: EPG MP_WEB_EPG (MultiPod_AP, MP_WEB_BD, VLAN ID 41)
@@ -194,12 +194,12 @@ steps:
                      description: Multi-pod web servers -- redirect provider}
 
   - step: 19
-    what: MP_WEB_EPG bound to the VMM domain vCenter_VMM (Immediate / Immediate)
+    what: MP_WEB_EPG bound to the VMM domain vCenter_VMM (Pre-provision / Immediate, D6)
     check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_WEB_EPG].domains.domains[name=vCenter_VMM]",
-            expect: {domain_type: vmm, resolution_immediacy: immediate, deployment_immediacy: immediate}}
+            expect: {domain_type: vmm, resolution_immediacy: pre-provision, deployment_immediacy: immediate}}
     write:
       - bind_epg_domain: {tenant: sales, application_profile: MultiPod_AP, epg: MP_WEB_EPG, domain: vCenter_VMM, domain_type: vmm,
-                          resolution_immediacy: immediate, deployment_immediacy: immediate}
+                          resolution_immediacy: pre-provision, deployment_immediacy: immediate}
 
   # ---- 6.4 Contract: what will be redirected, and what is permitted directly ------------------------
   - step: 20
@@ -256,8 +256,32 @@ steps:
     write:
       - bind_epg_contract: {tenant: sales, application_profile: MultiPod_AP, epg: MP_WEB_EPG, contract: MP_IT-Web_Ct, relation: provided}
 
-# This NIP changes no existing object.
-change_existing: []
+# Version 1.1 (D6): where version 1.0 is deployed, steps 17 and 19 are Different until these are applied.
+change_existing:
+  - id: C1
+    step: 17
+    question: >-
+      MP_IT_EPG's binding to vCenter_VMM has resolution immediacy Immediate. This lab has no vCenter, so the
+      EPG is deployed on no leaf and no redirect between the tiers is programmed. Change it to
+      Pre-provision, which deploys the EPG on the ports of HOST_AAEP on leaf-a and leaf-b?
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_IT_EPG].domains.domains[name=vCenter_VMM]",
+            from: {resolution_immediacy: immediate}, expect: {resolution_immediacy: pre-provision, deployment_immediacy: immediate}}
+    note: bind_epg_domain re-binds the same domain in place; the deployment immediacy stays Immediate.
+    write:
+      - bind_epg_domain: {tenant: sales, application_profile: MultiPod_AP, epg: MP_IT_EPG, domain: vCenter_VMM, domain_type: vmm,
+                          resolution_immediacy: pre-provision, deployment_immediacy: immediate}
+  - id: C2
+    step: 19
+    question: >-
+      MP_WEB_EPG's binding to vCenter_VMM has resolution immediacy Immediate. This lab has no vCenter, so the
+      EPG is deployed on no leaf and no redirect between the tiers is programmed. Change it to
+      Pre-provision, which deploys the EPG on the ports of HOST_AAEP on leaf-a and leaf-b?
+    check: {source: tenant, path: "application_profiles[name=MultiPod_AP].epgs[name=MP_WEB_EPG].domains.domains[name=vCenter_VMM]",
+            from: {resolution_immediacy: immediate}, expect: {resolution_immediacy: pre-provision, deployment_immediacy: immediate}}
+    note: bind_epg_domain re-binds the same domain in place; the deployment immediacy stays Immediate.
+    write:
+      - bind_epg_domain: {tenant: sales, application_profile: MultiPod_AP, epg: MP_WEB_EPG, domain: vCenter_VMM, domain_type: vmm,
+                          resolution_immediacy: pre-provision, deployment_immediacy: immediate}
 
 # The NIP's Section 8.1 ("Configuration on the APIC"), as read-back checks after the apply.
 verify_on_apic:
@@ -275,8 +299,14 @@ verify_on_apic:
       - {object: BD-MP_FW_SVC_BD, values: {arpFlood: "yes", ipLearning: "no", unicastRoute: "yes"}}
   - {row: "MP_IT_BD: Presales_VRF, 10.0.30.254/24",                         contains: "BD-MP_IT_BD"}
   - {row: "MP_WEB_BD: Presales_VRF, 10.0.31.254/24",                        contains: "BD-MP_WEB_BD"}
-  - {row: "MP_IT_EPG: MP_IT_BD, vCenter_VMM Immediate/Immediate, consumes MP_IT-Web_Ct",  contains: "epg-MP_IT_EPG"}
-  - {row: "MP_WEB_EPG: MP_WEB_BD, vCenter_VMM Immediate/Immediate, provides MP_IT-Web_Ct", contains: "epg-MP_WEB_EPG"}
+  - row: "MP_IT_EPG: MP_IT_BD, vCenter_VMM Pre-provision/Immediate, consumes MP_IT-Web_Ct"
+    contains: "epg-MP_IT_EPG"
+    expect:
+      - {object: "rsdomAtt-[uni/vmmp-VMware/dom-vCenter_VMM]", values: {resImedcy: pre-provision, instrImedcy: immediate}}
+  - row: "MP_WEB_EPG: MP_WEB_BD, vCenter_VMM Pre-provision/Immediate, provides MP_IT-Web_Ct"
+    contains: "epg-MP_WEB_EPG"
+    expect:
+      - {object: "rsdomAtt-[uni/vmmp-VMware/dom-vCenter_VMM]", values: {resImedcy: pre-provision, instrImedcy: immediate}}
   - row: "MP_IT-Web_Ct: scope VRF; Permit_Direct (MP_Any_Flt) and Redirect_FW (MP_Web_Redirect_Flt), no service graph"
     contains: "brc-MP_IT-Web_Ct"
     expect:

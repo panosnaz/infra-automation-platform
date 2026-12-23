@@ -254,7 +254,10 @@ def create_epg(request: CreateEpgRequest, *, nautobot: NautobotClient) -> dict:
 @registry.register(
     name="bind_epg_domain",
     evidence="live-verified",
-    evidence_note="MCP protocol session 2026-09-04, verified in Nautobot then cleaned up",
+    evidence_note=(
+        "MCP protocol session 2026-09-04, verified in Nautobot then cleaned up; resolution "
+        "pre-provision applied 2026-12-23 (pipeline 795): MP_IT_EPG/MP_WEB_EPG deployed on leaves 101/102"
+    ),
     domain="cisco_aci",
     description=(
         "Bind an existing EPG to a Physical or VMM Domain (ADR-020 Phase D "

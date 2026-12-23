@@ -278,6 +278,20 @@ def test_bind_epg_domain_request_with_immediacy():
     assert req.deployment_immediacy == "lazy"
 
 
+def test_bind_epg_domain_resolution_pre_provision_accepted_and_described():
+    # Live-verified 2026-12-23 (pipeline 795): pre-provision deploys a VMM-bound EPG on the
+    # domain's AAEP ports without a vCenter. The agent only learns the value from the description.
+    req = BindEpgDomainRequest(
+        tenant="sales", application_profile="MultiPod_AP", epg="MP_IT_EPG", domain="vCenter_VMM",
+        domain_type="vmm", resolution_immediacy="pre-provision", deployment_immediacy="immediate",
+    )
+    assert req.resolution_immediacy == "pre-provision"
+    fields = BindEpgDomainRequest.model_fields
+    assert "pre-provision" in fields["resolution_immediacy"].description
+    # deployment immediacy has no pre-provision value on the APIC
+    assert "pre-provision" not in fields["deployment_immediacy"].description
+
+
 @pytest.mark.parametrize("bad_type", ["Physical", "VMM", "physical-domain", ""])
 def test_invalid_bind_epg_domain_type_rejected(bad_type):
     with pytest.raises(ValidationError):

@@ -7,7 +7,7 @@
 | Document | Network Implementation Plan (NIP) |
 | Change | The base of the multi-pod firewall demo: everything Models A, B and C have in common, without a firewall |
 | Variant | Base layer. A firewall model is deployed on top of it by its own NIP: Configure-MultiPod-FW-NIP-A1 (anycast cluster, one firewall per pod); Models A2, B and C follow. One model at a time. |
-| Version / date | 1.0 · 11 December 2026 (revision history: Section 4.5) |
+| Version / date | 1.1 · 23 December 2026 (revision history: Section 4.5) |
 | Prepared by | Network Platform Engineering |
 | Reference | ACI Multi-Pod — Anycast PBR to an ASA Cluster (design document v13). Where this document differs from it, this document prevails (Section 4). |
 | Implemented through | The Network Platform Engineering Platform: intent in Nautobot, deployment by the GitLab pipeline. No configuration is entered on the APIC by hand. |
@@ -97,6 +97,7 @@ Between MP_IT_EPG (consumer) and MP_WEB_EPG (provider) all IP traffic is permitt
 | D3 | Pod 2 with leaves 201 and 202, IPN, spines and TEP pool 10.1.0.0/16 | leaf-c and leaf-d in pod 2, **planned, without serial**; no IPN, no pod-2 spines | This lab's APIC has one pod. Without a serial the pipeline does not register the switches, while the intent (vPC pair, paths) can name pod 2. |
 | D4 | FW_VLAN_Pool (vlan-10, vlan-999), Sales_PhyDom, FW_AAEP | **MP_FW_PhyPool** (static 220–229), **MP_FW_PhyDom**, **MP_FW_AAEP** | vlan-10 lies in the lab's Sales_PhyPool and FW_AAEP is the PBR lab's; an own pool, domain and AAEP keep the demos independent and every reset clean. |
 | D5 | Names without prefix | Prefix **MP_** on every object of the multi-pod demo | Shows at a glance on the APIC what belongs to the demo. Change-owner decision, 11 December 2026. |
+| D6 | MP_IT_EPG and MP_WEB_EPG on vCenter_VMM with resolution immediacy **Immediate** | Resolution immediacy **Pre-provision**, deployment immediacy Immediate | This lab's vCenter_VMM has no vCenter and no hosts. With Immediate an EPG is deployed only on a leaf where the controller reports a host, so both EPGs were deployed on no leaf, and no model's redirect was programmed (measured 23 December 2026). Pre-provision deploys them on every port of the domain's AAEP, HOST_AAEP: on leaf-a and leaf-b the ports of Host_Access_IPG and Server_IPG. On a fabric with a vCenter, Immediate is the usual choice. Change-owner decision, 23 December 2026. |
 
 ### 4.2  Design rules
 
@@ -120,20 +121,23 @@ Between MP_IT_EPG (consumer) and MP_WEB_EPG (provider) all IP traffic is permitt
 - 10.0.20.0/24, 10.0.30.0/24 and 10.0.31.0/24 overlap no prefix in the tenant (`nip_demo.py check`).
 - VLANs 220–229 are in no other pool (Sales_PhyPool 10–30, ExtL3_Pool 51–60, vCenter_VMM_Pool 100–199, FW_PhyPool 200–219).
 - vPC ID 200 and nodes 201–202 are used by no other pair (Leaf101-102_vPC is ID 100).
-- No leaf port is used by this NIP.
+- No leaf port is configured by this NIP. Pre-provision (D6) deploys the two EPGs' VLANs, taken by the APIC from vCenter_VMM_Pool, on the existing ports of HOST_AAEP's policy groups Host_Access_IPG and Server_IPG on leaf-a and leaf-b.
 
 ### 4.4  Changes to existing objects
 
-None. This document only adds objects.
+Version 1.0 only added objects. Version 1.1 changes two of this document's own objects where 1.0 is already deployed:
 
 | # | Object | Attribute | From | To | Source |
 |---|---|---|---|---|---|
+| C1 | MP_IT_EPG on vCenter_VMM (Step 17) | Resolution immediacy | Immediate | Pre-provision | D6 |
+| C2 | MP_WEB_EPG on vCenter_VMM (Step 19) | Resolution immediacy | Immediate | Pre-provision | D6 |
 
 ### 4.5  Revision history
 
 | Version | Date | Change | Deployed by |
 |---|---|---|---|
-| 1.0 | 11 December 2026 | First edition. | Not deployed |
+| 1.0 | 11 December 2026 | First edition. | Pipeline 438 (child 448), 11 December 2026 |
+| 1.1 | 23 December 2026 | Steps 17 and 19: resolution immediacy Pre-provision (D6, C1, C2), so that the EPGs and a model's redirect are deployed on the leaves without a vCenter. | Pipeline 793 (child 795), 23 December 2026 |
 
 ## 5  Implementation rules
 
@@ -142,7 +146,7 @@ None. This document only adds objects.
 | R1 — Through the platform only | Enter every object as intent in the source of truth through the platform. Do not configure the APIC directly. |
 | R2 — Verify before configuring | Check every step of Section 6 against the source of truth and mark it Present, Missing or Different. Report and make no change. |
 | R3 — Configure only what is missing | After the change owner approves, create only what is Missing, in the order of Section 6, one object at a time, and read each back. |
-| R4 — No changes to existing objects | This document changes no existing object. Any difference is reported and left as it is. |
+| R4 — No changes to existing objects | This document changes no existing object except C1 and C2 (Section 4.4), each only after the change owner approves it. Any other difference is reported and left as it is. |
 | R5 — Stay in scope | Do not touch the system tenants or any object of Section 4.3. Shared objects are created only if missing. |
 | R6 — Defaults stay unset | A setting this document does not give is not written, even with its default value. |
 | R7 — Deployment belongs to the engineer | Do not start, retry, approve or cancel a pipeline. |
@@ -266,7 +270,7 @@ None. This document only adds objects.
 
 | Setting | Value |
 |---|---|
-| Resolution / deployment immediacy | Immediate / Immediate |
+| Resolution / deployment immediacy | Pre-provision / Immediate (D6) |
 
 #### Step 18 — EPG MP_WEB_EPG
 
@@ -278,7 +282,7 @@ None. This document only adds objects.
 
 | Setting | Value |
 |---|---|
-| Resolution / deployment immediacy | Immediate / Immediate |
+| Resolution / deployment immediacy | Pre-provision / Immediate (D6) |
 
 ### 6.4  Contract
 
@@ -338,7 +342,8 @@ Review its plan (`review-plan`, the Terraform plan, `ansible-check.txt`, `ansibl
 | Fabric > Access Policies > Policies > Global > AAEP | MP_FW_AAEP with MP_FW_PhyDom |
 | Fabric > Access Policies > Policies > Switch > Virtual Port Channel default | Leaf201-202_vPC, ID 200, switches 201 and 202 in pod 2 |
 | Tenants > sales > Networking > Bridge Domains | MP_FW_SVC_BD (10.0.20.1/24, ARP flooding, IP data-plane learning off), MP_IT_BD (10.0.30.254/24), MP_WEB_BD (10.0.31.254/24) |
-| Tenants > sales > Application Profiles > MultiPod_AP | MP_IT_EPG (consumes MP_IT-Web_Ct) and MP_WEB_EPG (provides it), both on vCenter_VMM |
+| Tenants > sales > Application Profiles > MultiPod_AP | MP_IT_EPG (consumes MP_IT-Web_Ct) and MP_WEB_EPG (provides it), both on vCenter_VMM, resolution Pre-provision, deployment Immediate |
+| Tenants > sales > Application Profiles > MultiPod_AP > MP_IT_EPG (and MP_WEB_EPG) > Operational > Configured Access Policies | Deployed on leaf-a and leaf-b, on the ports of Host_Access_IPG and Server_IPG, each EPG on one VLAN of vCenter_VMM_Pool (100–199, chosen by the APIC) |
 | Tenants > sales > Contracts > Standard > MP_IT-Web_Ct | Scope VRF; Permit_Direct (MP_Any_Flt) and Redirect_FW (MP_Web_Redirect_Flt), no service graph |
 
 ### 8.2  Platform checks
@@ -351,7 +356,7 @@ With real switches and virtual machines: an IT client reaches a web server on an
 
 ### 8.4  Limits of the lab simulator
 
-The APIC is a single-pod simulator: it stores the pod-2 vPC pair and never deploys it. No traffic flows.
+The APIC is a single-pod simulator: it stores the pod-2 vPC pair and never deploys it. No traffic flows. There is no vCenter: the two EPGs are on the leaves only because of Pre-provision (D6), and no virtual machine exists, so no endpoint is learned.
 
 ## 9  Rollback
 

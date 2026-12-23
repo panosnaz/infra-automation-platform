@@ -135,7 +135,15 @@ class BindEpgDomainRequest(BaseModel):
     epg: str = Field(description="Name of the existing EPG to bind.")
     domain: str = Field(description="Name of the existing Physical or VMM Domain to bind to.")
     domain_type: str = Field(description="Either 'physical' or 'vmm'.")
-    resolution_immediacy: str | None = Field(default=None, description="Optional: 'immediate' or 'lazy' (ACI default applies if omitted).")
+    resolution_immediacy: str | None = Field(
+        default=None,
+        description=(
+            "Optional: 'immediate', 'lazy' or 'pre-provision' (ACI default applies if omitted). For a VMM "
+            "domain, 'immediate' and 'lazy' deploy the EPG only on leaves where the controller reports a "
+            "host; 'pre-provision' deploys it on every port of the domain's AAEP without waiting for one "
+            "(needed when no vCenter or no LLDP/CDP adjacency exists)."
+        ),
+    )
     deployment_immediacy: str | None = Field(default=None, description="Optional: 'immediate' or 'lazy' (ACI default applies if omitted).")
 
     @field_validator("domain_type")
