@@ -115,6 +115,24 @@ def test_every_aci_tool_with_a_description_shows_the_apic_rule():
     assert checked > 40
 
 
+def test_every_field_description_reaches_the_agent():
+    """Until 2026-12-23 the generated signature carried each field's type, metadata and
+    default but not its Field(description=...), so the agent saw no field text at all --
+    e.g. that bind_epg_domain's resolution_immediacy accepts 'pre-provision'."""
+    server, registry = _real_server_with_every_tool()
+    listed = _listed(server)
+    checked = 0
+    for spec in registry.catalogue():
+        props = listed[spec.name].get("properties", {})
+        for name, field in spec.schema.model_fields.items():
+            if field.description:
+                assert props[name].get("description") == field.description, f"{spec.name}.{name}"
+                checked += 1
+    assert checked > 300
+    prop = listed["bind_epg_domain"]["properties"]["resolution_immediacy"]
+    assert "pre-provision" in prop["description"]
+
+
 def test_a_refused_description_reaches_the_agent_with_its_reason():
     import asyncio
 

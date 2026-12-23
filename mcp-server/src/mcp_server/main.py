@@ -19,6 +19,7 @@ from typing import Annotated
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import Field as PydanticField
 from pydantic import ValidationError as PydanticValidationError
 
 # Side-effect imports: populate the registry before main() builds the
@@ -174,15 +175,22 @@ def _register_with_mcp(server: MCPServer, spec, available_clients: dict) -> None
     # inside `| None` kept it -- so the agent saw the rule on some tools and
     # not others (2026-12-16). Every call is still validated by the full model
     # in _tool_impl either way; this only changes what the agent is shown.
+    #
+    # The field's description travels the same way, as a Field() in the
+    # Annotated metadata. Until 2026-12-23 it was not passed at all, so no
+    # tool advertised any field text -- e.g. that bind_epg_domain's
+    # resolution_immediacy accepts 'pre-provision'.
+    def _annotation(field_info):  # noqa: ANN001, ANN202
+        meta = list(field_info.metadata)
+        if field_info.description:
+            meta.append(PydanticField(description=field_info.description))
+        return Annotated[(field_info.annotation, *meta)] if meta else field_info.annotation
+
     params = [
         inspect.Parameter(
             field_name,
             inspect.Parameter.KEYWORD_ONLY,
-            annotation=(
-                Annotated[(field_info.annotation, *field_info.metadata)]
-                if field_info.metadata
-                else field_info.annotation
-            ),
+            annotation=_annotation(field_info),
             default=(
                 inspect.Parameter.empty
                 if field_info.is_required()
